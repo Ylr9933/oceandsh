@@ -37,13 +37,21 @@ def find_coord_name(ds: xr.Dataset, candidates: set[str], standard_names: set[st
 
 def classify_vertical_coordinate(ds: xr.Dataset) -> dict[str, Any]:
     """Classify vertical axis type without guessing depth conversions."""
+    coord_names = set(ds.coords)
     all_names = list(ds.coords) + list(ds.data_vars)
     for name in all_names:
         low = name.lower()
-        attrs = ds[name].attrs
+        da = ds[name]
+        attrs = da.attrs
         std = str(attrs.get("standard_name", "")).lower()
         units = str(attrs.get("units", "")).lower()
         positive = str(attrs.get("positive", "")).lower()
+
+        # Skip horizontal surface height variables (e.g., ssh/zos/adt in meters)
+        if name not in coord_names and da.ndim >= 2 and "sea_surface_height" in std:
+            continue
+        if name not in coord_names and low in {"ssh", "zos", "adt", "sla"}:
+            continue
 
         if low in VERTICAL_SIGMA_ALIASES or "sigma" in std or "s_coordinate" in std:
             return {
@@ -64,7 +72,11 @@ def classify_vertical_coordinate(ds: xr.Dataset) -> dict[str, Any]:
                 "positive": positive or "down",
                 "warning": None,
             }
-        if low in VERTICAL_DEPTH_ALIASES or std == "depth" or (units in {"m", "meter", "meters"} and low not in LAT_ALIASES | LON_ALIASES):
+        if (
+            low in VERTICAL_DEPTH_ALIASES
+            or std == "depth"
+            or (name in coord_names and units in {"m", "meter", "meters"} and low not in LAT_ALIASES | LON_ALIASES)
+        ):
             return {
                 "kind": "z_depth",
                 "name": name,

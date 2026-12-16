@@ -24,7 +24,7 @@ const WORKFLOW_STARTERS = [
   },
 ];
 
-export function ComposerQuickDock({ ctx, sessionId, useDocumentPortal, useWorkspaces }: any) {
+export function ComposerQuickDock({ ctx, sessionId, useDocumentPortal, useWorkspaces, inputActions }: any) {
   const [open, setOpen] = useState(false);
   const [datasets, setDatasets] = useState<any[]>([]);
   const [rect, setRect] = useState<{ left: number; bottom: number } | null>(null);
@@ -68,7 +68,7 @@ export function ComposerQuickDock({ ctx, sessionId, useDocumentPortal, useWorksp
   }
 
   function insertPrompt(prompt: string) {
-    stagePromptInSession(ctx, sessionId, prompt);
+    stagePromptInSession(ctx, sessionId, prompt, inputActions);
     setOpen(false);
   }
 

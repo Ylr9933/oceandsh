@@ -26,24 +26,29 @@ export function stagePromptInSession(
   ctx: any,
   sessionId: string | undefined,
   prompt: string,
+  inputActions?: { setDraft?: (text: string) => void },
 ): { ok: boolean; error?: string } {
-  if (!sessionId || !ctx?.sessions?.retain || !ctx?.conversation?.input?.requestDraftInitialization) {
-    return { ok: false, error: 'Open an active conversation session to stage a prompt.' };
-  }
-  const retained = ctx.sessions.retain(sessionId, { source: 'oceandsh-studio' });
-  try {
-    const result = ctx.conversation.input.requestDraftInitialization(retained.binding, {
-      prompt,
-      whenDraftExists: 'append',
-    });
-    if (result !== 'applied') {
-      return { ok: false, error: 'Chat composer is currently busy submitting a message.' };
+  if (sessionId && ctx?.sessions?.retain && ctx?.conversation?.input?.requestDraftInitialization) {
+    const retained = ctx.sessions.retain(sessionId, { source: 'oceandsh-studio' });
+    try {
+      const result = ctx.conversation.input.requestDraftInitialization(retained.binding, {
+        prompt,
+        whenDraftExists: 'append',
+      });
+      if (result !== 'applied') {
+        return { ok: false, error: 'Chat composer is currently busy submitting a message.' };
+      }
+      ctx.uiWorkspace?.openSession?.(sessionId);
+      return { ok: true };
+    } finally {
+      retained.release();
     }
-    ctx.uiWorkspace?.openSession?.(sessionId);
-    return { ok: true };
-  } finally {
-    retained.release();
   }
+  if (typeof inputActions?.setDraft === 'function') {
+    inputActions.setDraft(prompt);
+    return { ok: true };
+  }
+  return { ok: false, error: 'Open an active conversation session to stage a prompt.' };
 }
 
 export function openStudioTab(ctx: any, params?: Record<string, unknown>) {
