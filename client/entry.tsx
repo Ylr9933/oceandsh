@@ -35,7 +35,12 @@ const STUDIO_TAB_KIND = 'ocean-studio';
 function StudioTabTitle({ useTabInfo }: any) {
   const info = useTabInfo?.();
   const title = info?.tab?.title || 'Ocean Studio';
-  return <span>{title}</span>;
+  return (
+    <span style={{ display: 'inline-flex', alignItems: 'center', gap: 5 }}>
+      <OceanWaveIcon size={13} />
+      <span>{title}</span>
+    </span>
+  );
 }
 
 function MountStyles() {

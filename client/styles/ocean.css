@@ -212,8 +212,14 @@ body[data-ds-dark-theme] .ocean-tool-card {
 
 .ocean-grid-2 {
   display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(180px, 1fr));
+  grid-template-columns: repeat(2, minmax(0, 1fr));
   gap: 8px;
+}
+
+@media (max-width: 420px) {
+  .ocean-grid-2 {
+    grid-template-columns: 1fr;
+  }
 }
 
 .ocean-kpi-strip {

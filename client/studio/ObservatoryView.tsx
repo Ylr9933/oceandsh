@@ -18,6 +18,7 @@ interface ObservatoryViewProps {
 }
 
 export function ObservatoryView({ state, ctx }: ObservatoryViewProps) {
+  const checking = state.statusInfo === null;
   const ready = state.statusInfo?.ready === true;
   const ogInstalled = state.statusInfo?.health?.oceangraph_installed === true;
 
@@ -50,7 +51,7 @@ export function ObservatoryView({ state, ctx }: ObservatoryViewProps) {
       {/* Runtime & Provenance Strip */}
       <MetricStrip
         items={[
-          { label: 'Runtime', value: ready ? 'Ready' : 'Setup Needed' },
+          { label: 'Runtime', value: checking ? 'Checking…' : ready ? 'Ready' : 'Setup Needed' },
           { label: 'Datasets', value: state.datasets.length },
           { label: 'Session Runs', value: state.runs.length },
           { label: 'OceanGraph', value: ogInstalled ? 'Linked' : 'Optional' },
