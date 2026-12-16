@@ -1,4 +1,4 @@
-import { FormEvent, useState } from 'react';
+import { FormEvent, useEffect, useState } from 'react';
 import { BarChart3, Compass, Download, Filter, Globe, MessageSquare, Search, ShieldCheck } from 'lucide-react';
 import { sendToAgent } from '../api/client';
 import { FigureStage } from '../components/FigureStage';
@@ -48,6 +48,22 @@ export function DataQcView({ state, ctx }: DataQcViewProps) {
   const qcRes = state.lastResults.quality;
   const sumRes = state.lastResults.summary;
   const erddapSearchRes = state.lastResults.erddap_search;
+  const varSig = numericVars.map(v => v.name).join(',');
+
+  useEffect(() => {
+    if (numericVars.length === 0) return;
+    if (summaryVar && !numericVars.some(v => v.name === summaryVar)) {
+      setSummaryVar(numericVars[0].name);
+    }
+    if (!qcVar || !numericVars.some(v => v.name === qcVar)) {
+      const next = numericVars[0];
+      setQcVar(next.name);
+      const [lo, hi] = getDefaultQartodBounds(next.name, next.units);
+      setQcLower(lo);
+      setQcUpper(hi);
+    }
+  // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [state.activePath, varSig]);
 
   async function askAgent(prompt: string) {
     const res = await sendToAgent(ctx, state.sessionId, prompt, { autoSend: true });
@@ -182,7 +198,7 @@ export function DataQcView({ state, ctx }: DataQcViewProps) {
                 <div className="ocean-card-header">
                   <h3 className="ocean-card-title"><BarChart3 size={14} /> Area-Weighted Summary &amp; Trend</h3>
                   <div className="ocean-row" style={{ gap: 6 }}>
-                    <select className="ocean-select" style={{ width: 130 }} value={selectedSummaryVar} onChange={e => setSummaryVar(e.target.value)}>
+                    <select className="ocean-select" style={{ minWidth: 110, flex: '0 1 auto' }} value={selectedSummaryVar} onChange={e => setSummaryVar(e.target.value)}>
                       {numericVars.length === 0 ? <option value="sst">sst</option> : numericVars.map(v => <option key={v.name} value={v.name}>{v.name}</option>)}
                     </select>
                     <button
@@ -251,7 +267,7 @@ export function DataQcView({ state, ctx }: DataQcViewProps) {
                         path: state.activePath,
                         bbox: state.bbox,
                         ...(subsetStart && subsetEnd ? { start: subsetStart, end: subsetEnd } : {}),
-                      }).then(() => showToast('Saved subset NetCDF to workspace.'))}
+                      }).then(r => { if (r) showToast('Saved subset NetCDF to workspace.'); })}
                     >
                       Save Subset NetCDF
                     </button>
@@ -311,7 +327,9 @@ export function DataQcView({ state, ctx }: DataQcViewProps) {
                   bbox: state.bbox,
                   start: startDate,
                   end: endDate,
-                }).then(r => executeStudioAction('inspect', { path: r.artifacts.dataset_nc })).then(() => showToast('Downloaded & inspected NOAA NetCDF.'))}
+                })
+                  .then(r => (r?.artifacts?.dataset_nc ? executeStudioAction('inspect', { path: r.artifacts.dataset_nc }) : null))
+                  .then(ins => { if (ins) showToast('Downloaded & inspected NOAA NetCDF.'); })}
               >
                 <Download size={13} /> Download
               </button>
@@ -325,7 +343,9 @@ export function DataQcView({ state, ctx }: DataQcViewProps) {
                 type="button"
                 className="ocean-btn ocean-btn-sm"
                 disabled={Boolean(state.busyAction)}
-                onClick={() => void executeStudioAction('float_search', { bbox: state.bbox, limit: 8 }).then(r => showToast(`Found ${r.floats?.length || 0} Argo floats (plotted on Observatory map).`))}
+                onClick={() => void executeStudioAction('float_search', { bbox: state.bbox, limit: 8 }).then(r => {
+                  if (r) showToast(`Found ${r.floats?.length || 0} Argo floats (plotted on Observatory map).`);
+                })}
               >
                 Discover Floats in Active ROI
               </button>

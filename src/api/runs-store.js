@@ -149,14 +149,14 @@ export function createRunsStore() {
         for (const out of m.outputs || []) {
           if (!out?.path || !existsSync(out.path)) continue;
           const name = basename(out.path).toLowerCase();
-          if (name === 'figure.png') artifacts.figure_png = out.path;
-          else if (name === 'figure.pdf') artifacts.figure_pdf = out.path;
+          if (name === 'overlay.png') artifacts.overlay_png = out.path;
           else if (name === 'ts_diagram.png') artifacts.ts_figure_png = out.path;
           else if (name === 'ts_diagram.pdf') artifacts.ts_figure_pdf = out.path;
-          else if (name === 'overlay.png') artifacts.overlay_png = out.path;
+          else if (name === 'figure.png' || (name.endsWith('.png') && !artifacts.figure_png)) artifacts.figure_png = out.path;
+          else if (name === 'figure.pdf' || (name.endsWith('.pdf') && !artifacts.figure_pdf)) artifacts.figure_pdf = out.path;
           else if (name === 'report.html') artifacts.report_html = out.path;
           else if (name === 'report.md') artifacts.report_md = out.path;
-          else if (name.endsWith('.nc')) artifacts.dataset_nc = out.path;
+          else if (name.endsWith('.nc') && !artifacts.dataset_nc) artifacts.dataset_nc = out.path;
         }
         const fakeResult = decorateArtifacts({ action: m.action, summary: m.summary || {}, artifacts, manifest: m });
         const entry = {

@@ -57,7 +57,7 @@ def render_events_figure(
 
     ax.set_ylabel(f"{var_label.upper()} [{units_str}]" if units_str else var_label.upper())
     ax.legend(loc="upper left", ncol=2, fontsize=8.5)
-    fig.suptitle(title, x=0.125, y=0.985, ha="left", fontsize=12.0, fontweight="semibold", color="#0F172A")
+    fig.suptitle(title, x=0.125, y=0.985, ha="left", fontsize=12.0, fontweight="bold", color="#0F172A")
     fig.text(0.125, 0.935, subtitle_note, ha="left", fontsize=9.0, color="#475569")
     fig.subplots_adjust(top=0.86)
     fig.autofmt_xdate()
@@ -109,9 +109,9 @@ def render_taylor_diagram(models: dict[str, dict[str, Any]], run_dir: Path) -> t
             clip_on=False,
         )
 
-    ax.set_xlabel("Normalized Standard Deviation", labelpad=14)
+    ax.set_xlabel("Normalized Standard Deviation", labelpad=24)
     ax.text(np.deg2rad(45), max_std * 1.12, "Correlation (r)", rotation=-45, ha="center", va="center", fontsize=9.5, color="#334155")
-    fig.suptitle("Normalized Polar Taylor Diagram", x=0.06, y=0.97, ha="left", fontsize=12.5, fontweight="semibold", color="#0F172A")
+    fig.suptitle("Normalized Polar Taylor Diagram", x=0.06, y=0.97, ha="left", fontsize=12.5, fontweight="bold", color="#0F172A")
     ax.legend(loc="upper left", bbox_to_anchor=(1.06, 0.98), fontsize=8.5, frameon=True)
-    fig.subplots_adjust(left=0.08, right=0.66, top=0.88, bottom=0.14)
+    fig.subplots_adjust(left=0.08, right=0.66, top=0.88, bottom=0.18)
     return save_figure_pair(fig, run_dir, "taylor_diagram")

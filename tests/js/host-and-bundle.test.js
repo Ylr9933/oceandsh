@@ -61,7 +61,7 @@ test('host plugin registers 20 ocean tools with presentationMeta, 3 skills, 2 sy
   assert.equal(prompts.length, 2);
   assert.equal(prompts[0].name, 'oceandsh:scientist');
   assert.equal(prompts[1].name, 'oceandsh:live-context');
-  assert.equal(routes.length, 10);
+  assert.equal(routes.length, 11);
 
   for (const d of disposers) d();
 });
@@ -235,10 +235,31 @@ test('contextStore, SSE events stream, save_script safety, and disk run hydratio
     assert.equal(sampleRes.status, 'ok');
     assert.ok(contextStore.get().activePath);
 
-    // 3. Re-hydrate a brand new runsStore from disk
+    // 3. Re-hydrate a brand new runsStore from disk & verify non-default plot filenames survive
+    const curPlot = await handlers.run.handler(new Request('http://localhost/api/oceandsh/run', {
+      method: 'POST',
+      body: JSON.stringify({ action: 'plot', cwd: workDir, path: sampleRes.summary.primary_path, kind: 'currents', bg_var: 'ssh' }),
+    }));
+    assert.ok(curPlot.artifact_urls.figure_png);
+    const secPlot = await handlers.run.handler(new Request('http://localhost/api/oceandsh/run', {
+      method: 'POST',
+      body: JSON.stringify({ action: 'plot', cwd: workDir, path: sampleRes.summary.primary_path, kind: 'section', variable: 'temp' }),
+    }));
+    assert.ok(secPlot.artifact_urls.figure_png);
+
     const hydratedStore = createRunsStore();
     hydratedStore.hydrateFromDisk(workDir);
     assert.ok(hydratedStore.list().some(r => r.runId === sampleRes.manifest.run_id));
+    const rehydratedCur = hydratedStore.list().find(r => r.runId === curPlot.manifest.run_id);
+    const rehydratedSec = hydratedStore.list().find(r => r.runId === secPlot.manifest.run_id);
+    assert.ok(rehydratedCur?.artifactUrls?.figure_png, 'currents.png must survive disk hydration');
+    assert.ok(rehydratedCur?.artifactUrls?.figure_pdf, 'currents.pdf must survive disk hydration');
+    assert.ok(rehydratedSec?.artifactUrls?.figure_png, 'section.png must survive disk hydration');
+
+    // 3b. Verify /api/oceandsh/coastlines serves valid GeoJSON FeatureCollection
+    const coast = await handlers.coastlines.handler(new Request('http://localhost/api/oceandsh/coastlines'));
+    assert.equal(coast.type, 'FeatureCollection');
+    assert.ok(Array.isArray(coast.features) && coast.features.length > 500);
 
     // 4. Verify SSE /api/oceandsh/events stream emits initial snapshot
     const abort = new AbortController();

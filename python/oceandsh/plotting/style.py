@@ -26,7 +26,7 @@ def apply_editorial_style() -> None:
         "font.family": "DejaVu Sans",
         "font.size": 10,
         "axes.titlesize": 11.5,
-        "axes.titleweight": "semibold",
+        "axes.titleweight": "bold",
         "axes.labelsize": 10,
         "xtick.labelsize": 9,
         "ytick.labelsize": 9,
@@ -62,6 +62,34 @@ def pick_cmap(var_name: str, requested: str | None = None):
     if any(k in low for k in ("depth", "bathy", "elev")):
         return cmocean.cm.deep
     return cmocean.cm.thermal
+
+
+def cmap_key(var_name: str, requested: str | None = None) -> str:
+    """Return short canonical perceptual colormap name for UI colorbar legends."""
+    if requested and hasattr(cmocean.cm, requested.strip().lower()):
+        return requested.strip().lower()
+    low = var_name.lower()
+    if any(k in low for k in ("anom", "ssta", "sla", "ssh", "zos", "bias", "err")):
+        return "balance"
+    if any(k in low for k in ("sal", "psal", "sss", "so")):
+        return "haline"
+    if any(k in low for k in ("sig", "dens", "rho")):
+        return "dense"
+    if any(k in low for k in ("speed", "spd", "vel", "eke")):
+        return "speed"
+    if any(k in low for k in ("o2", "oxy", "doxy")):
+        return "oxy"
+    if "chl" in low:
+        return "algae"
+    if any(k in low for k in ("depth", "bathy", "elev")):
+        return "deep"
+    return "thermal"
+
+
+def is_diverging_cmap(cmap) -> bool:
+    """Return True when the colormap is diverging and should be symmetrically centered at zero."""
+    name = str(getattr(cmap, "name", "")).lower()
+    return any(tok in name for tok in ("balance", "delta", "curl", "diff", "rdbu", "coolwarm", "bwr", "seismic"))
 
 
 def fmt_lon(x: float, _pos: int | None = None) -> str:

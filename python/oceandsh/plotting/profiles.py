@@ -52,31 +52,33 @@ def render_argo_figures(
         f"Argo TEOS-10 Hydrographic Profile ({lat_s}, {lon_s}) — "
         f"{summary['valid_levels']} valid levels | MLD {summary['mld_m']} m | BLT {summary['blt_m']} m",
         fontsize=12.0,
-        fontweight="semibold",
+        fontweight="bold",
         y=0.985,
     )
     fig.tight_layout(rect=(0, 0, 1, 0.94))
     prof_png, prof_pdf = save_figure_pair(fig, run_dir, "argo_profile")
 
     # 2. T-S Diagram with sigma0 isopycnal contours
-    fig_ts, ax_ts = plt.subplots(figsize=(7.0, 5.8))
-    sa_pad = max(0.3, 0.08 * (np.max(sa) - np.min(sa)))
-    ct_pad = max(1.0, 0.08 * (np.max(ct) - np.min(ct)))
+    fig_ts, ax_ts = plt.subplots(figsize=(7.2, 5.8))
+    sa_pad = max(0.38, 0.24 * (float(np.max(sa)) - float(np.min(sa))))
+    ct_pad = max(1.2, 0.12 * (float(np.max(ct)) - float(np.min(ct))))
     sa_grid = np.linspace(np.min(sa) - sa_pad, np.max(sa) + sa_pad, 80)
     ct_grid = np.linspace(np.min(ct) - ct_pad, np.max(ct) + ct_pad, 80)
     sg, tg = np.meshgrid(sa_grid, ct_grid)
     sig_grid = gsw.sigma0(sg, tg)
 
     cs = ax_ts.contour(sa_grid, ct_grid, sig_grid, levels=10, colors="#64748B", linewidths=0.8, linestyles="--", alpha=0.7)
-    ax_ts.clabel(cs, inline=True, fontsize=8, fmt="%.1f kg m\u207b\u00b3")
+    ax_ts.clabel(cs, inline=True, inline_spacing=4, fontsize=8, fmt="%.1f")
 
     sc = ax_ts.scatter(sa, ct, c=p, cmap="viridis_r", s=28, edgecolor="#0F172A", linewidth=0.35, zorder=4)
     ax_ts.plot(sa, ct, color="#334155", linewidth=0.9, alpha=0.55, zorder=3)
+    ax_ts.set_xlim(float(sa_grid[0]), float(sa_grid[-1]))
+    ax_ts.set_ylim(float(ct_grid[0]), float(ct_grid[-1]))
     cbar = fig_ts.colorbar(sc, ax=ax_ts, pad=0.025)
     cbar.set_label("Sea Pressure [dbar]")
     ax_ts.set_xlabel(r"Absolute Salinity $S_A$ [g kg$^{-1}$]")
     ax_ts.set_ylabel(r"Conservative Temperature $\Theta$ [$\degree$C]")
-    ax_ts.set_title(rf"TEOS-10 $\Theta$–$S_A$ Diagram ({lat_s}, {lon_s}) with $\sigma_0$ Isopycnals", loc="left", pad=10)
+    ax_ts.set_title(rf"TEOS-10 $\Theta$–$S_A$ ({lat_s}, {lon_s}) — $\sigma_0$ [kg m$^{{-3}}$]", loc="left", pad=10, fontweight="bold")
     ts_png, ts_pdf = save_figure_pair(fig_ts, run_dir, "ts_diagram")
 
     return prof_png, prof_pdf, ts_png, ts_pdf

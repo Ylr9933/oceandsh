@@ -116,7 +116,9 @@ export function ResearchLabView({ state, ctx }: ResearchLabViewProps) {
                 type="button"
                 className="ocean-btn"
                 disabled={Boolean(state.busyAction)}
-                onClick={() => void executeStudioAction('oceangraph', { mode: 'xihe_forecast_inspect', path: state.activePath }).then(() => showToast('Inspected forecast compatibility.'))}
+                onClick={() => void executeStudioAction('oceangraph', { mode: 'xihe_forecast_inspect', path: state.activePath }).then(r => {
+                  if (r) showToast('Inspected forecast compatibility.');
+                })}
               >
                 Inspect Forecast Field
               </button>

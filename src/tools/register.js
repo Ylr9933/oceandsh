@@ -109,7 +109,20 @@ export function registerOceanToolsAndGuidance(ctx, { subprocess, runsStore, cont
           signal: execution.signal,
         });
         const recorded = runsStore.record(result, { cwd, inputPath: args?.path });
-        contextStore?.syncFromToolResult(action, args, recorded, recorded.run, 'agent');
+        const syncedCtx = contextStore?.syncFromToolResult(action, args, recorded, recorded.run, 'agent');
+        if (
+          action !== 'inspect'
+          && syncedCtx?.activePath
+          && syncedCtx.inspectMeta?.summary?.path !== syncedCtx.activePath
+        ) {
+          void executePythonAction(subprocess, 'inspect', { path: syncedCtx.activePath }, { cwd })
+            .then(meta => {
+              if (meta?.metadata && contextStore?.get().activePath === syncedCtx.activePath) {
+                contextStore.update({ inspectMeta: meta }, 'agent');
+              }
+            })
+            .catch(() => {});
+        }
         return JSON.parse(JSON.stringify(recorded));
       },
     }));

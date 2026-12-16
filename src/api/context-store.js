@@ -28,6 +28,7 @@ export function createContextStore(initialCwd = '') {
     featuredCaption: '',
     mapOverlayUrl: '',
     mapOverlayBounds: null,
+    mapOverlayMeta: null,
     lastSyncLabel: '',
     updatedAt: new Date().toISOString(),
     updatedBy: 'init',
@@ -122,6 +123,7 @@ export function createContextStore(initialCwd = '') {
     if (result.artifact_urls?.overlay_png && sb) {
       patch.mapOverlayUrl = result.artifact_urls.overlay_png;
       patch.mapOverlayBounds = [sb.west, sb.south, sb.east, sb.north];
+      patch.mapOverlayMeta = result.summary?.overlay_meta || null;
     }
 
     return update(patch, source);

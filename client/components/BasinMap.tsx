@@ -40,6 +40,7 @@ interface BasinMapProps {
   onChangeNasaSstDate?: (date: string) => void;
   overlayUrl?: string;
   overlayBounds?: [number, number, number, number] | null;
+  overlayMeta?: { variable?: string; units?: string; vmin?: number; vmax?: number; cmap?: string } | null;
   showOverlay?: boolean;
   overlayOpacity?: number;
   onToggleOverlay?: (show: boolean) => void;
@@ -81,6 +82,17 @@ function formatCoord(lat: number, lon: number): string {
   return `${Math.abs(lat).toFixed(2)}°${ns}, ${Math.abs(normLon).toFixed(2)}°${ew}`;
 }
 
+const OVERLAY_RAMPS: Record<string, string> = {
+  thermal: 'linear-gradient(90deg, #042333, #573b88, #c85258, #f9c74f)',
+  haline: 'linear-gradient(90deg, #2a186c, #1f6f8b, #4ec082, #fdef9a)',
+  dense: 'linear-gradient(90deg, #e7f0fa, #7ea8be, #4357ad, #29173c)',
+  speed: 'linear-gradient(90deg, #f3f7d4, #6ebc5a, #1d745a, #172313)',
+  balance: 'linear-gradient(90deg, #1b2d80, #7fb3d5, #f2f2f2, #d46b57, #611216)',
+  oxy: 'linear-gradient(90deg, #400505, #d99124, #f5f5f5, #1f5f8b)',
+  algae: 'linear-gradient(90deg, #d7f9d1, #5ebc79, #1d6f42, #112a1d)',
+  deep: 'linear-gradient(90deg, #fdfdcd, #5ac2a5, #3a6fa1, #28194a)',
+};
+
 export function BasinMap({
   selectedId,
   bbox,
@@ -92,6 +104,7 @@ export function BasinMap({
   onChangeNasaSstDate,
   overlayUrl = '',
   overlayBounds = null,
+  overlayMeta = null,
   showOverlay = true,
   overlayOpacity = 0.72,
   onToggleOverlay,
@@ -110,6 +123,7 @@ export function BasinMap({
     base?: LeafletNS.TileLayer;
     ref?: LeafletNS.TileLayer;
     sst?: LeafletNS.TileLayer;
+    offlineGeo?: LeafletNS.GeoJSON;
     raster?: LeafletNS.ImageOverlay;
     roi?: LeafletNS.Rectangle;
     dataset?: LeafletNS.Rectangle;
@@ -293,6 +307,42 @@ export function BasinMap({
     }
   }, [overlayUrl, overlayBounds, showOverlay, overlayOpacity]);
 
+  // Offline Natural Earth 50m coastline fallback when ocean tiles cannot be loaded
+  useEffect(() => {
+    const map = mapRef.current;
+    if (!map) return;
+    const L = getLeaflet();
+    let cancelled = false;
+
+    if (!tileOffline) {
+      layerGroupRef.current.offlineGeo?.remove();
+      layerGroupRef.current.offlineGeo = undefined;
+      return;
+    }
+
+    void fetch('/api/oceandsh/coastlines')
+      .then(r => r.json())
+      .then(res => {
+        if (cancelled || !res?.ok || !res.data) return;
+        layerGroupRef.current.offlineGeo?.remove();
+        layerGroupRef.current.offlineGeo = L.geoJSON(res.data, {
+          interactive: false,
+          style: {
+            color: '#64748b',
+            weight: 1,
+            fillColor: '#1e293b',
+            fillOpacity: 0.92,
+          },
+        }).addTo(map);
+        layerGroupRef.current.offlineGeo.bringToBack();
+      })
+      .catch(() => {});
+
+    return () => {
+      cancelled = true;
+    };
+  }, [tileOffline]);
+
   // Sync ROI rectangle, dataset footprint, Argo floats, and station marker
   useEffect(() => {
     const map = mapRef.current;
@@ -450,7 +500,7 @@ export function BasinMap({
           </button>
           <span className="ocean-map-chip ocean-mono">{cursorText}</span>
           {drawMode && <span className="ocean-map-chip is-accent">Drag on ocean</span>}
-          {tileOffline && <span className="ocean-map-chip is-warn">Tiles offline</span>}
+          {tileOffline && <span className="ocean-map-chip is-warn">Vector Coastlines (Offline)</span>}
         </div>
       </div>
 
@@ -485,20 +535,34 @@ export function BasinMap({
               checked={showOverlay}
               onChange={e => onToggleOverlay?.(e.target.checked)}
             />
-            Drape Active Field on Bathymetry
+            Drape Active Field{overlayMeta?.variable ? ` (${overlayMeta.variable})` : ''}
           </label>
           {showOverlay && (
-            <div className="ocean-row" style={{ gap: 6, flexWrap: 'nowrap' }}>
-              <span className="ocean-muted" style={{ fontSize: 11 }}>Opacity</span>
-              <input
-                type="range"
-                min={0.15}
-                max={1}
-                step={0.05}
-                value={overlayOpacity}
-                onChange={e => onChangeOverlayOpacity?.(Number(e.target.value))}
-                style={{ width: 90 }}
-              />
+            <div className="ocean-row" style={{ gap: 10, flexWrap: 'wrap' }}>
+              {overlayMeta && Number.isFinite(overlayMeta.vmin) && Number.isFinite(overlayMeta.vmax) && (
+                <div className="ocean-sst-legend">
+                  <span className="ocean-mono">{Number(overlayMeta.vmin).toFixed(2)}</span>
+                  <span
+                    className="ocean-sst-ramp"
+                    style={{ background: OVERLAY_RAMPS[overlayMeta.cmap || 'thermal'] || OVERLAY_RAMPS.thermal }}
+                  />
+                  <span className="ocean-mono">
+                    {Number(overlayMeta.vmax).toFixed(2)}{overlayMeta.units ? ` ${overlayMeta.units}` : ''}
+                  </span>
+                </div>
+              )}
+              <div className="ocean-row" style={{ gap: 6, flexWrap: 'nowrap' }}>
+                <span className="ocean-muted" style={{ fontSize: 11 }}>Opacity</span>
+                <input
+                  type="range"
+                  min={0.15}
+                  max={1}
+                  step={0.05}
+                  value={overlayOpacity}
+                  onChange={e => onChangeOverlayOpacity?.(Number(e.target.value))}
+                  style={{ width: 80 }}
+                />
+              </div>
             </div>
           )}
         </div>

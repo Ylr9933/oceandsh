@@ -113,10 +113,14 @@ export function ObservatoryView({ state, ctx }: ObservatoryViewProps) {
           onChangeBasemap={bm => patchStudio({ basemap: bm })}
           nasaSstEnabled={state.nasaSstEnabled}
           nasaSstDate={state.nasaSstDate}
-          onToggleNasaSst={enabled => patchStudio({ nasaSstEnabled: enabled })}
+          onToggleNasaSst={enabled => patchStudio({
+            nasaSstEnabled: enabled,
+            ...(enabled && state.showDatasetOverlay ? { showDatasetOverlay: false } : {}),
+          })}
           onChangeNasaSstDate={d => patchStudio({ nasaSstDate: d })}
           overlayUrl={state.mapOverlayUrl}
           overlayBounds={state.mapOverlayBounds}
+          overlayMeta={state.mapOverlayMeta}
           showOverlay={state.showDatasetOverlay}
           overlayOpacity={state.datasetOverlayOpacity}
           onToggleOverlay={v => patchStudio({ showDatasetOverlay: v }, { syncToHost: false })}
@@ -207,8 +211,8 @@ export function ObservatoryView({ state, ctx }: ObservatoryViewProps) {
       <div className="ocean-card">
         <div className="ocean-card-header">
           <h3 className="ocean-card-title"><FileSpreadsheet size={14} /> Workspace Datasets</h3>
-          <span className="ocean-muted ocean-mono" style={{ maxWidth: 190, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }} title={state.cwd}>
-            {state.cwd || 'Active workspace'}
+          <span className="ocean-muted ocean-mono" style={{ maxWidth: 190, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }} title={state.cwd || 'Active workspace'}>
+            {(state.cwd && state.cwd.split(/[\\/]/).filter(Boolean).pop()) || 'Active workspace'}
           </span>
         </div>
         {state.datasets.length === 0 ? (

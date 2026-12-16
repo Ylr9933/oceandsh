@@ -7,8 +7,8 @@ export function ReportsView({ state, ctx }: { state: StudioState; ctx: any }) {
   const [title, setTitle] = useState('Oceanographic Research Brief');
   const [notes, setNotes] = useState('');
 
-  // Show only genuine scientific findings & figures (never clutter with prior compiled reports or scripts)
-  const scientificRuns = state.runs.filter(r => r.action !== 'report' && r.action !== 'code');
+  // Show only genuine scientific findings & figures (exclude setup, scripts, and compiled reports)
+  const scientificRuns = state.runs.filter(r => r.action !== 'report' && r.action !== 'code' && r.action !== 'sample');
   const pinnedRuns = scientificRuns.filter(r => state.pinnedRunIds.includes(r.runId));
   const reportRes = state.lastResults.report;
 
