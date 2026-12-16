@@ -1,0 +1,64 @@
+import { useState } from 'react';
+import { Download, MessageSquare, Pin, ZoomIn, ZoomOut } from 'lucide-react';
+
+interface FigureStageProps {
+  imageUrl: string;
+  pdfUrl?: string;
+  caption?: string;
+  runId?: string;
+  pinned?: boolean;
+  onPin?: () => void;
+  onDiscuss?: () => void;
+}
+
+export function FigureStage({ imageUrl, pdfUrl, caption, runId, pinned, onPin, onDiscuss }: FigureStageProps) {
+  const [zoom, setZoom] = useState(1);
+
+  if (!imageUrl) {
+    return (
+      <div className="ocean-card" style={{ alignItems: 'center', textAlign: 'center', padding: '22px 16px' }}>
+        <div className="ocean-muted">No figure rendered yet. Select a plot type below or load the benchmark suite to preview publication graphics.</div>
+      </div>
+    );
+  }
+
+  return (
+    <div className="ocean-figure-stage">
+      <div className="ocean-figure-viewport">
+        <img
+          src={imageUrl}
+          alt={caption || 'Oceanographic figure'}
+          style={{ transform: `scale(${zoom})`, transformOrigin: 'top center', transition: 'transform 0.15s ease' }}
+        />
+      </div>
+      <div className="ocean-figure-bar">
+        <span className="ocean-muted" style={{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
+          {caption || 'Publication Figure'} {runId ? `· ${runId}` : ''}
+        </span>
+        <div className="ocean-row" style={{ gap: 4, flexWrap: 'nowrap' }}>
+          <button type="button" className="ocean-btn ocean-btn-sm ocean-btn-ghost" onClick={() => setZoom(z => Math.max(0.75, +(z - 0.25).toFixed(2)))} title="Zoom out">
+            <ZoomOut size={13} />
+          </button>
+          <button type="button" className="ocean-btn ocean-btn-sm ocean-btn-ghost" onClick={() => setZoom(z => Math.min(2.25, +(z + 0.25).toFixed(2)))} title="Zoom in">
+            <ZoomIn size={13} />
+          </button>
+          {pdfUrl && (
+            <a className="ocean-btn ocean-btn-sm" href={pdfUrl} target="_blank" rel="noreferrer" download>
+              <Download size={12} /> PDF
+            </a>
+          )}
+          {onPin && (
+            <button type="button" className={`ocean-btn ocean-btn-sm ${pinned ? 'ocean-btn-primary' : ''}`} onClick={onPin}>
+              <Pin size={12} /> {pinned ? 'Pinned' : 'Pin'}
+            </button>
+          )}
+          {onDiscuss && (
+            <button type="button" className="ocean-btn ocean-btn-sm" onClick={onDiscuss}>
+              <MessageSquare size={12} /> Discuss
+            </button>
+          )}
+        </div>
+      </div>
+    </div>
+  );
+}
