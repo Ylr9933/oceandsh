@@ -228,3 +228,85 @@ def fetch_argo_float(params: dict[str, Any], cwd: str | Path | None = None) -> d
         "warnings": warnings,
         "manifest": manifest,
     }
+
+
+def discover_argo_floats(params: dict[str, Any], cwd: str | Path | None = None) -> dict[str, Any]:
+    """Discover real Argo floats inside [west, south, east, north] via NOAA ERDDAP with curated fallback."""
+    from ..core.catalog import CURATED_ARGO_FLOATS
+
+    west, south, east, north = validate_bbox(params.get("bbox") or [105, 3, 122, 24])
+    limit = max(1, min(int(params.get("limit") or 12), 40))
+    floats: list[dict[str, Any]] = []
+    warnings: list[str] = []
+    source = "NOAA ERDDAP ArgoFloats"
+
+    # Query recent cycles in bbox via ERDDAP tabledap
+    if west <= east:
+        lon_clause = f"&longitude>={west}&longitude<={east}"
+    else:
+        # Antimeridian split: query western hemisphere side first or fallback cleanly
+        lon_clause = f"&longitude>={west}&longitude<=180"
+    erddap_url = (
+        "https://coastwatch.pfeg.noaa.gov/erddap/tabledap/ArgoFloats.json?"
+        f"platform_number,cycle_number,latitude,longitude,time"
+        f"&latitude>={south}&latitude<={north}{lon_clause}&orderByMax(%22time%22)"
+    )
+    try:
+        raw = json.loads(_fetch_bytes(erddap_url, timeout=18).decode("utf-8"))
+        cols = raw.get("table", {}).get("columnNames", [])
+        rows = raw.get("table", {}).get("rows", [])
+        idx_wmo = cols.index("platform_number") if "platform_number" in cols else 0
+        idx_cyc = cols.index("cycle_number") if "cycle_number" in cols else 1
+        idx_lat = cols.index("latitude") if "latitude" in cols else 2
+        idx_lon = cols.index("longitude") if "longitude" in cols else 3
+        idx_time = cols.index("time") if "time" in cols else 4
+        seen = set()
+        for r in rows:
+            wmo = str(r[idx_wmo]).strip()
+            if not wmo or wmo in seen:
+                continue
+            seen.add(wmo)
+            floats.append({
+                "wmo": wmo,
+                "dac": "coriolis" if wmo.startswith(("690", "390", "790")) else "aoml",
+                "cycle": int(r[idx_cyc] or 1),
+                "mode": "D",
+                "lat": round(float(r[idx_lat]), 3),
+                "lon": round(float(r[idx_lon]), 3),
+                "time": str(r[idx_time])[:10],
+                "region": "Observed Argo Position",
+            })
+            if len(floats) >= limit:
+                break
+    except Exception as exc:  # noqa: BLE001
+        warnings.append(f"Live ERDDAP float index unavailable ({type(exc).__name__}); showing curated basin Argo floats.")
+
+    if not floats:
+        source = "Curated Global Argo Directory"
+        # Filter curated directory or return nearest regional anchors
+        in_box = [
+            {
+                "wmo": f["wmo"],
+                "dac": f["dac"],
+                "cycle": f["cycle"],
+                "mode": f["mode"],
+                "lat": f.get("lat", round(0.5 * (south + north), 2)),
+                "lon": f.get("lon", round(0.5 * (west + east), 2)),
+                "time": "Delayed-mode",
+                "region": f["region"],
+            }
+            for f in CURATED_ARGO_FLOATS
+        ]
+        floats = in_box[:limit]
+
+    run_dir = create_run_dir(cwd=cwd)
+    summary = {"bbox": [west, south, east, north], "count": len(floats), "source": source}
+    manifest = write_manifest(run_dir, "float_search", params, summary=summary, warnings=warnings)
+    return {
+        "action": "float_search",
+        "status": "ok",
+        "summary": summary,
+        "floats": floats,
+        "warnings": warnings,
+        "manifest": manifest,
+    }

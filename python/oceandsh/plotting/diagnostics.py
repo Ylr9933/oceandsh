@@ -8,7 +8,7 @@ import matplotlib.pyplot as plt
 import numpy as np
 import pandas as pd
 
-from .style import apply_editorial_style, save_figure_pair
+from .style import apply_editorial_style, format_units, save_figure_pair
 
 
 def render_events_figure(
@@ -22,10 +22,9 @@ def render_events_figure(
     """Render extreme event time series with seasonal climatology and shaded exceedance windows."""
     apply_editorial_style()
     mode = summary.get("mode", "mhw")
-    # Display recent 365*2 days if series is multi-decade so events are legible
     if len(dates) > 730:
         sl = slice(-730, None)
-        subtitle_note = "Showing final 2 years of record"
+        subtitle_note = f"Final 2 years ({dates[sl][0].strftime('%Y-%m')} to {dates[sl][-1].strftime('%Y-%m')})"
     else:
         sl = slice(None)
         subtitle_note = f"{len(dates)} time steps"
@@ -35,12 +34,14 @@ def render_events_figure(
     c_sub = clim[sl]
     t_sub = thresh[sl]
 
-    fig, ax = plt.subplots(figsize=(9.2, 4.4))
-    ax.plot(d_sub, v_sub, color="#0F172A", linewidth=1.1, label=summary.get("variable", "sst"))
+    fig, ax = plt.subplots(figsize=(9.4, 4.6))
+    var_label = summary.get("variable", "sst")
+    units_str = format_units(summary.get("units") or ("mg L-1" if mode == "hypoxia" else "degree_C"))
+    ax.plot(d_sub, v_sub, color="#0F172A", linewidth=1.15, label=var_label.upper())
 
     if mode in {"mhw", "mcs"}:
-        ax.plot(d_sub, c_sub, color="#0B4F6C", linewidth=1.2, linestyle="-", label="Seasonal climatology")
-        ax.plot(d_sub, t_sub, color="#D97706", linewidth=1.1, linestyle="--", label=f"P{summary.get('percentile', 90):.0f} threshold")
+        ax.plot(d_sub, c_sub, color="#0B4F6C", linewidth=1.25, linestyle="-", label="Seasonal climatology")
+        ax.plot(d_sub, t_sub, color="#D97706", linewidth=1.15, linestyle="--", label=f"P{summary.get('percentile', 90):.0f} threshold")
         exceed = (v_sub > t_sub) if mode == "mhw" else (v_sub < t_sub)
         fill_color = "#DC2626" if mode == "mhw" else "#2563EB"
         ax.fill_between(d_sub, t_sub, v_sub, where=exceed & np.isfinite(v_sub), color=fill_color, alpha=0.35, label=f"{mode.upper()} exceedance")
@@ -54,54 +55,63 @@ def render_events_figure(
         ax.fill_between(d_sub, t_sub, v_sub, where=(v_sub > t_sub) & np.isfinite(v_sub), color="#DC2626", alpha=0.3)
         title = f"Ocean Anomaly Event Diagnostics ({summary['event_count']} events)"
 
-    ax.set_ylabel(summary.get("variable", "value"))
-    ax.set_title(f"{title} — {subtitle_note}", loc="left")
+    ax.set_ylabel(f"{var_label.upper()} [{units_str}]" if units_str else var_label.upper())
     ax.legend(loc="upper left", ncol=2, fontsize=8.5)
+    fig.suptitle(title, x=0.125, y=0.985, ha="left", fontsize=12.0, fontweight="semibold", color="#0F172A")
+    fig.text(0.125, 0.935, subtitle_note, ha="left", fontsize=9.0, color="#475569")
+    fig.subplots_adjust(top=0.86)
     fig.autofmt_xdate()
     return save_figure_pair(fig, run_dir, "events")
 
 
 def render_taylor_diagram(models: dict[str, dict[str, Any]], run_dir: Path) -> tuple[Path, Path]:
-    """Render a polar Taylor Diagram comparing multi-model std ratio, correlation, and cRMSE."""
+    """Render a JPO-quality polar Taylor Diagram comparing std ratio, correlation, and cRMSE."""
     apply_editorial_style()
-    fig = plt.figure(figsize=(7.6, 6.2))
+    has_neg = any(float(m["pearson_r"]) < 0.0 for m in models.values())
+    fig = plt.figure(figsize=(8.6, 6.2))
     ax = fig.add_subplot(111, projection="polar")
 
     ax.set_thetamin(0)
-    ax.set_thetamax(90)
+    ax.set_thetamax(180 if has_neg else 90)
 
-    r_ticks = [0.2, 0.4, 0.6, 0.7, 0.8, 0.9, 0.95, 0.99]
+    r_ticks = [-0.8, -0.4, 0.0, 0.4, 0.6, 0.7, 0.8, 0.9, 0.95, 0.99] if has_neg else [0.2, 0.4, 0.6, 0.7, 0.8, 0.9, 0.95, 0.99]
     ax.set_thetagrids([np.rad2deg(np.arccos(r)) for r in r_ticks], labels=[f"{r:.2f}" for r in r_ticks])
 
-    max_std = max([1.35] + [float(m["std_ratio"]) * 1.15 for m in models.values()])
+    max_std = max([1.35] + [float(m["std_ratio"]) * 1.18 for m in models.values()])
     ax.set_rlim(0, max_std)
 
-    # Centered RMSE contours around reference point (r=1, theta=0)
-    rs, ts = np.meshgrid(np.linspace(0, max_std, 120), np.linspace(0, np.pi / 2, 120))
+    theta_max = np.pi if has_neg else np.pi / 2
+    rs, ts = np.meshgrid(np.linspace(0, max_std, 120), np.linspace(0, theta_max, 120))
     crmse_norm = np.sqrt(1.0 + rs ** 2 - 2.0 * rs * np.cos(ts))
-    cs = ax.contour(ts, rs, crmse_norm, levels=[0.25, 0.5, 0.75, 1.0], colors="#94A3B8", linestyles=":", linewidths=0.9)
+    cs = ax.contour(ts, rs, crmse_norm, levels=[0.25, 0.5, 0.75, 1.0, 1.25], colors="#94A3B8", linestyles=":", linewidths=0.9)
     ax.clabel(cs, inline=True, fontsize=8, fmt="%.2f")
 
-    # Observation reference point
-    ax.plot(0.0, 1.0, marker="*", markersize=14, color="#0F172A", linestyle="None", label="Observation (Ref)", zorder=5)
+    # Reference observation star (clip_on=False so star is never sliced at theta=0 baseline)
+    ax.plot(0.0, 1.0, marker="*", markersize=15, color="#0F172A", markeredgecolor="#FFFFFF", markeredgewidth=0.7, linestyle="None", label="Observation (Reference)", zorder=8, clip_on=False)
 
     palette = ["#0B4F6C", "#C85A32", "#0F766E", "#7C3AED", "#D97706"]
     markers = ["o", "s", "^", "D", "P"]
     for idx, (name, m) in enumerate(models.items()):
         r_val = float(np.clip(m["pearson_r"], -1.0, 1.0))
-        theta = float(np.arccos(max(0.0, r_val)))
+        theta = float(np.arccos(r_val))
         rad = float(m["std_ratio"])
         ax.plot(
             theta,
             rad,
             marker=markers[idx % len(markers)],
-            markersize=9,
+            markersize=9.5,
             color=palette[idx % len(palette)],
+            markeredgecolor="#FFFFFF",
+            markeredgewidth=0.7,
             linestyle="None",
             label=f"{name} (r={m['pearson_r']:.3f}, RMSE={m['rmse']:.3f})",
-            zorder=6,
+            zorder=7,
+            clip_on=False,
         )
 
-    ax.set_title("Normalized Taylor Diagram (Radius = Std Ratio, Angle = Correlation)", pad=18, loc="left")
-    ax.legend(loc="upper right", bbox_to_anchor=(1.22, 1.05), fontsize=8.5)
+    ax.set_xlabel("Normalized Standard Deviation", labelpad=14)
+    ax.text(np.deg2rad(45), max_std * 1.12, "Correlation (r)", rotation=-45, ha="center", va="center", fontsize=9.5, color="#334155")
+    fig.suptitle("Normalized Polar Taylor Diagram", x=0.06, y=0.97, ha="left", fontsize=12.5, fontweight="semibold", color="#0F172A")
+    ax.legend(loc="upper left", bbox_to_anchor=(1.06, 0.98), fontsize=8.5, frameon=True)
+    fig.subplots_adjust(left=0.08, right=0.66, top=0.88, bottom=0.14)
     return save_figure_pair(fig, run_dir, "taylor_diagram")

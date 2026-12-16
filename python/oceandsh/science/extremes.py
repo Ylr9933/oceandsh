@@ -10,7 +10,8 @@ import pandas as pd
 
 from ..core.provenance import create_run_dir, write_manifest
 from ..core.validation import open_netcdf_dataset, resolve_input_path
-from ..data.inspect import TIME_ALIASES, find_coord_name
+from ..data.inspect import LAT_ALIASES, TIME_ALIASES, find_coord_name
+from ..plotting.style import weighted_spatial_mean
 
 
 def _circular_moving_mean(arr: np.ndarray, half_win: int) -> np.ndarray:
@@ -130,11 +131,14 @@ def detect_extremes(params: dict[str, Any], cwd: str | Path | None = None) -> di
         if var_name not in ds.data_vars:
             raise ValueError(f"Variable '{var_name}' not found in {path.name}.")
         da = ds[var_name]
-        # Collapse spatial dimensions via unweighted/cos-lat mean if 2D/3D provided
+        units_attr = da.attrs.get("units")
+        lat_name = find_coord_name(ds, LAT_ALIASES, {"latitude"})
         if da.ndim > 1:
             spatial_dims = [d for d in da.dims if d.lower() not in TIME_ALIASES]
-            da = da.mean(dim=spatial_dims, skipna=True)
-            warnings.append(f"Spatially averaged {spatial_dims} to obtain a 1D time series for event detection.")
+            da, is_weighted = weighted_spatial_mean(da, lat_name, spatial_dims)
+            warnings.append(
+                f"Spatially averaged {spatial_dims} with {'cos(lat) area weights' if is_weighted else 'equal weights'} to obtain a 1D time series."
+            )
 
         time_name = find_coord_name(ds, TIME_ALIASES, {"time"})
         if time_name and time_name in da.coords:
@@ -183,13 +187,14 @@ def detect_extremes(params: dict[str, Any], cwd: str | Path | None = None) -> di
             summary = {
                 "mode": mode,
                 "variable": var_name,
+                "units": units_attr,
                 "baseline_years": round(span_years, 2),
                 "percentile": pct,
                 "event_count": len(events),
                 "total_event_days": sum(e["duration_days"] for e in events),
                 "max_intensity_c": max((e["intensity_max_c"] for e in events), default=0.0),
                 "categories": cat_counts,
-                "events": events[:20],
+                "events": list(reversed(events))[:20],
             }
         elif mode == "hypoxia":
             thresh_val = float(params.get("threshold") or 2.0)

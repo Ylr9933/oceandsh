@@ -56,6 +56,14 @@ export const TOOL_SPECS = {
     },
     required: ['dac', 'wmo', 'cycle'],
   },
+  float_search: {
+    description: 'Discover real Argo profiling floats located inside a geographic bounding box [west, south, east, north] via NOAA ERDDAP Argo index with basin fallback.',
+    properties: {
+      bbox: bboxProp,
+      limit: { type: 'integer', minimum: 1, maximum: 40, default: 12 },
+    },
+    required: ['bbox'],
+  },
   inspect: {
     description: 'Inspect CF-1.10 metadata, dimensions, coordinates, calendar, vertical coordinate classification (warning on sigma coordinates), and missing statistics.',
     properties: { path: str },
@@ -190,16 +198,17 @@ export const TOOL_SPECS = {
     required: [],
   },
   report: {
-    description: 'Verify SHA-256 hashes of pinned run manifests and compile a Markdown + self-contained HTML scientific dossier with figures and citations.',
+    description: 'Compile a Markdown + self-contained HTML scientific research dossier from selected findings, figures, and citations with embedded reproducibility metadata.',
     properties: {
       manifests: strArr,
       title: str,
       notes: str,
+      citations: { type: 'array', items: { type: 'object', additionalProperties: true } },
     },
     required: ['manifests'],
   },
   oceangraph: {
-    description: 'Bridge to OceanGraph CLI for peer-reviewed paper/news evidence retrieval, status checks, or XiHe forecast NetCDF inspection.',
+    description: 'Bridge to OceanGraph knowledge retrieval for peer-reviewed papers, maritime events, evidence grounding, or XiHe forecast NetCDF inspection.',
     properties: {
       mode: { type: 'string', enum: ['status', 'search_papers', 'search_events', 'search_evidence', 'xihe_forecast_inspect'], default: 'status' },
       query: str,
@@ -210,5 +219,21 @@ export const TOOL_SPECS = {
       evidence_path: str,
     },
     required: ['mode'],
+  },
+  studio_focus: {
+    description: 'Synchronize Ocean Studio right-sidebar map, study region bbox, active dataset, depth/time slice, NASA SST overlay, or active tab so the scientist sees updates live.',
+    properties: {
+      tab: { type: 'string', enum: ['observatory', 'data', 'analysis', 'research', 'reports'] },
+      sub_lab: { type: 'string', enum: ['plots', 'argo', 'extremes', 'evaluate'] },
+      bbox: bboxProp,
+      active_path: str,
+      variable: str,
+      time_index: int,
+      depth_index: int,
+      basemap: { type: 'string', enum: ['bathymetry', 'satellite', 'dark'] },
+      nasa_sst_enabled: bool,
+      nasa_sst_date: str,
+    },
+    required: [],
   },
 };

@@ -32,3 +32,6 @@ oceandsh = "oceandsh.cli:main"
 [tool.setuptools.packages.find]
 where = ["python"]
 include = ["oceandsh*"]
+
+[tool.setuptools.package-data]
+"oceandsh.plotting" = ["*.json"]

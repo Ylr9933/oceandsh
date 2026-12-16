@@ -157,22 +157,33 @@ ncfile = '{path}';
 p = double(ncread(ncfile, 'PRES_ADJUSTED'));
 t = double(ncread(ncfile, 'TEMP_ADJUSTED'));
 sp = double(ncread(ncfile, 'PSAL_ADJUSTED'));
+lat_v = double(ncread(ncfile, 'LATITUDE'));
+lon_v = double(ncread(ncfile, 'LONGITUDE'));
 p = p(:,1); t = t(:,1); sp = sp(:,1);
 valid = isfinite(p) & isfinite(t) & isfinite(sp);
 p = p(valid); t = t(valid); sp = sp(valid);
-sa = gsw_SA_from_SP(sp, p, 115.0, 15.0);
+sa = gsw_SA_from_SP(sp, p, lon_v(1), lat_v(1));
 ct = gsw_CT_from_t(sa, t, p);
 sigma0 = gsw_sigma0(sa, ct);
 [~, ref_idx] = min(abs(p - 10.0));
 idx = find(sigma0(ref_idx+1:end) >= sigma0(ref_idx) + 0.03, 1) + ref_idx;
-fprintf('MLD = %.2f dbar\\n', p(idx));
+fprintf('MLD = %.2f dbar at (%.2f, %.2f)\\n', p(idx), lat_v(1), lon_v(1));
 """,
-    "mhw_hobday": """% Marine Heatwave P90 exceedance diagnostic in MATLAB
+    "mhw_hobday": """% Seasonal Hobday P90 Marine Heatwave exceedance diagnostic in MATLAB
 ncfile = '{path}';
 sst = double(ncread(ncfile, '{variable}'));
-p90 = prctile(sst(:), 90);
-exceed = sst > p90;
-fprintf('Threshold P90 = %.2f, Exceedance days = %d\\n', p90, sum(exceed(:)));
+t_raw = double(ncread(ncfile, 'time'));
+% Adjust baseline reference date if NetCDF time units differ
+dt = datetime(1993, 1, 1) + days(t_raw - t_raw(1));
+doy = day(dt, 'dayofyear');
+p90_doy = nan(365, 1);
+for d = 1:365
+    win = abs(mod(doy - d + 182, 365) - 182) <= 5;
+    p90_doy(d) = prctile(sst(win), 90);
+end
+thresh = p90_doy(min(doy, 365));
+exceed = sst(:) > thresh(:);
+fprintf('Exceedance days above seasonal P90 = %d / %d\\n', sum(exceed), numel(sst));
 """,
     "forecast_eval": """% Area-weighted forecast Bias and RMSE in MATLAB
 ncfile = '{path}';
@@ -220,8 +231,17 @@ def generate_code(params: dict[str, Any], cwd: str | Path | None = None) -> dict
     if task not in PYTHON_TEMPLATES:
         raise ValueError(f"Unsupported code task '{task}'. Choose from {list(PYTHON_TEMPLATES)}.")
 
+    raw_path = str(params.get("path") or "ocean_dataset.nc").strip()
+    display_path = raw_path
+    if cwd and raw_path != "ocean_dataset.nc":
+        try:
+            rel = Path(raw_path).resolve().relative_to(Path(cwd).resolve())
+            display_path = rel.as_posix()
+        except Exception:  # noqa: BLE001
+            display_path = Path(raw_path).name
+
     ctx_vars = {
-        "path": str(params.get("path") or "ocean_dataset.nc"),
+        "path": display_path,
         "variable": str(params.get("variable") or "sst"),
         "lat": str(params.get("lat_name") or "lat"),
         "lon": str(params.get("lon_name") or "lon"),

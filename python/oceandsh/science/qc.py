@@ -5,11 +5,16 @@ from __future__ import annotations
 from pathlib import Path
 from typing import Any
 import gsw
+import matplotlib.pyplot as plt
 import numpy as np
 import xarray as xr
 
 from ..core.provenance import create_run_dir, write_manifest
 from ..core.validation import open_netcdf_dataset, resolve_input_path, save_netcdf_dataset
+from ..data.inspect import LAT_ALIASES, LON_ALIASES, find_coord_name
+from ..plotting.coastlines import draw_land_mask
+from ..plotting.fields import _robust_limits
+from ..plotting.style import apply_editorial_style, apply_geo_ticks, format_units, pick_cmap, save_figure_pair
 
 
 PHYSICAL_DEFAULTS: dict[str, tuple[float, float]] = {
@@ -170,6 +175,9 @@ def run_quality_control(params: dict[str, Any], cwd: str | Path | None = None) -
         n_suspect = int(np.sum(qartod == 3))
         n_fail = int(np.sum(qartod == 4))
         n_missing = int(np.sum(qartod == 9))
+        n_valid = n_pass + n_suspect + n_fail
+        pass_pct = round(100.0 * n_pass / max(n_valid, 1), 2)
+        coverage_pct = round(100.0 * n_valid / max(total, 1), 2)
 
         out_nc = None
         if params.get("export_flagged", True):
@@ -185,16 +193,65 @@ def run_quality_control(params: dict[str, Any], cwd: str | Path | None = None) -
             )
             out_nc = save_netcdf_dataset(flagged_ds, run_dir / f"qc_{path.stem}.nc")
 
+        fig_png: Path | None = None
+        fig_pdf: Path | None = None
+        lat_name = find_coord_name(ds, LAT_ALIASES, {"latitude"})
+        lon_name = find_coord_name(ds, LON_ALIASES, {"longitude"})
+        if lat_name and lon_name and lat_name in da.dims and lon_name in da.dims:
+            apply_editorial_style()
+            slicers = {d: 0 for d in da.dims if d not in {lat_name, lon_name}}
+            val_2d = np.asarray(da.isel(slicers).transpose(lat_name, lon_name).values, dtype=float)
+            qc_da = xr.DataArray(qartod, dims=da.dims).isel(slicers).transpose(lat_name, lon_name)
+            qc_2d = np.asarray(qc_da.values, dtype=np.int8)
+            lons = np.asarray(ds[lon_name].values, dtype=float)
+            lats = np.asarray(ds[lat_name].values, dtype=float)
+
+            fig, ax = plt.subplots(figsize=(8.6, 5.4))
+            lo, hi, _ = _robust_limits(val_2d)
+            mesh = ax.pcolormesh(lons, lats, val_2d, shading="auto", cmap=pick_cmap(var_name), vmin=lo, vmax=hi, alpha=0.88, zorder=1)
+            draw_land_mask(ax, float(np.min(lons)), float(np.max(lons)), float(np.min(lats)), float(np.max(lats)))
+
+            fy, fx = np.where(qc_2d == 4)
+            sy, sx = np.where(qc_2d == 3)
+            if fx.size:
+                ax.scatter(lons[fx], lats[fy], marker="X", s=85, color="#DC2626", edgecolor="#FFFFFF", linewidth=0.7, zorder=6, label=f"Fail ({fx.size})")
+            if sx.size:
+                ax.scatter(lons[sx], lats[sy], marker="^", s=65, color="#D97706", edgecolor="#FFFFFF", linewidth=0.7, zorder=5, label=f"Suspect ({sx.size})")
+            if fx.size or sx.size:
+                ax.legend(loc="lower right", fontsize=8.5)
+
+            ax.set_xlim(float(np.min(lons)), float(np.max(lons)))
+            ax.set_ylim(float(np.min(lats)), float(np.max(lats)))
+            cbar = fig.colorbar(mesh, ax=ax, pad=0.025, extend="both", shrink=0.92)
+            u_fmt = format_units(units)
+            cbar.set_label(f"{var_name} [{u_fmt}]" if u_fmt else var_name)
+            apply_geo_ticks(ax, float(np.mean(lats)))
+            ax.set_xlabel("Longitude")
+            ax.set_ylabel("Latitude")
+            fig.suptitle(f"QARTOD Spatial Anomaly Map — {var_name}", x=0.125, y=0.985, ha="left", fontsize=12, fontweight="semibold", color="#0F172A")
+            fig.text(
+                0.125,
+                0.935,
+                f"Valid Pass: {n_pass}/{n_valid} ({pass_pct:.2f}%) | Suspect: {n_suspect} | Fail: {n_fail} | Masked/Land: {n_missing}",
+                ha="left",
+                fontsize=9,
+                color="#475569",
+            )
+            fig.subplots_adjust(top=0.86)
+            fig_png, fig_pdf = save_figure_pair(fig, run_dir, "figure")
+
         summary = {
             "variable": var_name,
             "units": units,
             "bounds": [round(lower, 4), round(upper, 4)],
             "total": total,
+            "valid_total": n_valid,
+            "coverage_pct": coverage_pct,
             "pass_count": n_pass,
             "suspect_count": n_suspect,
             "fail_count": n_fail,
             "missing_count": n_missing,
-            "pass_pct": round(100.0 * n_pass / total, 2),
+            "pass_pct": pass_pct,
             "checks": {
                 "missing": n_missing,
                 "gross_range": int(np.sum(range_mask)),
@@ -209,7 +266,7 @@ def run_quality_control(params: dict[str, Any], cwd: str | Path | None = None) -
     finally:
         ds.close()
 
-    outputs = [out_nc] if out_nc else []
+    outputs = [p for p in (out_nc, fig_png, fig_pdf) if p is not None]
     manifest = write_manifest(
         run_dir,
         "quality",
@@ -219,11 +276,18 @@ def run_quality_control(params: dict[str, Any], cwd: str | Path | None = None) -
         summary=summary,
         warnings=warnings,
     )
+    artifacts: dict[str, str] = {}
+    if out_nc:
+        artifacts["dataset_nc"] = str(out_nc.resolve())
+    if fig_png:
+        artifacts["figure_png"] = str(fig_png.resolve())
+    if fig_pdf:
+        artifacts["figure_pdf"] = str(fig_pdf.resolve())
     return {
         "action": "quality",
         "status": "ok",
         "summary": summary,
-        "artifacts": {"dataset_nc": str(out_nc.resolve())} if out_nc else {},
+        "artifacts": artifacts,
         "warnings": warnings,
         "manifest": manifest,
     }

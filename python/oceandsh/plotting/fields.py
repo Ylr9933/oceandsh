@@ -1,4 +1,4 @@
-"""Spatial maps, ocean current vector fields, vertical sections, and Hovmoller/time-series plots."""
+"""Spatial maps, geostrophic currents, vertical sections, time series, and Leaflet raster overlays."""
 
 from __future__ import annotations
 
@@ -10,7 +10,8 @@ import numpy as np
 from ..core.provenance import create_run_dir, write_manifest
 from ..core.validation import open_netcdf_dataset, resolve_input_path
 from ..data.inspect import LAT_ALIASES, LON_ALIASES, TIME_ALIASES, classify_vertical_coordinate, find_coord_name
-from .style import apply_editorial_style, apply_geo_ticks, pick_cmap, save_figure_pair
+from .coastlines import draw_land_mask
+from .style import apply_editorial_style, apply_geo_ticks, format_units, pick_cmap, save_figure_pair, weighted_spatial_mean
 
 
 def _select_slice(da, time_index: int = 0, depth_index: int = 0, time_name: str | None = None, vert_name: str | None = None):
@@ -19,24 +20,62 @@ def _select_slice(da, time_index: int = 0, depth_index: int = 0, time_name: str 
         t_idx = min(max(0, time_index), da.sizes[time_name] - 1)
         t_val = str(da[time_name].values[t_idx])[:19]
         da = da.isel({time_name: t_idx})
-        notes.append(f"time = {t_val}")
+        notes.append(f"Time: {t_val}")
     if vert_name and vert_name in da.dims:
         z_idx = min(max(0, depth_index), da.sizes[vert_name] - 1)
         z_val = float(da[vert_name].values[z_idx])
         da = da.isel({vert_name: z_idx})
-        notes.append(f"{vert_name} = {z_val:g}")
+        notes.append(f"{vert_name}: {z_val:g} m")
     return da, notes
 
 
-def _set_titled_header(ax, title: str, notes: list[str]) -> None:
-    """Place left-aligned figure title and non-overlapping axes-anchored slice subtitle."""
-    ax.set_title(title, loc="left", pad=22 if notes else 10)
+def _set_header(fig: plt.Figure, ax, title: str, notes: list[str]) -> None:
+    """Place a bold title and non-overlapping subtitle cleanly above the plot axes."""
+    ax.set_title("")
+    fig.suptitle(title, x=0.125, y=0.985, ha="left", fontsize=12.5, fontweight="semibold", color="#0F172A")
     if notes:
-        ax.text(0.0, 1.012, " | ".join(notes), transform=ax.transAxes, fontsize=8.8, color="#475569", va="bottom", ha="left")
+        fig.text(0.125, 0.935, " | ".join(notes), ha="left", fontsize=9.2, color="#475569")
+        fig.subplots_adjust(top=0.87)
+    else:
+        fig.subplots_adjust(top=0.90)
+
+
+def _robust_limits(arr: np.ndarray) -> tuple[float, float, np.ndarray]:
+    """Compute outlier-resilient color limits so single-cell QARTOD spikes never crush ocean gradients."""
+    valid = arr[np.isfinite(arr)]
+    if valid.size < 12:
+        lo, hi = (float(np.min(valid)), float(np.max(valid))) if valid.size else (0.0, 1.0)
+        return lo, hi, np.zeros(arr.shape, dtype=bool)
+    p1, p5, p95, p99 = np.percentile(valid, [1.0, 5.0, 95.0, 99.0])
+    iqr_span = max(float(p95 - p5), 1e-6)
+    core_span = max(float(p99 - p1), 1e-6)
+    vmin, vmax = float(np.min(valid)), float(np.max(valid))
+    if vmax - p99 > 1.2 * core_span or p1 - vmin > 1.2 * core_span or vmax - vmin > 3.5 * iqr_span:
+        pad = 0.05 * core_span
+        lo, hi = float(p1 - pad), float(p99 + pad)
+        out_mask = np.isfinite(arr) & ((arr < lo) | (arr > hi))
+        return lo, hi, out_mask
+    return vmin, vmax, np.zeros(arr.shape, dtype=bool)
+
+
+def _export_map_overlay(lons: np.ndarray, lats: np.ndarray, arr: np.ndarray, cmap, vmin: float, vmax: float, run_dir: Path) -> Path:
+    """Render a transparent borderless PNG overlay aligned with lat/lon bounds for Leaflet bathymetry."""
+    fig = plt.figure(figsize=(6.4, 6.4), frameon=False)
+    ax = fig.add_axes([0.0, 0.0, 1.0, 1.0])
+    ax.set_axis_off()
+    ax.patch.set_alpha(0.0)
+    fig.patch.set_alpha(0.0)
+    ax.pcolormesh(lons, lats, arr, shading="auto", cmap=cmap, vmin=vmin, vmax=vmax)
+    ax.set_xlim(float(np.min(lons)), float(np.max(lons)))
+    ax.set_ylim(float(np.min(lats)), float(np.max(lats)))
+    out_path = run_dir / "overlay.png"
+    fig.savefig(out_path, transparent=True, dpi=180, pad_inches=0)
+    plt.close(fig)
+    return out_path
 
 
 def render_ocean_plot(params: dict[str, Any], cwd: str | Path | None = None) -> dict[str, Any]:
-    """Render spatial map, current quiver field, vertical section, or time-series/Hovmoller figure."""
+    """Render publication-grade spatial map, currents quiver field, vertical section, or time series."""
     apply_editorial_style()
     path = resolve_input_path(params["path"], cwd=cwd)
     kind = str(params.get("kind") or "map").strip().lower()
@@ -46,6 +85,9 @@ def render_ocean_plot(params: dict[str, Any], cwd: str | Path | None = None) -> 
     depth_idx = int(params.get("depth_index") or 0)
     run_dir = create_run_dir(cwd=cwd)
     warnings: list[str] = []
+    overlay_path: Path | None = None
+    spatial_bounds: dict[str, float] | None = None
+    bg_used: str | None = None
 
     ds = open_netcdf_dataset(path)
     try:
@@ -74,46 +116,61 @@ def render_ocean_plot(params: dict[str, Any], cwd: str | Path | None = None) -> 
             speed = np.hypot(u_arr, v_arr)
 
             bg_var = str(params.get("bg_var") or "").strip()
-            fig, ax = plt.subplots(figsize=(8.6, 5.4))
-            ax.set_facecolor("#CBD5E1")  # Coastal land slate behind NaN ocean masks
+            fig, ax = plt.subplots(figsize=(8.6, 5.8))
             if bg_var and bg_var in ds.data_vars:
+                bg_used = bg_var
                 bg_da, _ = _select_slice(ds[bg_var], time_idx, depth_idx, time_name, vert_name)
                 bg_arr = np.asarray(bg_da.transpose(lat_name, lon_name).values, dtype=float)
                 cmap = pick_cmap(bg_var, cmap_name)
-                mesh = ax.pcolormesh(lons, lats, bg_arr, shading="auto", cmap=cmap)
-                units = ds[bg_var].attrs.get("units", "")
+                lo, hi, _ = _robust_limits(bg_arr)
+                mesh = ax.pcolormesh(lons, lats, bg_arr, shading="auto", cmap=cmap, vmin=lo, vmax=hi, zorder=1)
+                units = format_units(ds[bg_var].attrs.get("units"))
                 cb_label = f"{bg_var} [{units}]" if units else bg_var
-                title = f"{ds[bg_var].attrs.get('long_name') or bg_var} + Surface Currents"
+                title = f"{ds[bg_var].attrs.get('long_name') or bg_var} & Surface Currents"
+                overlay_path = _export_map_overlay(lons, lats, bg_arr, cmap, lo, hi, run_dir)
             else:
                 cmap = pick_cmap("speed", cmap_name)
-                mesh = ax.pcolormesh(lons, lats, speed, shading="auto", cmap=cmap)
-                cb_label = f"Current Speed [{ds[u_var].attrs.get('units', 'm s-1')}]"
-                title = "Ocean Current Velocity Field"
+                lo, hi = 0.0, max(0.2, float(np.nanpercentile(speed[np.isfinite(speed)], 98)) if np.any(np.isfinite(speed)) else 1.0)
+                mesh = ax.pcolormesh(lons, lats, speed, shading="auto", cmap=cmap, vmin=lo, vmax=hi, zorder=1)
+                cb_label = f"Current Speed [{format_units(ds[u_var].attrs.get('units') or 'm s-1')}]"
+                title = "Ocean Surface Geostrophic Velocity"
+                overlay_path = _export_map_overlay(lons, lats, speed, cmap, lo, hi, run_dir)
 
-            cbar = fig.colorbar(mesh, ax=ax, pad=0.025, extend="both")
+            draw_land_mask(ax, float(np.min(lons)), float(np.max(lons)), float(np.min(lats)), float(np.max(lats)))
+            ax.set_xlim(float(np.min(lons)), float(np.max(lons)))
+            ax.set_ylim(float(np.min(lats)), float(np.max(lats)))
+
+            cbar = fig.colorbar(mesh, ax=ax, pad=0.025, extend="both", shrink=0.92)
             cbar.set_label(cb_label)
 
             step_x = max(1, len(lons) // 20)
-            step_y = max(1, len(lats) // 18)
+            step_y = max(1, len(lats) // 20)
             q = ax.quiver(
                 lons[::step_x],
                 lats[::step_y],
                 u_arr[::step_y, ::step_x],
                 v_arr[::step_y, ::step_x],
                 color="#0F172A",
-                alpha=0.85,
+                alpha=0.88,
                 scale_units="inches",
                 scale=2.2,
-                width=0.0028,
+                width=0.0027,
+                zorder=4,
             )
             ref_speed = round(float(np.nanpercentile(speed[np.isfinite(speed)], 90)), 2) if np.any(np.isfinite(speed)) else 0.5
             ref_speed = max(ref_speed, 0.1)
-            ax.quiverkey(q, 0.88, 1.03, ref_speed, f"{ref_speed:.2f} m/s", labelpos="E", coordinates="axes")
+            ax.quiverkey(q, 0.87, 1.025, ref_speed, f"{ref_speed:.2f} m s\u207b\u00b9", labelpos="E", coordinates="axes")
 
-            apply_geo_ticks(ax)
+            apply_geo_ticks(ax, float(np.mean(lats)))
             ax.set_xlabel("Longitude")
             ax.set_ylabel("Latitude")
-            _set_titled_header(ax, title, notes)
+            _set_header(fig, ax, title, notes)
+            spatial_bounds = {
+                "west": round(float(np.min(lons)), 4),
+                "south": round(float(np.min(lats)), 4),
+                "east": round(float(np.max(lons)), 4),
+                "north": round(float(np.max(lats)), 4),
+            }
             stem = "currents"
 
         elif kind == "section":
@@ -125,9 +182,9 @@ def render_ocean_plot(params: dict[str, Any], cwd: str | Path | None = None) -> 
             horiz = str(params.get("axis") or (lon_name if lon_name in da.dims else lat_name) or "")
             other = lat_name if horiz == lon_name else lon_name
             if other and other in da.dims:
-                slice_idx = int(params.get("slice_index") or da.sizes[other] // 2)
+                slice_idx = int(params.get("slice_index") if params.get("slice_index") is not None else da.sizes[other] // 2)
                 slice_idx = min(max(0, slice_idx), da.sizes[other] - 1)
-                notes.append(f"{other} = {float(da[other].values[slice_idx]):.2f}")
+                notes.append(f"{other}: {float(da[other].values[slice_idx]):.2f}\u00b0")
                 da = da.isel({other: slice_idx})
             if da.ndim != 2 or horiz not in da.dims or vert_name not in da.dims:
                 raise ValueError(f"Section requires a 2D ({vert_name}, {horiz}) slice; got dims {da.dims}.")
@@ -135,36 +192,45 @@ def render_ocean_plot(params: dict[str, Any], cwd: str | Path | None = None) -> 
             x_vals = np.asarray(da[horiz].values, dtype=float)
             z_vals = np.asarray(da[vert_name].values, dtype=float)
 
-            fig, ax = plt.subplots(figsize=(8.6, 5.0))
+            fig, ax = plt.subplots(figsize=(8.6, 5.2))
             cmap = pick_cmap(var_name, cmap_name)
-            cf = ax.contourf(x_vals, z_vals, arr, levels=18, cmap=cmap, extend="both")
+            cf = ax.contourf(x_vals, z_vals, arr, levels=20, cmap=cmap, extend="both")
             cs = ax.contour(x_vals, z_vals, arr, levels=8, colors="#1E293B", linewidths=0.55, alpha=0.55)
             ax.clabel(cs, inline=True, fontsize=7.5, fmt="%.1f")
             ax.invert_yaxis()
             cbar = fig.colorbar(cf, ax=ax, pad=0.025)
-            units = ds[var_name].attrs.get("units", "")
+            units = format_units(ds[var_name].attrs.get("units"))
             cbar.set_label(f"{var_name} [{units}]" if units else var_name)
-            ax.set_xlabel(horiz)
-            ax.set_ylabel(f"{vert_name} [{vert.get('units') or ''}]".strip())
-            _set_titled_header(ax, f"Vertical Section: {ds[var_name].attrs.get('long_name') or var_name}", notes)
+            if horiz == lon_name:
+                ax.xaxis.set_major_formatter(plt.FuncFormatter(lambda x, _: f"{x:.1f}\u00b0E" if x >= 0 else f"{abs(x):.1f}\u00b0W"))
+                ax.set_xlabel("Longitude")
+            elif horiz == lat_name:
+                ax.xaxis.set_major_formatter(plt.FuncFormatter(lambda y, _: f"{y:.1f}\u00b0N" if y >= 0 else f"{abs(y):.1f}\u00b0S"))
+                ax.set_xlabel("Latitude")
+            else:
+                ax.set_xlabel(horiz)
+            ax.set_ylabel(f"{vert_name} [{vert.get('units') or 'm'}]".strip())
+            _set_header(fig, ax, f"Vertical Section: {ds[var_name].attrs.get('long_name') or var_name}", notes)
             stem = "section"
 
         elif kind == "timeseries":
             if var_name not in ds.data_vars:
                 raise ValueError(f"Variable '{var_name}' not found.")
             da = ds[var_name]
+            notes: list[str] = []
             if da.ndim > 1 and time_name and time_name in da.dims:
                 spatial = [d for d in da.dims if d != time_name]
-                da = da.mean(dim=spatial, skipna=True)
-                warnings.append(f"Averaged over {spatial} to render 1D time series.")
+                da, weighted = weighted_spatial_mean(da, lat_name, spatial)
+                notes.append("Area-weighted cos(lat) mean" if weighted else f"Mean over {', '.join(spatial)}")
+                warnings.append(f"Collapsed {spatial} using {'cos(lat) area weights' if weighted else 'equal weights'} to render 1D time series.")
             x_vals = np.arange(da.size)
             if time_name and time_name in da.coords:
                 x_labels = [str(v)[:10] for v in da[time_name].values]
             else:
                 x_labels = [str(i) for i in x_vals]
             y_vals = np.asarray(da.values, dtype=float)
-            fig, ax = plt.subplots(figsize=(8.8, 4.2))
-            ax.plot(x_vals, y_vals, color="#0B4F6C", linewidth=1.6, label=var_name)
+            fig, ax = plt.subplots(figsize=(8.8, 4.4))
+            ax.plot(x_vals, y_vals, color="#0B4F6C", linewidth=1.7, marker="o" if y_vals.size <= 15 else None, markersize=4, label=var_name)
             if y_vals.size >= 15:
                 win = max(5, min(31, y_vals.size // 10))
                 kernel = np.ones(win) / win
@@ -173,14 +239,13 @@ def render_ocean_plot(params: dict[str, Any], cwd: str | Path | None = None) -> 
             tick_step = max(1, len(x_vals) // 8)
             ax.set_xticks(x_vals[::tick_step])
             ax.set_xticklabels(x_labels[::tick_step], rotation=20, ha="right")
-            units = ds[var_name].attrs.get("units", "")
+            units = format_units(ds[var_name].attrs.get("units"))
             ax.set_ylabel(f"{var_name} [{units}]" if units else var_name)
-            ax.set_title(f"Time Series: {ds[var_name].attrs.get('long_name') or var_name}", loc="left")
             ax.legend(loc="upper right")
+            _set_header(fig, ax, f"Time Series: {ds[var_name].attrs.get('long_name') or var_name}", notes)
             stem = "timeseries"
 
         else:
-            # Default: 2D spatial scalar map
             if var_name not in ds.data_vars:
                 var_name = next((v for v in ds.data_vars if not v.upper().endswith("_QC")), var_name)
             if var_name not in ds.data_vars:
@@ -195,33 +260,59 @@ def render_ocean_plot(params: dict[str, Any], cwd: str | Path | None = None) -> 
             lons = np.asarray(ds[lon_name].values, dtype=float)
             lats = np.asarray(ds[lat_name].values, dtype=float)
 
-            fig, ax = plt.subplots(figsize=(8.6, 5.2))
-            ax.set_facecolor("#CBD5E1")
+            lo, hi, out_mask = _robust_limits(arr)
+            n_clipped = int(np.sum(out_mask))
+            if n_clipped > 0:
+                notes.append(f"{n_clipped} extreme outlier(s) clipped & flagged (\u25b3)")
+                warnings.append(f"Display limits clipped at [{lo:.2f}, {hi:.2f}] so {n_clipped} extreme outlier(s) do not compress ocean gradients.")
+
+            fig, ax = plt.subplots(figsize=(8.6, 5.6))
             cmap = pick_cmap(var_name, cmap_name)
-            mesh = ax.pcolormesh(lons, lats, arr, shading="auto", cmap=cmap)
+            mesh = ax.pcolormesh(lons, lats, arr, shading="auto", cmap=cmap, vmin=lo, vmax=hi, zorder=1)
             if params.get("contours", True) and np.sum(np.isfinite(arr)) >= 12:
                 try:
-                    cs = ax.contour(lons, lats, arr, levels=7, colors="#0F172A", linewidths=0.5, alpha=0.4)
+                    clipped_arr = np.where(out_mask, np.nan, arr)
+                    cs = ax.contour(lons, lats, clipped_arr, levels=7, colors="#0F172A", linewidths=0.55, alpha=0.42, zorder=2)
                     ax.clabel(cs, inline=True, fontsize=7.5, fmt="%.1f")
                 except Exception:  # noqa: BLE001
                     pass
-            cbar = fig.colorbar(mesh, ax=ax, pad=0.025, extend="both")
-            units = ds[var_name].attrs.get("units", "")
+
+            draw_land_mask(ax, float(np.min(lons)), float(np.max(lons)), float(np.min(lats)), float(np.max(lats)))
+            if n_clipped > 0:
+                oy, ox = np.where(out_mask)
+                ax.scatter(lons[ox], lats[oy], marker="^", s=54, facecolor="none", edgecolor="#DC2626", linewidth=1.6, zorder=5, label=f"Outlier ({n_clipped})")
+                ax.legend(loc="lower right", fontsize=8.5)
+
+            ax.set_xlim(float(np.min(lons)), float(np.max(lons)))
+            ax.set_ylim(float(np.min(lats)), float(np.max(lats)))
+            cbar = fig.colorbar(mesh, ax=ax, pad=0.025, extend="both", shrink=0.92)
+            units = format_units(ds[var_name].attrs.get("units"))
             cbar.set_label(f"{var_name} [{units}]" if units else var_name)
-            apply_geo_ticks(ax)
+            apply_geo_ticks(ax, float(np.mean(lats)))
             ax.set_xlabel("Longitude")
             ax.set_ylabel("Latitude")
             title = ds[var_name].attrs.get("long_name") or var_name
-            _set_titled_header(ax, title, notes)
+            _set_header(fig, ax, title, notes)
+            overlay_path = _export_map_overlay(lons, lats, arr, cmap, lo, hi, run_dir)
+            spatial_bounds = {
+                "west": round(float(np.min(lons)), 4),
+                "south": round(float(np.min(lats)), 4),
+                "east": round(float(np.max(lons)), 4),
+                "north": round(float(np.max(lats)), 4),
+            }
             stem = "figure"
 
         png_path, pdf_path = save_figure_pair(fig, run_dir, stem)
-        summary = {
+        outputs = [png_path, pdf_path] + ([overlay_path] if overlay_path else [])
+        summary: dict[str, Any] = {
             "kind": kind,
             "variable": var_name,
+            "bg_var": bg_used,
             "figure_png": str(png_path.resolve()),
             "figure_pdf": str(pdf_path.resolve()),
         }
+        if spatial_bounds:
+            summary["spatial_bounds"] = spatial_bounds
     finally:
         ds.close()
 
@@ -230,18 +321,21 @@ def render_ocean_plot(params: dict[str, Any], cwd: str | Path | None = None) -> 
         "plot",
         params,
         inputs=[path],
-        outputs=[png_path, pdf_path],
+        outputs=outputs,
         summary=summary,
         warnings=warnings,
     )
+    artifacts = {
+        "figure_png": str(png_path.resolve()),
+        "figure_pdf": str(pdf_path.resolve()),
+    }
+    if overlay_path:
+        artifacts["overlay_png"] = str(overlay_path.resolve())
     return {
         "action": "plot",
         "status": "ok",
         "summary": summary,
-        "artifacts": {
-            "figure_png": str(png_path.resolve()),
-            "figure_pdf": str(pdf_path.resolve()),
-        },
+        "artifacts": artifacts,
         "warnings": warnings,
         "manifest": manifest,
     }

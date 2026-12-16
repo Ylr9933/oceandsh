@@ -13,7 +13,7 @@ import { TOOL_SPECS } from '../../src/tools/catalog.js';
 
 const ROOT = resolve(import.meta.dirname, '..', '..');
 
-test('host plugin registers 18 ocean tools with presentationMeta, 3 skills, system prompt, and clean disposal', () => {
+test('host plugin registers 20 ocean tools with presentationMeta, 3 skills, 2 system prompts, and clean disposal', () => {
   const disposers = [];
   const tools = [];
   const skills = [];
@@ -48,7 +48,7 @@ test('host plugin registers 18 ocean tools with presentationMeta, 3 skills, syst
   applyHost(ctx);
 
   assert.equal(tools.length, Object.keys(TOOL_SPECS).length);
-  assert.equal(tools.length, 18);
+  assert.equal(tools.length, 20);
   for (const t of tools) {
     assert.ok(t.name.startsWith('ocean_'));
     assert.equal(typeof t.output.presentationMeta, 'function');
@@ -58,8 +58,10 @@ test('host plugin registers 18 ocean tools with presentationMeta, 3 skills, syst
     assert.equal(Object.hasOwn(meta.oceandshCard, 'citations'), false);
   }
   assert.equal(skills.length, 3);
-  assert.equal(prompts.length, 1);
-  assert.equal(routes.length, 7);
+  assert.equal(prompts.length, 2);
+  assert.equal(prompts[0].name, 'oceandsh:scientist');
+  assert.equal(prompts[1].name, 'oceandsh:live-context');
+  assert.equal(routes.length, 10);
 
   for (const d of disposers) d();
 });
@@ -129,6 +131,7 @@ test('client bundle registers companion Right-Sidebar Ocean Studio without hijac
       },
     },
     document: {
+      querySelector: () => null,
       createElement: () => ({ setAttribute: () => {}, remove: () => {} }),
       head: { appendChild: () => {} },
     },
@@ -191,7 +194,80 @@ test('client bundle registers companion Right-Sidebar Ocean Studio without hijac
   assert.ok(injectedSlots.includes('tool.call.toolview'));
   assert.ok(injectedSlots.includes('conversation.session.panel.section'));
   assert.equal(registeredTabTypes[0].id, 'oceandsh/studio');
-  assert.equal(registeredSlots.filter(s => s.opts.name === 'tool.call.toolview').length, 18);
+  assert.equal(registeredSlots.filter(s => s.opts.name === 'tool.call.toolview').length, 20);
+});
+
+test('contextStore, SSE events stream, save_script safety, and disk run hydration work end-to-end', async () => {
+  const { createContextStore } = await import('../../src/api/context-store.js');
+  const workDir = mkdtempSync(join(tmpdir(), 'oceandsh-ctx-'));
+  try {
+    const contextStore = createContextStore(workDir);
+    const runsStore = createRunsStore();
+    const handlers = createOceanApiHandlers({
+      subprocess: null,
+      bootstrap: { getStatus: async () => ({ ready: Boolean(resolvePythonExecutable()), bootstrap: { status: 'idle' } }) },
+      runsStore,
+      contextStore,
+      defaultCwd: workDir,
+    });
+
+    // 1. Update live context via POST /api/oceandsh/context and verify dynamic prompt formatting
+    const ctxResp = await handlers.context.handler(new Request('http://localhost/api/oceandsh/context', {
+      method: 'POST',
+      body: JSON.stringify({
+        selectedBasinId: 'kuroshio',
+        bbox: [122, 22, 148, 38],
+        activeVariable: 'sst',
+        activeTab: 'analysis',
+      }),
+    }));
+    assert.equal(ctxResp.selectedBasinId, 'kuroshio');
+    assert.deepStrictEqual(ctxResp.bbox, [122, 22, 148, 38]);
+    const promptSection = contextStore.formatForAgentPrompt();
+    assert.ok(promptSection.includes('kuroshio'));
+    assert.ok(promptSection.includes('[122, 22, 148, 38]'));
+
+    // 2. Run a sample through /api/oceandsh/run -> syncs contextStore + persists manifest on disk
+    const sampleRes = await handlers.run.handler(new Request('http://localhost/api/oceandsh/run', {
+      method: 'POST',
+      body: JSON.stringify({ action: 'sample', cwd: workDir }),
+    }));
+    assert.equal(sampleRes.status, 'ok');
+    assert.ok(contextStore.get().activePath);
+
+    // 3. Re-hydrate a brand new runsStore from disk
+    const hydratedStore = createRunsStore();
+    hydratedStore.hydrateFromDisk(workDir);
+    assert.ok(hydratedStore.list().some(r => r.runId === sampleRes.manifest.run_id));
+
+    // 4. Verify SSE /api/oceandsh/events stream emits initial snapshot
+    const abort = new AbortController();
+    const sseResp = await handlers.events.handler(new Request('http://localhost/api/oceandsh/events', { signal: abort.signal }));
+    assert.equal(sseResp.status, 200);
+    assert.ok(sseResp.headers.get('content-type').includes('text/event-stream'));
+    const reader = sseResp.body.getReader();
+    const chunk = await reader.read();
+    const text = new TextDecoder().decode(chunk.value);
+    assert.ok(text.includes('event: context'));
+    abort.abort();
+
+    // 5. Verify /api/oceandsh/save_script writes workspace script & blocks path traversal
+    const saveOk = await handlers.save_script.handler(new Request('http://localhost/api/oceandsh/save_script', {
+      method: 'POST',
+      body: JSON.stringify({ cwd: workDir, filename: 'analysis_mhw.py', content: 'print("hello ocean")\n' }),
+    }));
+    assert.ok(saveOk.savedPath.endsWith('analysis_mhw.py'));
+
+    await assert.rejects(
+      () => handlers.save_script.handler(new Request('http://localhost/api/oceandsh/save_script', {
+        method: 'POST',
+        body: JSON.stringify({ cwd: workDir, filename: '../evil.py', content: 'x = 1' }),
+      })),
+      /Invalid/,
+    );
+  } finally {
+    rmSync(workDir, { recursive: true, force: true });
+  }
 });
 
 test('repository passes English-only gate and npm pack dry-run includes required bundle files', () => {

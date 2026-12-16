@@ -20,8 +20,19 @@ def test_sample_inspect_and_unicode_paths(tmp_path: Path):
     # Inspect original benchmark
     insp = dispatch_action("inspect", {"path": str(field_nc)}, cwd=tmp_path)
     assert insp["metadata"]["grid_geometry"] == "rectilinear_1d"
-    assert insp["metadata"]["vertical_coordinate"]["kind"] == "surface_or_unknown"
+    assert insp["metadata"]["vertical_coordinate"]["kind"] == "z_depth"
     assert any(v["name"] == "sst" and v["missing_count"] >= 1 for v in insp["metadata"]["variables"])
+
+    # Verify clockwise geostrophic balance around warm-core SSH high (Northern Hemisphere)
+    ds_check = xr.open_dataset(field_nc)
+    try:
+        # North of eddy center (16.0N -> ~17.5N): eastward flow u > 0
+        u_north = float(ds_check["u"].sel(lat=17.5, lon=114.8, method="nearest").isel(time=0).values)
+        # East of eddy center (114.8E -> ~116.2E): southward flow v < 0
+        v_east = float(ds_check["v"].sel(lat=16.0, lon=116.2, method="nearest").isel(time=0).values)
+        assert u_north > 0.05 and v_east < -0.05
+    finally:
+        ds_check.close()
 
     # Copy into a directory with Unicode characters to verify Windows Unicode NetCDF safety
     uni_dir = tmp_path / "ocean_study_\u6d77\u6d0b"
@@ -118,7 +129,12 @@ def test_argo_teos10_and_strict_adjusted_gate(tmp_path: Path):
 
     ok_raw = dispatch_action("argo", {"path": str(raw_path), "allow_raw": True, "plot": False}, cwd=tmp_path)
     assert ok_raw["summary"]["adjusted_used"] is False
+    assert ok_raw["summary"]["ohc_0_300m_gj_m2"] is None
     assert any("unadjusted" in w.lower() for w in ok_raw["warnings"])
+
+    # Smooth synthetic Argo must pass QARTOD without spurious density inversions
+    qc_argo = dispatch_action("quality", {"path": str(argo_nc), "variable": "TEMP_ADJUSTED"}, cwd=tmp_path)
+    assert qc_argo["summary"]["checks"]["density_inversions"] == 0
 
 
 def test_extremes_hobday_and_short_baseline_warning(tmp_path: Path):

@@ -133,11 +133,12 @@ def compute_argo_profile(params: dict[str, Any], cwd: str | Path | None = None) 
         d_ct = np.abs(np.gradient(ct, z))
         thermocline_m = float(z[int(np.argmax(d_ct))])
 
-        # Upper Ocean Heat Content 0-300m & 0-700m [GJ m^-2]
+        # Upper Ocean Heat Content 0-300m & 0-700m [GJ m^-2] relative to T_ref = 0 deg C
+        # Only compute when the observed profile spans at least 95% of the layer depth
         def _ohc(max_depth: float) -> float | None:
-            if z[-1] < min(max_depth, 100.0):
+            if float(z[-1]) < 0.95 * max_depth:
                 return None
-            z_grid = np.arange(0.0, min(max_depth, float(z[-1])) + 1.0, 1.0)
+            z_grid = np.arange(0.0, max_depth + 1.0, 1.0)
             t_interp = np.interp(z_grid, z, ct)
             rho_interp = np.interp(z_grid, z, rho)
             ohc_j = float(np.trapezoid(rho_interp * CP0 * t_interp, z_grid))
@@ -152,9 +153,11 @@ def compute_argo_profile(params: dict[str, Any], cwd: str | Path | None = None) 
             "profile_index": profile_index,
             "lat": round(lat, 4),
             "lon": round(lon, 4),
+            "station": {"lat": round(lat, 4), "lon": round(lon, 4), "label": f"Argo ({lat:.2f}, {lon:.2f})"},
             "adjusted_used": p_adj and t_adj and s_adj,
             "accepted_qc": sorted(accepted_qc),
             "valid_levels": int(p.size),
+            "max_profile_depth_m": round(float(z[-1]), 1),
             "pressure_range_dbar": [round(float(p[0]), 2), round(float(p[-1]), 2)],
             "mld_dbar": round(mld_dbar, 2),
             "mld_m": round(mld_m, 2),
@@ -165,6 +168,7 @@ def compute_argo_profile(params: dict[str, Any], cwd: str | Path | None = None) 
             "surface_sa_gkg": round(float(sa[0]), 3),
             "surface_sigma0": round(float(sigma0[0]), 3),
             "max_n2_s2": round(float(np.nanmax(n2)), 6),
+            "ohc_ref_temp_c": 0.0,
             "ohc_0_300m_gj_m2": ohc_300,
             "ohc_0_700m_gj_m2": ohc_700,
             "surface_dyn_height_m2_s2": round(float(dyn_height[0]), 4),

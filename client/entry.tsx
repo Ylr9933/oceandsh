@@ -1,4 +1,3 @@
-import { useEffect } from 'react';
 import { ComposerQuickDock } from './chat/ComposerQuickDock';
 import { HeaderToggle } from './chat/HeaderToggle';
 import { HeroStarter } from './chat/HeroStarter';
@@ -15,6 +14,7 @@ const OCEAN_TOOLS = [
   'ocean_download',
   'ocean_erddap_search',
   'ocean_float',
+  'ocean_float_search',
   'ocean_inspect',
   'ocean_subset',
   'ocean_summary',
@@ -27,6 +27,7 @@ const OCEAN_TOOLS = [
   'ocean_reproduce',
   'ocean_report',
   'ocean_graph',
+  'ocean_studio_focus',
 ];
 
 const STUDIO_TAB_ID = 'oceandsh/studio';
@@ -43,32 +44,20 @@ function StudioTabTitle({ useTabInfo }: any) {
   );
 }
 
-function MountStyles() {
-  useEffect(() => {
-    const id = 'oceandsh-studio-styles';
-    if (document.getElementById(id)) return;
-    const style = document.createElement('style');
-    style.id = id;
-    style.textContent = oceanCss;
-    document.head.appendChild(style);
-    return () => {
-      style.remove();
-    };
-  }, []);
-  return null;
-}
-
 export const inject = ['slots'];
 export const isPlugin = true;
 
 export function apply(ctx: any) {
-  // Shared live service bag populated asynchronously as optional DSH packages mount
   const services: Record<string, any> = {
     slots: ctx.slots,
   };
 
   ctx.effect(() => {
     if (typeof document === 'undefined') return () => {};
+    const existing = typeof document.querySelector === 'function'
+      ? document.querySelector('style[data-oceandsh-styles="true"]')
+      : null;
+    if (existing) return () => {};
     const style = document.createElement('style');
     style.setAttribute('data-oceandsh-styles', 'true');
     style.textContent = oceanCss;
@@ -76,7 +65,6 @@ export function apply(ctx: any) {
     return () => style.remove();
   });
 
-  // Capture conversation & session draft services when available
   ctx.inject?.(['sessions', 'conversation', 'uiWorkspace'], (scope: any) => {
     services.sessions = scope.sessions;
     services.conversation = scope.conversation;
@@ -88,7 +76,7 @@ export function apply(ctx: any) {
     };
   });
 
-  // 1. Companion Right Sidebar Tab (never covers the chat transcript!)
+  // Companion Right Sidebar Tab (never covers the chat transcript!)
   ctx.inject?.(['sidebarRightTabs', 'sidebarRight'], (scope: any) => {
     services.sidebarRight = scope.sidebarRight;
     services.sidebarRightTabs = scope.sidebarRightTabs;
@@ -102,20 +90,15 @@ export function apply(ctx: any) {
       guide: [{
         id: 'studio',
         order: 12,
-        title: () => 'Ocean',
-        description: () => 'CF/NetCDF explorer, cmocean plots, Argo TEOS-10, QARTOD QC, MHW & OceanGraph',
+        title: () => 'Ocean Studio',
+        description: () => 'Interactive ocean bathymetry map, CF/NetCDF diagnostics, cmocean graphics, TEOS-10 Argo, QARTOD QC & OceanGraph',
         icon: OceanWaveIcon,
       }],
     }));
 
     scope.effect(() => scope.slots.inject('sidebar.right.pane.tab', () => scope.slots.register(
       { name: 'sidebar.right.pane.tab', key: STUDIO_TAB_ID },
-      (props: any) => (
-        <>
-          <MountStyles />
-          <OceanStudio ctx={services} {...props} />
-        </>
-      ),
+      (props: any) => <OceanStudio ctx={services} {...props} />,
     )));
 
     scope.effect(() => scope.slots.inject('sidebar.right.pane.tab.title', () => scope.slots.register(
@@ -129,25 +112,21 @@ export function apply(ctx: any) {
     };
   });
 
-  // 2. Conversation Header Toggle beside utilities
   ctx.slots.inject('conversation.session.header.utilities', () => ctx.slots.register(
     { name: 'conversation.session.header.utilities', id: 'oceandsh-studio-toggle', order: 60, label: 'Ocean Studio' },
     (props: any) => <HeaderToggle ctx={services} {...props} />,
   ));
 
-  // 3. Composer Quick-Launch Dock
   ctx.slots.inject('conversation.input.left', () => ctx.slots.register(
     { name: 'conversation.input.left', id: 'oceandsh-quick-dock', order: 760, label: 'OceanDSH' },
     (props: any) => <ComposerQuickDock ctx={services} {...props} />,
   ));
 
-  // 4. New Session Hero Starter Option
   ctx.slots.inject('conversation.hero.options', () => ctx.slots.register(
     { name: 'conversation.hero.options', id: 'oceandsh-hero-starter', order: 50, label: 'Ocean Research' },
     (props: any) => <HeroStarter ctx={services} {...props} />,
   ));
 
-  // 5. Inline Rich Chat Tool Cards for all 18 ocean_* tools
   ctx.slots.inject('tool.call.toolview', function* () {
     for (const toolName of OCEAN_TOOLS) {
       yield ctx.slots.register(
@@ -157,7 +136,6 @@ export function apply(ctx: any) {
     }
   });
 
-  // 6. Session Panel Ocean Workspace Row
   ctx.slots.inject('conversation.session.panel.section', () => ctx.slots.register(
     { name: 'conversation.session.panel.section', id: 'oceandsh-workspace', order: 140, label: 'Ocean Workspace' },
     (props: any) => <SessionOceanSection ctx={services} {...props} />,

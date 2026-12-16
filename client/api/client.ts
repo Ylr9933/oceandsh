@@ -22,34 +22,73 @@ export async function oceanApi<T = any>(
   return payload.data;
 }
 
-export function stagePromptInSession(
+export function patchSharedContext(patch: Record<string, unknown>) {
+  return oceanApi('context', { body: { ...patch, updatedBy: 'studio' } }).catch(() => null);
+}
+
+export async function sendToAgent(
   ctx: any,
   sessionId: string | undefined,
   prompt: string,
-  inputActions?: { setDraft?: (text: string) => void },
-): { ok: boolean; error?: string } {
-  if (sessionId && ctx?.sessions?.retain && ctx?.conversation?.input?.requestDraftInitialization) {
+  options: { autoSend?: boolean; inputActions?: { setDraft?: (text: string) => void } } = {},
+): Promise<{ ok: boolean; sent?: boolean; error?: string }> {
+  const autoSend = options.autoSend ?? true;
+
+  if (autoSend && typeof ctx?.conversation?.send === 'function') {
+    try {
+      await ctx.conversation.send(prompt);
+      if (sessionId) ctx.uiWorkspace?.openSession?.(sessionId);
+      return { ok: true, sent: true };
+    } catch {
+      // Fallback gracefully to composer draft replacement
+    }
+  }
+
+  if (sessionId && ctx?.sessions?.retain && ctx?.conversation?.input) {
     const retained = ctx.sessions.retain(sessionId, { source: 'oceandsh-studio' });
     try {
-      const result = ctx.conversation.input.requestDraftInitialization(retained.binding, {
-        prompt,
-        whenDraftExists: 'append',
-      });
-      if (result !== 'applied') {
-        return { ok: false, error: 'Chat composer is currently busy submitting a message.' };
+      if (autoSend && typeof ctx.conversation.input.for === 'function' && retained?.binding?.ctx) {
+        try {
+          const input = ctx.conversation.input.for(retained.binding.ctx);
+          if (typeof input?.setDraft === 'function' && typeof input?.submit === 'function') {
+            input.setDraft(prompt);
+            input.submit(undefined, 'click');
+            ctx.uiWorkspace?.openSession?.(sessionId);
+            return { ok: true, sent: true };
+          }
+        } catch {
+          // Fall back gracefully to composer draft initialization
+        }
       }
-      ctx.uiWorkspace?.openSession?.(sessionId);
-      return { ok: true };
+      if (ctx.conversation.input.requestDraftInitialization) {
+        const result = ctx.conversation.input.requestDraftInitialization(retained.binding, {
+          prompt,
+          whenDraftExists: 'replace',
+        });
+        if (result !== 'applied') {
+          return { ok: false, error: 'Chat composer is currently busy submitting a message.' };
+        }
+        ctx.uiWorkspace?.openSession?.(sessionId);
+        return { ok: true, sent: false };
+      }
     } finally {
       retained.release();
     }
   }
-  if (typeof inputActions?.setDraft === 'function') {
-    inputActions.setDraft(prompt);
-    return { ok: true };
+
+  if (typeof options.inputActions?.setDraft === 'function') {
+    options.inputActions.setDraft(prompt);
+    return { ok: true, sent: false };
   }
-  return { ok: false, error: 'Open an active conversation session to stage a prompt.' };
+  return { ok: false, error: 'Open an active conversation session to collaborate with the Agent.' };
 }
+
+export const stagePromptInSession = (
+  ctx: any,
+  sessionId: string | undefined,
+  prompt: string,
+  inputActions?: { setDraft?: (text: string) => void },
+) => sendToAgent(ctx, sessionId, prompt, { autoSend: false, inputActions });
 
 export function openStudioTab(ctx: any, params?: Record<string, unknown>) {
   try {

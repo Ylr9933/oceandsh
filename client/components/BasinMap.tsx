@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from 'react';
 import { Crosshair, Flame, Layers, Maximize2, Minus, Plus } from 'lucide-react';
 import type * as LeafletNS from 'leaflet';
+import type { DiscoveredFloat } from '../state/studioStore';
 
 declare function require(id: string): any;
 
@@ -31,10 +32,24 @@ type BasemapId = 'bathymetry' | 'satellite' | 'dark';
 interface BasinMapProps {
   selectedId: string;
   bbox: [number, number, number, number];
+  basemap?: BasemapId;
+  onChangeBasemap?: (bm: BasemapId) => void;
+  nasaSstEnabled?: boolean;
+  nasaSstDate?: string;
+  onToggleNasaSst?: (enabled: boolean) => void;
+  onChangeNasaSstDate?: (date: string) => void;
+  overlayUrl?: string;
+  overlayBounds?: [number, number, number, number] | null;
+  showOverlay?: boolean;
+  overlayOpacity?: number;
+  onToggleOverlay?: (show: boolean) => void;
+  onChangeOverlayOpacity?: (val: number) => void;
   onSelectBasin: (basin: BasinPreset) => void;
   onChangeBbox?: (bbox: [number, number, number, number]) => void;
   datasetBounds?: [number, number, number, number] | null;
   argoStation?: { lat: number; lon: number; label?: string } | null;
+  floats?: DiscoveredFloat[];
+  onSelectFloat?: (f: DiscoveredFloat) => void;
   height?: number;
 }
 
@@ -44,8 +59,12 @@ const TILE_URLS = {
   imagery: 'https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile/{z}/{y}/{x}',
   darkBase: 'https://server.arcgisonline.com/ArcGIS/rest/services/Canvas/World_Dark_Gray_Base/MapServer/tile/{z}/{y}/{x}',
   darkRef: 'https://server.arcgisonline.com/ArcGIS/rest/services/Canvas/World_Dark_Gray_Reference/MapServer/tile/{z}/{y}/{x}',
-  nasaSst: 'https://gibs.earthdata.nasa.gov/wmts/epsg3857/best/GHRSST_L4_MUR_Sea_Surface_Temperature/default/2024-05-01/GoogleMapsCompatible_Level7/{z}/{y}/{x}.png',
 };
+
+function nasaSstUrl(date: string) {
+  const safeDate = /^\d{4}-\d{2}-\d{2}$/.test(date) ? date : '2024-05-01';
+  return `https://gibs.earthdata.nasa.gov/wmts/epsg3857/best/GHRSST_L4_MUR_Sea_Surface_Temperature/default/${safeDate}/GoogleMapsCompatible_Level7/{z}/{y}/{x}.png`;
+}
 
 function clampLat(v: number) {
   return Math.max(-84, Math.min(84, v));
@@ -65,11 +84,25 @@ function formatCoord(lat: number, lon: number): string {
 export function BasinMap({
   selectedId,
   bbox,
+  basemap = 'bathymetry',
+  onChangeBasemap,
+  nasaSstEnabled = false,
+  nasaSstDate = '2024-05-01',
+  onToggleNasaSst,
+  onChangeNasaSstDate,
+  overlayUrl = '',
+  overlayBounds = null,
+  showOverlay = true,
+  overlayOpacity = 0.72,
+  onToggleOverlay,
+  onChangeOverlayOpacity,
   onSelectBasin,
   onChangeBbox,
   datasetBounds,
   argoStation,
-  height = 310,
+  floats = [],
+  onSelectFloat,
+  height = 315,
 }: BasinMapProps) {
   const hostRef = useRef<HTMLDivElement>(null);
   const mapRef = useRef<LeafletNS.Map | null>(null);
@@ -77,21 +110,30 @@ export function BasinMap({
     base?: LeafletNS.TileLayer;
     ref?: LeafletNS.TileLayer;
     sst?: LeafletNS.TileLayer;
+    raster?: LeafletNS.ImageOverlay;
     roi?: LeafletNS.Rectangle;
     dataset?: LeafletNS.Rectangle;
     station?: LeafletNS.Marker;
-    basinsLayer?: LeafletNS.LayerGroup;
+    floatsLayer?: LeafletNS.LayerGroup;
     drawPreview?: LeafletNS.Rectangle;
   }>({});
   const drawModeRef = useRef(false);
   const drawStartRef = useRef<LeafletNS.LatLng | null>(null);
   const onChangeBboxRef = useRef(onChangeBbox);
+  const onSelectFloatRef = useRef(onSelectFloat);
   onChangeBboxRef.current = onChangeBbox;
+  onSelectFloatRef.current = onSelectFloat;
 
-  const [basemap, setBasemap] = useState<BasemapId>('bathymetry');
-  const [showSst, setShowSst] = useState(false);
+  const [localBasemap, setLocalBasemap] = useState<BasemapId>(basemap);
+  const [localSst, setLocalSst] = useState(nasaSstEnabled);
+  const [localDate, setLocalDate] = useState(nasaSstDate);
   const [drawMode, setDrawMode] = useState(false);
-  const [cursorText, setCursorText] = useState<string>('Move pointer over ocean');
+  const [cursorText, setCursorText] = useState<string>('Hover ocean for coordinates');
+  const [tileOffline, setTileOffline] = useState(false);
+
+  const activeBasemap = onChangeBasemap ? basemap : localBasemap;
+  const activeSst = onToggleNasaSst ? nasaSstEnabled : localSst;
+  const activeSstDate = onChangeNasaSstDate ? nasaSstDate : localDate;
 
   useEffect(() => {
     drawModeRef.current = drawMode;
@@ -111,7 +153,6 @@ export function BasinMap({
     }
   }, [drawMode]);
 
-  // Mount Leaflet map once in browser
   useEffect(() => {
     if (typeof window === 'undefined' || !hostRef.current) return;
     const L = getLeaflet();
@@ -120,7 +161,7 @@ export function BasinMap({
       center: [(bbox[1] + bbox[3]) / 2, (bbox[0] + bbox[2]) / 2],
       zoom: 4,
       minZoom: 1,
-      maxZoom: 11,
+      maxZoom: 12,
       zoomControl: false,
       attributionControl: true,
       worldCopyJump: true,
@@ -128,8 +169,7 @@ export function BasinMap({
     map.attributionControl.setPrefix(false);
     mapRef.current = map;
 
-    const basinsLayer = L.layerGroup().addTo(map);
-    layerGroupRef.current.basinsLayer = basinsLayer;
+    layerGroupRef.current.floatsLayer = L.layerGroup().addTo(map);
 
     map.on('mousemove', (ev: LeafletNS.LeafletMouseEvent) => {
       setCursorText(formatCoord(ev.latlng.lat, ev.latlng.lng));
@@ -154,7 +194,7 @@ export function BasinMap({
       drawStartRef.current = ev.latlng;
     });
 
-    const finishDraw = (ev: LeafletNS.LeafletMouseEvent) => {
+    map.on('mouseup', (ev: LeafletNS.LeafletMouseEvent) => {
       if (!drawModeRef.current || !drawStartRef.current) return;
       const start = drawStartRef.current;
       const end = ev.latlng;
@@ -171,8 +211,7 @@ export function BasinMap({
         onChangeBboxRef.current?.([w, s, e, n]);
       }
       setDrawMode(false);
-    };
-    map.on('mouseup', finishDraw);
+    });
 
     const ro = typeof ResizeObserver !== 'undefined'
       ? new ResizeObserver(() => map.invalidateSize({ animate: false }))
@@ -198,23 +237,29 @@ export function BasinMap({
     layerGroupRef.current.ref?.remove();
     layerGroupRef.current.sst?.remove();
 
-    const baseUrl = basemap === 'satellite'
+    const baseUrl = activeBasemap === 'satellite'
       ? TILE_URLS.imagery
-      : basemap === 'dark'
+      : activeBasemap === 'dark'
         ? TILE_URLS.darkBase
         : TILE_URLS.oceanBase;
+    const refUrl = activeBasemap === 'dark' ? TILE_URLS.darkRef : TILE_URLS.oceanRef;
 
-    const refUrl = basemap === 'dark' ? TILE_URLS.darkRef : TILE_URLS.oceanRef;
-
+    let failedCount = 0;
     const baseLayer = L.tileLayer(baseUrl, {
       maxZoom: 13,
-      className: basemap === 'bathymetry' ? 'ocean-tile-bathy' : undefined,
-      attribution: basemap === 'dark' ? 'Esri Dark' : 'Esri, GEBCO, NOAA',
-    }).addTo(map);
+      className: activeBasemap === 'bathymetry' ? 'ocean-tile-bathy' : undefined,
+      attribution: activeBasemap === 'dark' ? 'Esri Dark' : 'Esri, GEBCO, NOAA',
+    });
+    baseLayer.on('tileload', () => setTileOffline(false));
+    baseLayer.on('tileerror', () => {
+      failedCount += 1;
+      if (failedCount >= 4) setTileOffline(true);
+    });
+    baseLayer.addTo(map);
     layerGroupRef.current.base = baseLayer;
 
-    if (showSst) {
-      layerGroupRef.current.sst = L.tileLayer(TILE_URLS.nasaSst, {
+    if (activeSst) {
+      layerGroupRef.current.sst = L.tileLayer(nasaSstUrl(activeSstDate), {
         maxNativeZoom: 7,
         maxZoom: 13,
         opacity: 0.68,
@@ -224,25 +269,48 @@ export function BasinMap({
 
     layerGroupRef.current.ref = L.tileLayer(refUrl, {
       maxZoom: 13,
-      opacity: basemap === 'bathymetry' ? 0.88 : 0.72,
+      opacity: activeBasemap === 'bathymetry' ? 0.88 : 0.72,
     }).addTo(map);
-  }, [basemap, showSst]);
+  }, [activeBasemap, activeSst, activeSstDate]);
 
-  // Sync active ROI bbox, basin pins, active NetCDF footprint, and Argo float pin
+  // Sync Active NetCDF raster overlay draped directly on the ocean bathymetry canvas
+  useEffect(() => {
+    const map = mapRef.current;
+    if (!map) return;
+    const L = getLeaflet();
+
+    layerGroupRef.current.raster?.remove();
+    layerGroupRef.current.raster = undefined;
+    if (showOverlay && overlayUrl && overlayBounds && overlayBounds[2] > overlayBounds[0] && overlayBounds[3] > overlayBounds[1]) {
+      const b: LeafletNS.LatLngBoundsExpression = [
+        [clampLat(overlayBounds[1]), clampLon(overlayBounds[0])],
+        [clampLat(overlayBounds[3]), clampLon(overlayBounds[2])],
+      ];
+      layerGroupRef.current.raster = L.imageOverlay(overlayUrl, b, {
+        opacity: overlayOpacity,
+        interactive: false,
+      }).addTo(map);
+    }
+  }, [overlayUrl, overlayBounds, showOverlay, overlayOpacity]);
+
+  // Sync ROI rectangle, dataset footprint, Argo floats, and station marker
   useEffect(() => {
     const map = mapRef.current;
     if (!map) return;
     const L = getLeaflet();
 
     const [w, s, e, n] = bbox;
-    const roiBounds: LeafletNS.LatLngBoundsExpression = [[clampLat(s), clampLon(w)], [clampLat(n), clampLon(e)]];
+    const spansDateLine = w > e;
+    const roiBounds: LeafletNS.LatLngBoundsExpression = spansDateLine
+      ? [[clampLat(s), clampLon(w)], [clampLat(n), clampLon(e + 360)]]
+      : [[clampLat(s), clampLon(w)], [clampLat(n), clampLon(e)]];
 
     layerGroupRef.current.roi?.remove();
     layerGroupRef.current.roi = L.rectangle(roiBounds, {
       color: '#38bdf8',
       weight: 2,
       fillColor: '#0ea5e9',
-      fillOpacity: 0.14,
+      fillOpacity: 0.1,
       interactive: false,
     }).addTo(map);
 
@@ -250,7 +318,7 @@ export function BasinMap({
     if (datasetBounds && datasetBounds[2] > datasetBounds[0] && datasetBounds[3] > datasetBounds[1]) {
       layerGroupRef.current.dataset = L.rectangle(
         [[clampLat(datasetBounds[1]), clampLon(datasetBounds[0])], [clampLat(datasetBounds[3]), clampLon(datasetBounds[2])]],
-        { color: '#2dd4bf', weight: 1.8, dashArray: '5 4', fillColor: '#2dd4bf', fillOpacity: 0.08, interactive: false },
+        { color: '#2dd4bf', weight: 1.8, dashArray: '5 4', fillColor: '#2dd4bf', fillOpacity: 0.05, interactive: false },
       ).addTo(map);
     }
 
@@ -267,31 +335,30 @@ export function BasinMap({
         .addTo(map);
     }
 
-    const basinsLayer = layerGroupRef.current.basinsLayer;
-    if (basinsLayer) {
-      basinsLayer.clearLayers();
-      for (const b of DEFAULT_BASINS) {
-        if (b.id === 'global') continue;
-        const active = b.id === selectedId;
-        const marker = L.circleMarker([clampLat((b.bbox[1] + b.bbox[3]) / 2), clampLon((b.bbox[0] + b.bbox[2]) / 2)], {
-          radius: active ? 6.5 : 4.5,
+    const flLayer = layerGroupRef.current.floatsLayer;
+    if (flLayer) {
+      flLayer.clearLayers();
+      for (const fl of floats) {
+        if (!Number.isFinite(fl.lat) || !Number.isFinite(fl.lon)) continue;
+        const m = L.circleMarker([clampLat(fl.lat), clampLon(fl.lon)], {
+          radius: 5.5,
           color: '#ffffff',
           weight: 1.5,
-          fillColor: active ? '#f97316' : '#0ea5e9',
+          fillColor: '#f97316',
           fillOpacity: 0.95,
         });
-        marker.bindTooltip(`${b.name} [${b.bbox.join(', ')}]`, { direction: 'top', opacity: 0.92 });
-        marker.on('click', () => onSelectBasin(b));
-        marker.addTo(basinsLayer);
+        m.bindTooltip(`Argo WMO ${fl.wmo} (Cycle ${fl.cycle}) · Click to analyze TEOS-10`, { direction: 'top' });
+        m.on('click', () => onSelectFloatRef.current?.(fl));
+        m.addTo(flLayer);
       }
     }
 
-    if (selectedId === 'global' || (e - w) >= 320) {
+    if (selectedId === 'global' || (!spansDateLine && e - w >= 320)) {
       map.setView([16, 110], 1, { animate: true });
     } else {
-      map.flyToBounds(roiBounds, { padding: [24, 24], maxZoom: 5, duration: 0.45 });
+      map.flyToBounds(roiBounds, { padding: [22, 22], maxZoom: 8, duration: 0.45 });
     }
-  }, [bbox, selectedId, datasetBounds, argoStation, onSelectBasin]);
+  }, [bbox, selectedId, datasetBounds, argoStation, floats]);
 
   function fitActiveRoi() {
     const map = mapRef.current;
@@ -299,11 +366,11 @@ export function BasinMap({
     if (selectedId === 'global' || (bbox[2] - bbox[0]) >= 320) {
       map.setView([16, 110], 1, { animate: true });
     } else {
-      map.flyToBounds([[clampLat(bbox[1]), clampLon(bbox[0])], [clampLat(bbox[3]), clampLon(bbox[2])]], {
-        padding: [24, 24],
-        maxZoom: 5,
-        duration: 0.35,
-      });
+      const spansDateLine = bbox[0] > bbox[2];
+      const b: LeafletNS.LatLngBoundsExpression = spansDateLine
+        ? [[clampLat(bbox[1]), clampLon(bbox[0])], [clampLat(bbox[3]), clampLon(bbox[2] + 360)]]
+        : [[clampLat(bbox[1]), clampLon(bbox[0])], [clampLat(bbox[3]), clampLon(bbox[2])]];
+      map.flyToBounds(b, { padding: [22, 22], maxZoom: 8, duration: 0.35 });
     }
   }
 
@@ -317,36 +384,42 @@ export function BasinMap({
       >
         <div ref={hostRef} className="ocean-map-canvas" />
 
-        {/* Top-left coordinate & ROI readout */}
-        <div className="ocean-map-hud-tl">
-          <span className="ocean-map-chip ocean-mono">
-            {cursorText}
-          </span>
-          {drawMode && (
-            <span className="ocean-map-chip is-accent">
-              Drag on ocean to set ROI
-            </span>
-          )}
-        </div>
-
-        {/* Top-right layer switcher & Draw ROI */}
-        <div className="ocean-map-hud-tr">
+        {/* Top-left basemap switcher & layers */}
+        <div className="ocean-map-hud-tl" style={{ pointerEvents: 'auto' }}>
           <div className="ocean-map-seg" role="group" aria-label="Ocean Basemap">
-            <button type="button" className={basemap === 'bathymetry' ? 'is-active' : ''} onClick={() => setBasemap('bathymetry')} title="Esri / GEBCO / NOAA Ocean Bathymetry">
+            <button
+              type="button"
+              className={activeBasemap === 'bathymetry' ? 'is-active' : ''}
+              onClick={() => (onChangeBasemap ? onChangeBasemap('bathymetry') : setLocalBasemap('bathymetry'))}
+              title="Esri / GEBCO / NOAA Ocean Bathymetry"
+            >
               <Layers size={11} /> Bathymetry
             </button>
-            <button type="button" className={basemap === 'satellite' ? 'is-active' : ''} onClick={() => setBasemap('satellite')} title="World Satellite Imagery">
+            <button
+              type="button"
+              className={activeBasemap === 'satellite' ? 'is-active' : ''}
+              onClick={() => (onChangeBasemap ? onChangeBasemap('satellite') : setLocalBasemap('satellite'))}
+              title="World Satellite Imagery"
+            >
               Satellite
             </button>
-            <button type="button" className={basemap === 'dark' ? 'is-active' : ''} onClick={() => setBasemap('dark')} title="Dark Ocean Canvas">
+            <button
+              type="button"
+              className={activeBasemap === 'dark' ? 'is-active' : ''}
+              onClick={() => (onChangeBasemap ? onChangeBasemap('dark') : setLocalBasemap('dark'))}
+              title="Dark Ocean Canvas"
+            >
               Dark
             </button>
           </div>
+        </div>
 
+        {/* Top-right NASA SST & Draw ROI */}
+        <div className="ocean-map-hud-tr">
           <button
             type="button"
-            className={`ocean-map-chip-btn ${showSst ? 'is-sst' : ''}`}
-            onClick={() => setShowSst(v => !v)}
+            className={`ocean-map-chip-btn ${activeSst ? 'is-sst' : ''}`}
+            onClick={() => (onToggleNasaSst ? onToggleNasaSst(!activeSst) : setLocalSst(v => !v))}
             title="Toggle NASA GIBS GHRSST MUR Satellite SST layer"
           >
             <Flame size={11} /> NASA SST
@@ -357,14 +430,14 @@ export function BasinMap({
               type="button"
               className={`ocean-map-chip-btn ${drawMode ? 'is-active' : ''}`}
               onClick={() => setDrawMode(v => !v)}
-              title="Drag a custom bounding box directly on the map"
+              title="Drag on ocean to draw a custom study ROI"
             >
               <Crosshair size={11} /> {drawMode ? 'Cancel' : 'Draw ROI'}
             </button>
           )}
         </div>
 
-        {/* Bottom-left zoom + fit */}
+        {/* Bottom-left zoom + live coordinate pill */}
         <div className="ocean-map-hud-bl">
           <button type="button" className="ocean-map-icon-btn" onClick={() => mapRef.current?.zoomIn()} title="Zoom in" aria-label="Zoom in">
             <Plus size={13} />
@@ -375,8 +448,61 @@ export function BasinMap({
           <button type="button" className="ocean-map-icon-btn" onClick={fitActiveRoi} title="Fit active ROI" aria-label="Fit active ROI">
             <Maximize2 size={12} />
           </button>
+          <span className="ocean-map-chip ocean-mono">{cursorText}</span>
+          {drawMode && <span className="ocean-map-chip is-accent">Drag on ocean</span>}
+          {tileOffline && <span className="ocean-map-chip is-warn">Tiles offline</span>}
         </div>
       </div>
+
+      {/* Optional NASA SST Date + Colorbar OR Active NetCDF Raster Blend Strip */}
+      {activeSst && (
+        <div className="ocean-map-legend-bar">
+          <div className="ocean-row" style={{ gap: 6, flexWrap: 'nowrap' }}>
+            <span className="ocean-muted" style={{ fontSize: 11, whiteSpace: 'nowrap' }}>NASA MUR SST:</span>
+            <input
+              type="date"
+              className="ocean-input ocean-input-compact"
+              value={activeSstDate}
+              max="2026-12-31"
+              min="2002-06-01"
+              onChange={e => (onChangeNasaSstDate ? onChangeNasaSstDate(e.target.value) : setLocalDate(e.target.value))}
+              aria-label="NASA MUR SST Date"
+            />
+          </div>
+          <div className="ocean-sst-legend">
+            <span className="ocean-mono">-2°C</span>
+            <span className="ocean-sst-ramp" />
+            <span className="ocean-mono">32°C</span>
+          </div>
+        </div>
+      )}
+
+      {overlayUrl && overlayBounds && (
+        <div className="ocean-map-legend-bar">
+          <label style={{ display: 'inline-flex', alignItems: 'center', gap: 6, fontSize: 11.5, cursor: 'pointer' }}>
+            <input
+              type="checkbox"
+              checked={showOverlay}
+              onChange={e => onToggleOverlay?.(e.target.checked)}
+            />
+            Drape Active Field on Bathymetry
+          </label>
+          {showOverlay && (
+            <div className="ocean-row" style={{ gap: 6, flexWrap: 'nowrap' }}>
+              <span className="ocean-muted" style={{ fontSize: 11 }}>Opacity</span>
+              <input
+                type="range"
+                min={0.15}
+                max={1}
+                step={0.05}
+                value={overlayOpacity}
+                onChange={e => onChangeOverlayOpacity?.(Number(e.target.value))}
+                style={{ width: 90 }}
+              />
+            </div>
+          )}
+        </div>
+      )}
 
       {/* Basin quick-jump chips */}
       <div className="ocean-row" style={{ gap: 5 }}>

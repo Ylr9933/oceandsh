@@ -1,8 +1,9 @@
 import { Activity, Compass, Database, FileSpreadsheet, MessageSquare, Play, RefreshCw, Sparkles } from 'lucide-react';
-import { stagePromptInSession } from '../api/client';
+import { sendToAgent } from '../api/client';
 import { BasinMap, DEFAULT_BASINS } from '../components/BasinMap';
 import { RuntimeGate } from '../components/RuntimeGate';
 import {
+  DiscoveredFloat,
   executeStudioAction,
   patchStudio,
   refreshStatusAndCatalog,
@@ -32,11 +33,11 @@ export function ObservatoryView({ state, ctx }: ObservatoryViewProps) {
 
   async function launchSample() {
     const res = await executeStudioAction('sample');
-    const primary = res.summary?.primary_path;
+    const primary = res?.summary?.primary_path;
     if (primary) {
       await executeStudioAction('inspect', { path: primary });
       await executeStudioAction('plot', { path: primary, kind: 'map', variable: 'sst' });
-      showToast('Loaded South China Sea benchmark suite & rendered SST.');
+      showToast('Loaded South China Sea suite, coastlines & SST field.');
     }
   }
 
@@ -45,9 +46,18 @@ export function ObservatoryView({ state, ctx }: ObservatoryViewProps) {
     patchStudio({ activeTab: goTab });
   }
 
-  function askAgent(prompt: string) {
-    const res = stagePromptInSession(ctx, state.sessionId, prompt);
-    showToast(res.ok ? 'Staged prompt in chat composer.' : (res.error || 'No active session.'));
+  async function askAgentDirectly(prompt: string) {
+    const res = await sendToAgent(ctx, state.sessionId, prompt, { autoSend: true });
+    showToast(res.sent ? 'Asked Ocean Scientist in chat.' : res.ok ? 'Staged request in chat.' : (res.error || 'No active session.'));
+  }
+
+  async function handleSelectFloat(fl: DiscoveredFloat) {
+    const r = await executeStudioAction('float', { dac: fl.dac, wmo: fl.wmo, cycle: fl.cycle, mode: fl.mode });
+    if (r?.artifacts?.dataset_nc) {
+      await executeStudioAction('argo', { path: r.artifacts.dataset_nc });
+      patchStudio({ activeTab: 'analysis', activeSubLab: 'argo' });
+      showToast(`Analyzed Argo WMO ${fl.wmo} cycle ${fl.cycle} with TEOS-10.`);
+    }
   }
 
   const activePreset = DEFAULT_BASINS.find(b => b.id === state.selectedBasinId);
@@ -63,7 +73,7 @@ export function ObservatoryView({ state, ctx }: ObservatoryViewProps) {
         <div className="ocean-row" style={{ gap: 10 }}>
           <span className="ocean-telemetry-item">
             <span className={`ocean-telemetry-dot ${ready ? 'is-ok' : 'is-warn'}`} />
-            <strong>{checking ? 'Checking…' : ready ? 'TEOS-10 Core Ready' : 'Setup Needed'}</strong>
+            <strong>{checking ? 'Connecting…' : ready ? 'Scientific Core' : 'Setup Needed'}</strong>
           </span>
           <span className="ocean-telemetry-sep" />
           <span className="ocean-telemetry-item ocean-mono">
@@ -71,7 +81,7 @@ export function ObservatoryView({ state, ctx }: ObservatoryViewProps) {
           </span>
           <span className="ocean-telemetry-sep" />
           <span className="ocean-telemetry-item ocean-mono">
-            {state.runs.length} {state.runs.length === 1 ? 'run' : 'runs'}
+            {state.runs.length} {state.runs.length === 1 ? 'finding' : 'findings'}
           </span>
           <span className="ocean-telemetry-sep" />
           <span className="ocean-telemetry-item">
@@ -82,7 +92,7 @@ export function ObservatoryView({ state, ctx }: ObservatoryViewProps) {
           type="button"
           className="ocean-btn ocean-btn-sm ocean-btn-ghost"
           onClick={() => { void refreshStatusAndCatalog(); void refreshWorkspace(); }}
-          title="Refresh runtime and workspace datasets"
+          title="Refresh workspace datasets and sync status"
         >
           <RefreshCw size={12} /> Refresh
         </button>
@@ -99,26 +109,40 @@ export function ObservatoryView({ state, ctx }: ObservatoryViewProps) {
         <BasinMap
           selectedId={state.selectedBasinId}
           bbox={state.bbox}
+          basemap={state.basemap}
+          onChangeBasemap={bm => patchStudio({ basemap: bm })}
+          nasaSstEnabled={state.nasaSstEnabled}
+          nasaSstDate={state.nasaSstDate}
+          onToggleNasaSst={enabled => patchStudio({ nasaSstEnabled: enabled })}
+          onChangeNasaSstDate={d => patchStudio({ nasaSstDate: d })}
+          overlayUrl={state.mapOverlayUrl}
+          overlayBounds={state.mapOverlayBounds}
+          showOverlay={state.showDatasetOverlay}
+          overlayOpacity={state.datasetOverlayOpacity}
+          onToggleOverlay={v => patchStudio({ showDatasetOverlay: v }, { syncToHost: false })}
+          onChangeOverlayOpacity={v => patchStudio({ datasetOverlayOpacity: v }, { syncToHost: false })}
           datasetBounds={datasetBounds}
           argoStation={argoStation}
+          floats={state.discoveredFloats}
+          onSelectFloat={fl => void handleSelectFloat(fl)}
           onSelectBasin={basin => {
             patchStudio({ selectedBasinId: basin.id, bbox: basin.bbox });
-            showToast(`Selected ${basin.name} [${basin.bbox.join(', ')}]`);
+            showToast(`ROI synced to ${basin.name} [${basin.bbox.join(', ')}]`);
           }}
           onChangeBbox={nextBbox => {
             patchStudio({ selectedBasinId: 'custom', bbox: nextBbox });
-            showToast(`Custom ROI set [${nextBbox.join(', ')}]`);
+            showToast(`Custom ROI synced [${nextBbox.join(', ')}]`);
           }}
         />
         <div className="ocean-muted" style={{ fontSize: 11.5 }}>
-          {activePreset ? `${activePreset.name}: ${activePreset.description}` : 'Custom drawn bounding box — synced directly to Data & QC acquisition and subsetting.'}
+          {activePreset ? `${activePreset.name}: ${activePreset.description}` : 'Custom bounding box synced live with Agent and Data & QC workflows.'}
         </div>
       </div>
 
-      {/* Guided Ocean Missions */}
+      {/* Co-Pilot Ocean Missions */}
       <div className="ocean-card">
         <div className="ocean-card-header">
-          <h3 className="ocean-card-title"><Sparkles size={14} /> Guided Ocean Missions</h3>
+          <h3 className="ocean-card-title"><Sparkles size={14} /> Co-Pilot Ocean Missions</h3>
         </div>
         <div className="ocean-grid-2">
           <button
@@ -131,7 +155,7 @@ export function ObservatoryView({ state, ctx }: ObservatoryViewProps) {
               <Play size={13} /> Load Reference Benchmark
             </span>
             <span className="ocean-mission-sub">
-              South China Sea SST/Currents, Argo, MHW &amp; Hindcast
+              Geostrophic SCS field, Argo TEOS-10, MHW &amp; Hindcast
             </span>
           </button>
 
@@ -139,13 +163,13 @@ export function ObservatoryView({ state, ctx }: ObservatoryViewProps) {
             type="button"
             className="ocean-btn ocean-mission-btn"
             disabled={!ready || Boolean(state.busyAction)}
-            onClick={() => patchStudio({ activeTab: 'data' })}
+            onClick={() => patchStudio({ activeTab: 'data', ...(state.datasets.length === 0 ? {} : {}) })}
           >
             <span className="ocean-mission-title">
-              <Database size={13} /> Acquire NOAA / Argo
+              <Database size={13} /> Acquire NOAA &amp; Argo
             </span>
             <span className="ocean-muted ocean-mission-sub">
-              OISST v2.1, ERSST v5, ERDDAP &amp; GDAC Floats
+              Download OISST/ERSST or discover floats in active ROI
             </span>
           </button>
 
@@ -158,20 +182,22 @@ export function ObservatoryView({ state, ctx }: ObservatoryViewProps) {
               <Compass size={13} /> OceanGraph &amp; XiHe
             </span>
             <span className="ocean-muted ocean-mission-sub">
-              Literature, Claim Check &amp; XiHe Forecast Fields
+              Literature grounding &amp; XiHe forecast evaluation
             </span>
           </button>
 
           <button
             type="button"
             className="ocean-btn ocean-mission-btn"
-            onClick={() => askAgent('Use ocean_inspect and ocean_quality to audit my active ocean dataset before computing area-weighted statistics and plotting.')}
+            onClick={() => void askAgentDirectly(
+              `Inspect my active ocean context (ROI [${state.bbox.join(', ')}]${state.activePath ? `, dataset "${state.activePath}"` : ''}), verify CF units and QARTOD quality, and plot the key physical features directly in Ocean Studio.`,
+            )}
           >
             <span className="ocean-mission-title">
-              <MessageSquare size={13} /> Ask Ocean Scientist
+              <MessageSquare size={13} /> Diagnose ROI with Agent
             </span>
             <span className="ocean-muted ocean-mission-sub">
-              Stage a guided CF + QARTOD prompt in chat
+              Ask AI Scientist using live map ROI &amp; dataset
             </span>
           </button>
         </div>
@@ -182,7 +208,7 @@ export function ObservatoryView({ state, ctx }: ObservatoryViewProps) {
         <div className="ocean-card-header">
           <h3 className="ocean-card-title"><FileSpreadsheet size={14} /> Workspace Datasets</h3>
           <span className="ocean-muted ocean-mono" style={{ maxWidth: 190, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }} title={state.cwd}>
-            {state.cwd || 'Host working directory'}
+            {state.cwd || 'Active workspace'}
           </span>
         </div>
         {state.datasets.length === 0 ? (
@@ -225,8 +251,8 @@ export function ObservatoryView({ state, ctx }: ObservatoryViewProps) {
                     <button
                       type="button"
                       className="ocean-btn ocean-btn-sm ocean-btn-ghost"
-                      title="Ask Agent about this file"
-                      onClick={() => askAgent(`Inspect "${ds.path}" with ocean_inspect, check CF coordinates and units, and recommend the next diagnostic.`)}
+                      title="Ask Agent to inspect this dataset"
+                      onClick={() => void askAgentDirectly(`Inspect "${ds.path}" with ocean_inspect, check CF coordinates and QARTOD flags, and summarize key diagnostics.`)}
                     >
                       <MessageSquare size={12} />
                     </button>

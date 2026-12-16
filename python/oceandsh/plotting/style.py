@@ -1,4 +1,4 @@
-"""Shared Matplotlib styling, coordinate tick formatting, and figure saving."""
+"""Shared Matplotlib styling, coordinate tick formatting, area weighting, and figure saving."""
 
 from __future__ import annotations
 
@@ -9,19 +9,20 @@ import matplotlib
 matplotlib.use("Agg")
 import matplotlib.pyplot as plt
 from matplotlib.ticker import FuncFormatter
+import numpy as np
 
 
 def apply_editorial_style() -> None:
-    """Configure clean editorial typography and subtle oceanographic gridlines."""
+    """Configure crisp JPO-grade editorial typography and subtle gridlines."""
     plt.rcParams.update({
         "figure.facecolor": "#FFFFFF",
-        "axes.facecolor": "#F7F9FB",
-        "axes.edgecolor": "#CBD5E1",
+        "axes.facecolor": "#F1F5F9",
+        "axes.edgecolor": "#94A3B8",
         "axes.linewidth": 0.9,
         "axes.grid": True,
-        "grid.color": "#E2E8F0",
-        "grid.linewidth": 0.6,
-        "grid.alpha": 0.8,
+        "grid.color": "#CBD5E1",
+        "grid.linewidth": 0.55,
+        "grid.alpha": 0.65,
         "font.family": "DejaVu Sans",
         "font.size": 10,
         "axes.titlesize": 11.5,
@@ -31,7 +32,7 @@ def apply_editorial_style() -> None:
         "ytick.labelsize": 9,
         "legend.frameon": True,
         "legend.facecolor": "#FFFFFF",
-        "legend.edgecolor": "#E2E8F0",
+        "legend.edgecolor": "#CBD5E1",
         "savefig.dpi": 280,
     })
 
@@ -66,21 +67,55 @@ def pick_cmap(var_name: str, requested: str | None = None):
 def fmt_lon(x: float, _pos: int | None = None) -> str:
     lon = ((x + 180.0) % 360.0) - 180.0
     if abs(lon) < 1e-6 or abs(abs(lon) - 180.0) < 1e-6:
-        return f"{abs(lon):.0f} deg"
+        return f"{abs(lon):.0f}\u00b0"
     hemi = "E" if lon > 0 else "W"
-    return f"{abs(lon):.1f} {hemi}" if abs(lon % 1) > 1e-3 else f"{abs(lon):.0f} {hemi}"
+    return f"{abs(lon):.1f}\u00b0{hemi}" if abs(lon % 1) > 1e-3 else f"{abs(lon):.0f}\u00b0{hemi}"
 
 
 def fmt_lat(y: float, _pos: int | None = None) -> str:
     if abs(y) < 1e-6:
         return "EQ"
     hemi = "N" if y > 0 else "S"
-    return f"{abs(y):.1f} {hemi}" if abs(y % 1) > 1e-3 else f"{abs(y):.0f} {hemi}"
+    return f"{abs(y):.1f}\u00b0{hemi}" if abs(y % 1) > 1e-3 else f"{abs(y):.0f}\u00b0{hemi}"
 
 
-def apply_geo_ticks(ax) -> None:
+def apply_geo_ticks(ax, lat_center: float | None = None) -> None:
     ax.xaxis.set_major_formatter(FuncFormatter(fmt_lon))
     ax.yaxis.set_major_formatter(FuncFormatter(fmt_lat))
+    if lat_center is not None and -80.0 <= lat_center <= 80.0:
+        ax.set_aspect(1.0 / max(0.25, float(np.cos(np.deg2rad(lat_center)))))
+
+
+def weighted_spatial_mean(da, lat_name: str | None, spatial_dims: list[str]):
+    """Reduce a DataArray across spatial dimensions using cos(lat) area weighting when available."""
+    if not spatial_dims:
+        return da, False
+    if lat_name and lat_name in spatial_dims and ds_coord_1d(da, lat_name):
+        lat_vals = np.asarray(da.coords[lat_name].values, dtype=float)
+        w = np.maximum(0.05, np.cos(np.deg2rad(np.clip(lat_vals, -89.9, 89.9))))
+        import xarray as xr
+        w_da = xr.DataArray(w, coords={lat_name: da.coords[lat_name]}, dims=[lat_name])
+        return da.weighted(w_da).mean(dim=spatial_dims, skipna=True), True
+    return da.mean(dim=spatial_dims, skipna=True), False
+
+
+def ds_coord_1d(da, coord_name: str) -> bool:
+    return coord_name in da.coords and da.coords[coord_name].ndim == 1
+
+
+def format_units(units: str | None) -> str:
+    if not units:
+        return ""
+    u = str(units).strip()
+    if u.lower() in {"degree_c", "degc", "celsius", "degrees_c"}:
+        return "\u00b0C"
+    if u.lower() in {"m s-1", "m/s"}:
+        return "m s\u207b\u00b9"
+    if u.lower() in {"psu", "practical_salinity_unit"}:
+        return "PSU"
+    if u.lower() in {"mg l-1", "mg/l"}:
+        return "mg L\u207b\u00b9"
+    return u
 
 
 def save_figure_pair(fig: plt.Figure, run_dir: Path, stem: str) -> tuple[Path, Path]:
