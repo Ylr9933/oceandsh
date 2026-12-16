@@ -1,0 +1,277 @@
+"""Ocean extreme events: Hobday (2016/2018) Marine Heatwaves/Cold Spells, Hypoxia, and SST anomalies."""
+
+from __future__ import annotations
+
+from datetime import datetime
+from pathlib import Path
+from typing import Any
+import numpy as np
+import pandas as pd
+
+from ..core.provenance import create_run_dir, write_manifest
+from ..core.validation import open_netcdf_dataset, resolve_input_path
+from ..data.inspect import TIME_ALIASES, find_coord_name
+
+
+def _circular_moving_mean(arr: np.ndarray, half_win: int) -> np.ndarray:
+    n = len(arr)
+    padded = np.concatenate([arr[-half_win:], arr, arr[:half_win]])
+    kernel = np.ones(2 * half_win + 1, dtype=float) / (2 * half_win + 1)
+    return np.convolve(padded, kernel, mode="valid")[:n]
+
+
+def _hobday_climatology(
+    dates: pd.DatetimeIndex,
+    values: np.ndarray,
+    baseline_start: str | None,
+    baseline_end: str | None,
+    pct: float,
+) -> tuple[np.ndarray, np.ndarray, float, list[str]]:
+    warnings: list[str] = []
+    if baseline_start and baseline_end:
+        b_mask = (dates >= pd.Timestamp(baseline_start)) & (dates <= pd.Timestamp(baseline_end))
+    else:
+        b_mask = np.ones(len(dates), dtype=bool)
+
+    b_dates = dates[b_mask]
+    b_vals = values[b_mask]
+    span_years = (b_dates.max() - b_dates.min()).days / 365.25 if len(b_dates) else 0.0
+    if span_years < 30.0:
+        warnings.append(
+            f"Baseline covers {span_years:.1f} years (< 30 years recommended by Hobday et al., 2016); "
+            "treat threshold percentiles as short-baseline diagnostics rather than a full 30-year climatology."
+        )
+
+    doy = b_dates.dayofyear.to_numpy()
+    # Map leap day 366 -> 365 for smooth 365-day seasonal cycle
+    doy = np.where(doy == 366, 365, doy)
+
+    clim_365 = np.zeros(365, dtype=float)
+    thresh_365 = np.zeros(365, dtype=float)
+    for d in range(1, 366):
+        diff = np.abs(doy - d)
+        circ_dist = np.minimum(diff, 365 - diff)
+        win_vals = b_vals[(circ_dist <= 5) & np.isfinite(b_vals)]
+        if win_vals.size == 0:
+            win_vals = b_vals[np.isfinite(b_vals)]
+        clim_365[d - 1] = float(np.mean(win_vals))
+        thresh_365[d - 1] = float(np.percentile(win_vals, pct))
+
+    clim_smooth = _circular_moving_mean(clim_365, 15)
+    thresh_smooth = _circular_moving_mean(thresh_365, 15)
+
+    all_doy = np.where(dates.dayofyear.to_numpy() == 366, 365, dates.dayofyear.to_numpy())
+    clim_series = clim_smooth[all_doy - 1]
+    thresh_series = thresh_smooth[all_doy - 1]
+    return clim_series, thresh_series, span_years, warnings
+
+
+def _extract_contiguous_runs(exceed: np.ndarray, min_len: int, max_gap: int) -> list[tuple[int, int]]:
+    mask = exceed.copy()
+    n = len(mask)
+    # Merge short gaps <= max_gap between True runs
+    if max_gap > 0:
+        i = 0
+        while i < n:
+            if mask[i]:
+                j = i + 1
+                while j < n and mask[j]:
+                    j += 1
+                gap_end = j
+                while gap_end < n and not mask[gap_end] and (gap_end - j) <= max_gap:
+                    gap_end += 1
+                if gap_end < n and mask[gap_end] and (gap_end - j) <= max_gap:
+                    mask[j:gap_end] = True
+                    continue
+                i = j
+            else:
+                i += 1
+
+    runs: list[tuple[int, int]] = []
+    i = 0
+    while i < n:
+        if mask[i]:
+            j = i + 1
+            while j < n and mask[j]:
+                j += 1
+            if (j - i) >= min_len:
+                runs.append((i, j - 1))
+            i = j
+        else:
+            i += 1
+    return runs
+
+
+def _mhw_category(max_anom: float, thresh_diff: float) -> str:
+    if thresh_diff <= 1e-9:
+        return "I Moderate"
+    ratio = max_anom / thresh_diff
+    if ratio >= 4.0:
+        return "IV Extreme"
+    if ratio >= 3.0:
+        return "III Severe"
+    if ratio >= 2.0:
+        return "II Strong"
+    return "I Moderate"
+
+
+def detect_extremes(params: dict[str, Any], cwd: str | Path | None = None) -> dict[str, Any]:
+    """Detect Marine Heatwaves, Marine Cold Spells, Hypoxia episodes, or SST anomaly events."""
+    path = resolve_input_path(params["path"], cwd=cwd)
+    mode = str(params.get("mode") or "mhw").strip().lower()
+    var_name = str(params.get("variable") or ("o2" if mode == "hypoxia" else "sst")).strip()
+    min_duration = int(params.get("min_duration") or (5 if mode in {"mhw", "mcs"} else 3))
+    max_gap = int(params.get("max_gap") or 2)
+    run_dir = create_run_dir(cwd=cwd)
+    warnings: list[str] = []
+
+    ds = open_netcdf_dataset(path)
+    try:
+        if var_name not in ds.data_vars:
+            raise ValueError(f"Variable '{var_name}' not found in {path.name}.")
+        da = ds[var_name]
+        # Collapse spatial dimensions via unweighted/cos-lat mean if 2D/3D provided
+        if da.ndim > 1:
+            spatial_dims = [d for d in da.dims if d.lower() not in TIME_ALIASES]
+            da = da.mean(dim=spatial_dims, skipna=True)
+            warnings.append(f"Spatially averaged {spatial_dims} to obtain a 1D time series for event detection.")
+
+        time_name = find_coord_name(ds, TIME_ALIASES, {"time"})
+        if time_name and time_name in da.coords:
+            dates = pd.to_datetime([str(v)[:10] for v in da[time_name].values])
+        else:
+            dates = pd.date_range("2000-01-01", periods=da.size, freq="D")
+            warnings.append("No time coordinate found; synthesized daily index from 2000-01-01.")
+
+        vals = np.asarray(da.values, dtype=float)
+        if mode in {"mhw", "mcs"}:
+            pct = float(params.get("percentile") or (90.0 if mode == "mhw" else 10.0))
+            clim, thresh, span_years, w = _hobday_climatology(
+                dates, vals, params.get("baseline_start"), params.get("baseline_end"), pct
+            )
+            warnings.extend(w)
+            exceed = (vals > thresh) if mode == "mhw" else (vals < thresh)
+            exceed = exceed & np.isfinite(vals)
+            runs = _extract_contiguous_runs(exceed, min_duration, max_gap)
+
+            events: list[dict[str, Any]] = []
+            cat_counts = {"I Moderate": 0, "II Strong": 0, "III Severe": 0, "IV Extreme": 0}
+            for s_idx, e_idx in runs:
+                seg_anom = (vals[s_idx : e_idx + 1] - clim[s_idx : e_idx + 1]) * (1.0 if mode == "mhw" else -1.0)
+                seg_tdiff = (thresh[s_idx : e_idx + 1] - clim[s_idx : e_idx + 1]) * (1.0 if mode == "mhw" else -1.0)
+                peak_rel = int(np.nanargmax(seg_anom))
+                peak_idx = s_idx + peak_rel
+                i_max = float(seg_anom[peak_rel])
+                i_mean = float(np.nanmean(seg_anom))
+                i_cum = float(np.nansum(seg_anom))
+                dur = int(e_idx - s_idx + 1)
+                cat = _mhw_category(i_max, float(seg_tdiff[peak_rel]))
+                cat_counts[cat] += 1
+                events.append({
+                    "start": dates[s_idx].strftime("%Y-%m-%d"),
+                    "end": dates[e_idx].strftime("%Y-%m-%d"),
+                    "peak_date": dates[peak_idx].strftime("%Y-%m-%d"),
+                    "duration_days": dur,
+                    "intensity_max_c": round(i_max, 3),
+                    "intensity_mean_c": round(i_mean, 3),
+                    "intensity_cumulative_c_days": round(i_cum, 2),
+                    "rate_onset": round(i_max / max(peak_rel, 1), 3),
+                    "rate_decline": round(i_max / max(dur - 1 - peak_rel, 1), 3),
+                    "category": cat,
+                })
+
+            summary = {
+                "mode": mode,
+                "variable": var_name,
+                "baseline_years": round(span_years, 2),
+                "percentile": pct,
+                "event_count": len(events),
+                "total_event_days": sum(e["duration_days"] for e in events),
+                "max_intensity_c": max((e["intensity_max_c"] for e in events), default=0.0),
+                "categories": cat_counts,
+                "events": events[:20],
+            }
+        elif mode == "hypoxia":
+            thresh_val = float(params.get("threshold") or 2.0)
+            direction = str(params.get("direction") or "below").lower()
+            clim = np.full_like(vals, float(np.nanmean(vals)))
+            thresh = np.full_like(vals, thresh_val)
+            exceed = (vals < thresh_val) if direction == "below" else (vals > thresh_val)
+            exceed = exceed & np.isfinite(vals)
+            runs = _extract_contiguous_runs(exceed, min_duration, max_gap)
+            events = []
+            for s_idx, e_idx in runs:
+                seg = vals[s_idx : e_idx + 1]
+                min_v = float(np.nanmin(seg))
+                sev = "Anoxic (<0.1)" if min_v < 0.1 else ("Severe Hypoxia (<0.5)" if min_v < 0.5 else "Hypoxia (<2.0)")
+                events.append({
+                    "start": dates[s_idx].strftime("%Y-%m-%d"),
+                    "end": dates[e_idx].strftime("%Y-%m-%d"),
+                    "duration_days": int(e_idx - s_idx + 1),
+                    "min_value": round(min_v, 3),
+                    "mean_value": round(float(np.nanmean(seg)), 3),
+                    "severity": sev,
+                })
+            summary = {
+                "mode": "hypoxia",
+                "variable": var_name,
+                "threshold": thresh_val,
+                "direction": direction,
+                "event_count": len(events),
+                "total_event_days": sum(e["duration_days"] for e in events),
+                "min_observed": round(float(np.nanmin(vals)), 3),
+                "events": events[:20],
+            }
+        else:
+            # Fixed threshold or anomaly index
+            thresh_val = float(params.get("threshold") or (float(np.nanmean(vals)) + 1.0))
+            clim = np.full_like(vals, float(np.nanmean(vals)))
+            thresh = np.full_like(vals, thresh_val)
+            exceed = (vals > thresh_val) & np.isfinite(vals)
+            runs = _extract_contiguous_runs(exceed, min_duration, max_gap)
+            events = [
+                {
+                    "start": dates[s].strftime("%Y-%m-%d"),
+                    "end": dates[e].strftime("%Y-%m-%d"),
+                    "duration_days": int(e - s + 1),
+                    "peak_value": round(float(np.nanmax(vals[s : e + 1])), 3),
+                }
+                for s, e in runs
+            ]
+            summary = {
+                "mode": mode,
+                "variable": var_name,
+                "threshold": thresh_val,
+                "event_count": len(events),
+                "total_event_days": sum(e["duration_days"] for e in events),
+                "events": events[:20],
+            }
+    finally:
+        ds.close()
+
+    outputs: list[Path] = []
+    artifacts: dict[str, str] = {}
+    if params.get("plot", True):
+        from ..plotting.diagnostics import render_events_figure
+
+        fig_png, fig_pdf = render_events_figure(dates, vals, clim, thresh, summary, run_dir)
+        outputs.extend([fig_png, fig_pdf])
+        artifacts = {"figure_png": str(fig_png.resolve()), "figure_pdf": str(fig_pdf.resolve())}
+
+    manifest = write_manifest(
+        run_dir,
+        "events",
+        params,
+        inputs=[path],
+        outputs=outputs,
+        summary=summary,
+        warnings=warnings,
+    )
+    return {
+        "action": "events",
+        "status": "ok",
+        "summary": summary,
+        "artifacts": artifacts,
+        "warnings": warnings,
+        "manifest": manifest,
+    }
