@@ -8,7 +8,7 @@ from typing import Any, Callable
 
 from .core.catalog import get_catalog
 from .core.provenance import collect_software_versions
-from .data.acquire import download_erddap, fetch_argo_float, search_erddap
+from .data.acquire import discover_argo_floats, download_erddap, fetch_argo_float, search_erddap
 from .data.inspect import inspect_dataset
 from .data.subset import subset_dataset
 from .data.synthetic import generate_sample
@@ -71,6 +71,7 @@ ACTION_MAP: dict[str, Callable[[dict[str, Any], str | Path | None], dict[str, An
     "download": download_erddap,
     "erddap_search": search_erddap,
     "float": fetch_argo_float,
+    "float_search": discover_argo_floats,
     "inspect": inspect_dataset,
     "subset": subset_dataset,
     "summary": compute_summary,

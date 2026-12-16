@@ -9,6 +9,9 @@ function buildPresentationMeta(toolName, value) {
     status: value?.status || 'ok',
     runId: value?.manifest?.run_id || null,
     manifestPath: value?.manifest?.manifest_path || null,
+    humanTitle: value?.run?.humanTitle || null,
+    inputPath: value?.run?.inputPath || null,
+    primaryDatasetPath: value?.run?.primaryDatasetPath || value?.summary?.primary_path || value?.summary?.path || null,
     summary: value?.summary && typeof value.summary === 'object' ? value.summary : {},
     warnings: Array.isArray(value?.warnings) ? value.warnings : [],
     artifactUrls: value?.artifact_urls && typeof value.artifact_urls === 'object' ? value.artifact_urls : {},
@@ -17,17 +20,26 @@ function buildPresentationMeta(toolName, value) {
   if (Array.isArray(value?.citations) && value.citations.length > 0) {
     card.citations = value.citations.slice(0, 6);
   }
-  // Ensure strict lossless JSON round-trip (no undefined keys, NaN, or Infinity)
   return JSON.parse(JSON.stringify({ oceandshCard: card }));
 }
 
-export function registerOceanToolsAndGuidance(ctx, { subprocess, runsStore }) {
+export function registerOceanToolsAndGuidance(ctx, { subprocess, runsStore, contextStore }) {
   ctx.effect(() => ctx.systemPrompt.section({
     name: 'oceandsh:scientist',
     order: 62,
     interpolate: false,
     text: SCIENTIST_SYSTEM_PROMPT,
   }));
+
+  if (contextStore) {
+    ctx.effect(() => ctx.systemPrompt.section({
+      name: 'oceandsh:live-context',
+      order: 63,
+      interpolate: false,
+      replacement: '',
+      text: () => contextStore.formatForAgentPrompt(),
+    }));
+  }
 
   for (const skill of NATIVE_SKILLS) {
     ctx.effect(() => ctx.skills.register(skill));
@@ -57,12 +69,48 @@ export function registerOceanToolsAndGuidance(ctx, { subprocess, runsStore }) {
       async execute(args, execution) {
         const cwd = execution.agent
           ? await ctx.workingDirectory.ensure(execution.agent, execution.signal)
-          : process.cwd();
+          : (contextStore?.get().cwd || process.cwd());
+
+        if (cwd) {
+          runsStore.hydrateFromDisk(cwd);
+          contextStore?.update({ cwd }, 'agent');
+        }
+
+        if (action === 'studio_focus') {
+          const patch = {
+            ...(args.tab ? { activeTab: args.tab } : {}),
+            ...(args.sub_lab ? { activeSubLab: args.sub_lab } : {}),
+            ...(args.bbox ? { bbox: args.bbox, selectedBasinId: 'custom' } : {}),
+            ...(args.active_path ? { activePath: args.active_path } : {}),
+            ...(args.variable ? { activeVariable: args.variable } : {}),
+            ...(args.time_index !== undefined ? { activeTimeIndex: args.time_index } : {}),
+            ...(args.depth_index !== undefined ? { activeDepthIndex: args.depth_index } : {}),
+            ...(args.basemap ? { basemap: args.basemap } : {}),
+            ...(args.nasa_sst_enabled !== undefined ? { nasaSstEnabled: args.nasa_sst_enabled } : {}),
+            ...(args.nasa_sst_date ? { nasaSstDate: args.nasa_sst_date } : {}),
+            lastSyncLabel: 'Updated from Agent (Studio Focus)',
+          };
+          const synced = contextStore ? contextStore.update(patch, 'agent') : patch;
+          return JSON.parse(JSON.stringify({
+            action: 'studio_focus',
+            status: 'ok',
+            summary: {
+              activeTab: synced.activeTab,
+              bbox: synced.bbox,
+              activePath: synced.activePath || null,
+              variable: synced.activeVariable || null,
+            },
+            warnings: [],
+          }));
+        }
+
         const result = await executePythonAction(subprocess, action, args, {
           cwd,
           signal: execution.signal,
         });
-        return runsStore.record(result, { cwd });
+        const recorded = runsStore.record(result, { cwd, inputPath: args?.path });
+        contextStore?.syncFromToolResult(action, args, recorded, recorded.run, 'agent');
+        return JSON.parse(JSON.stringify(recorded));
       },
     }));
   }

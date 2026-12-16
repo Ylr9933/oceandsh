@@ -28,6 +28,7 @@
     "assets",
     "locale",
     "python/oceandsh/**/*.py",
+    "python/oceandsh/**/*.json",
     "pyproject.toml",
     "cordis.patch.yml",
     "scripts",
@@ -76,6 +77,8 @@
     "lucide-react": "^0.468.0",
     "react": "^19.0.0",
     "react-dom": "^19.0.0",
-    "typescript": "^5.7.3"
+    "topojson-client": "^3.1.0",
+    "typescript": "^5.7.3",
+    "world-atlas": "^2.0.2"
   }
 }

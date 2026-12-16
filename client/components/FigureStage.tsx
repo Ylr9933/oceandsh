@@ -34,7 +34,7 @@ export function FigureStage({ imageUrl, pdfUrl, caption, runId, pinned, onPin, o
       </div>
       <div className="ocean-figure-bar">
         <span className="ocean-muted" style={{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
-          {caption || 'Publication Figure'}{runId && !(caption || '').includes(runId) ? ` · ${runId}` : ''}
+          {caption || 'Publication Figure'}
         </span>
         <div className="ocean-row" style={{ gap: 4, flexWrap: 'nowrap' }}>
           <button type="button" className="ocean-btn ocean-btn-sm ocean-btn-ghost" onClick={() => setZoom(z => Math.max(0.75, +(z - 0.25).toFixed(2)))} title="Zoom out">

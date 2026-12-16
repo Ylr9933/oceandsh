@@ -1,8 +1,9 @@
-import { useState } from 'react';
-import { ChevronRight, ExternalLink, Pin } from 'lucide-react';
+import { useSyncExternalStore } from 'react';
+import { ExternalLink, Pin } from 'lucide-react';
 import { openStudioTab } from '../api/client';
 import { OceanWaveIcon } from '../components/Icons';
-import { togglePinRun } from '../state/studioStore';
+import { getStudioState, subscribeStudio, togglePinRun } from '../state/studioStore';
+import { formatSummaryChips, formatToolTitle } from '../utils/formatters';
 
 interface ToolCardProps {
   ctx: any;
@@ -25,6 +26,8 @@ function extractMeta(block: any, toolName: string) {
           status: parsed.status || 'ok',
           runId: parsed.manifest?.run_id || null,
           manifestPath: parsed.manifest?.manifest_path || null,
+          humanTitle: parsed.run?.humanTitle || null,
+          primaryDatasetPath: parsed.run?.primaryDatasetPath || parsed.summary?.primary_path || parsed.summary?.path || null,
           summary: parsed.summary || {},
           warnings: parsed.warnings || [],
           artifactUrls: parsed.artifact_urls || {},
@@ -32,7 +35,7 @@ function extractMeta(block: any, toolName: string) {
         };
       }
     } catch {
-      // Leave null if unparseable
+      // Leave null
     }
   }
   return null;
@@ -41,8 +44,10 @@ function extractMeta(block: any, toolName: string) {
 const SUBLAB_BY_ACTION: Record<string, { tab: string; subLab?: string; researchSub?: string }> = {
   inspect: { tab: 'data' },
   subset: { tab: 'data' },
+  summary: { tab: 'data' },
   download: { tab: 'data' },
   float: { tab: 'data' },
+  float_search: { tab: 'observatory' },
   quality: { tab: 'data' },
   plot: { tab: 'analysis', subLab: 'plots' },
   argo: { tab: 'analysis', subLab: 'argo' },
@@ -55,16 +60,16 @@ const SUBLAB_BY_ACTION: Record<string, { tab: string; subLab?: string; researchS
 };
 
 export function OceanToolCard({ ctx, phase, block, toolName = 'ocean_tool' }: ToolCardProps) {
-  const [pinned, setPinned] = useState(false);
+  const studio = useSyncExternalStore(subscribeStudio, getStudioState, getStudioState);
 
   if (phase === 'preparing' || phase === 'start' || (!block?.content && !block?.meta)) {
     return (
       <div className="ocean-tool-card">
         <div className="ocean-tool-head">
           <span style={{ display: 'flex', alignItems: 'center', gap: 6, fontWeight: 600 }}>
-            <OceanWaveIcon size={14} /> {toolName}
+            <OceanWaveIcon size={14} /> {formatToolTitle(toolName)}
           </span>
-          <span className="ocean-pill ocean-pill-accent">Executing…</span>
+          <span className="ocean-pill ocean-pill-accent">Analyzing…</span>
         </div>
       </div>
     );
@@ -79,10 +84,10 @@ export function OceanToolCard({ ctx, phase, block, toolName = 'ocean_tool' }: To
       <div className="ocean-tool-card" data-oceandsh-tool={toolName}>
         <div className="ocean-tool-head">
           <span style={{ display: 'flex', alignItems: 'center', gap: 6, fontWeight: 600 }}>
-            <OceanWaveIcon size={14} /> {toolName}
+            <OceanWaveIcon size={14} /> {formatToolTitle(toolName)}
           </span>
           <span className={`ocean-pill ${block?.isError ? 'ocean-pill-danger' : 'ocean-pill-warn'}`}>
-            {block?.isError ? 'Error' : 'Completed'}
+            {block?.isError ? 'Issue' : 'Done'}
           </span>
         </div>
         {rawErr && <div className="ocean-error-box">{rawErr}</div>}
@@ -91,18 +96,24 @@ export function OceanToolCard({ ctx, phase, block, toolName = 'ocean_tool' }: To
   }
 
   const figUrl = card.artifactUrls?.figure_png || card.artifactUrls?.ts_figure_png || '';
-  const summaryEntries = Object.entries(card.summary || {})
-    .filter(([, v]) => typeof v !== 'object' && v !== null && String(v).length < 64)
-    .slice(0, 6);
+  const pdfUrl = card.artifactUrls?.figure_pdf || card.artifactUrls?.ts_figure_pdf || '';
+  const overlayUrl = card.artifactUrls?.overlay_png || '';
+  const sb = card.summary?.spatial_bounds;
+  const overlayBounds = sb ? [sb.west, sb.south, sb.east, sb.north] : undefined;
+  const pinned = Boolean(card.runId && studio.pinnedRunIds.includes(card.runId));
+  const title = card.humanTitle || formatToolTitle(toolName, card.action, card.summary);
+  const chips = formatSummaryChips(card.action, card.summary);
 
   function openInStudio() {
     const dest = SUBLAB_BY_ACTION[card.action] || { tab: 'observatory' };
     openStudioTab(ctx, {
       ...dest,
       ...(figUrl ? { figureUrl: figUrl } : {}),
+      ...(pdfUrl ? { pdfUrl } : {}),
+      ...(overlayUrl && overlayBounds ? { overlayUrl, overlayBounds } : {}),
       ...(card.runId ? { runId: card.runId } : {}),
-      ...(card.summary?.path ? { path: card.summary.path } : {}),
-      caption: card.summary?.kind ? `${card.action.toUpperCase()} (${card.summary.kind})` : card.action.toUpperCase(),
+      ...(card.primaryDatasetPath || card.summary?.path ? { path: card.primaryDatasetPath || card.summary.path } : {}),
+      caption: title,
     });
   }
 
@@ -111,16 +122,11 @@ export function OceanToolCard({ ctx, phase, block, toolName = 'ocean_tool' }: To
       <div className="ocean-tool-head">
         <span style={{ display: 'flex', alignItems: 'center', gap: 6, fontWeight: 600, minWidth: 0, overflow: 'hidden' }}>
           <OceanWaveIcon size={14} />
-          <span style={{ whiteSpace: 'nowrap' }}>{toolName}</span>
-          {card.runId && (
-            <span className="ocean-muted ocean-mono" style={{ fontSize: 11, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
-              {card.runId}
-            </span>
-          )}
+          <span style={{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{title}</span>
         </span>
         <div className="ocean-row" style={{ gap: 5, flexWrap: 'nowrap', flexShrink: 0 }}>
           <span className={`ocean-pill ${card.status === 'ok' ? 'ocean-pill-ok' : 'ocean-pill-warn'}`}>
-            {card.status}
+            {card.status === 'ok' ? 'Complete' : card.status}
           </span>
           <button type="button" className="ocean-btn ocean-btn-sm" onClick={openInStudio}>
             <ExternalLink size={11} /> Studio
@@ -129,21 +135,19 @@ export function OceanToolCard({ ctx, phase, block, toolName = 'ocean_tool' }: To
             <button
               type="button"
               className={`ocean-btn ocean-btn-sm ${pinned ? 'ocean-btn-primary' : ''}`}
-              onClick={() => {
-                void togglePinRun(card.runId, !pinned).then(() => setPinned(!pinned)).catch(() => {});
-              }}
+              onClick={() => void togglePinRun(card.runId, !pinned).catch(() => {})}
             >
-              <Pin size={11} /> {pinned ? 'Pinned' : 'Pin'}
+              <Pin size={11} /> {pinned ? 'Saved' : 'Pin'}
             </button>
           )}
         </div>
       </div>
 
-      {summaryEntries.length > 0 && (
+      {chips.length > 0 && (
         <div className="ocean-row" style={{ gap: 5 }}>
-          {summaryEntries.map(([k, v]) => (
-            <span key={k} className="ocean-pill">
-              {k}: <strong>{String(v)}</strong>
+          {chips.map(ch => (
+            <span key={ch.label} className="ocean-pill">
+              {ch.label}: <strong>{ch.value}</strong>
             </span>
           ))}
         </div>
@@ -153,7 +157,7 @@ export function OceanToolCard({ ctx, phase, block, toolName = 'ocean_tool' }: To
         <div>
           <img
             src={figUrl}
-            alt={`${toolName} figure`}
+            alt={title}
             className="ocean-tool-thumb"
             onClick={openInStudio}
           />
@@ -164,17 +168,6 @@ export function OceanToolCard({ ctx, phase, block, toolName = 'ocean_tool' }: To
         <div className="ocean-warning-box">
           {card.warnings.slice(0, 2).map((w: string) => <div key={w}>{w}</div>)}
         </div>
-      )}
-
-      {card.manifestPath && (
-        <details style={{ fontSize: 11.5 }}>
-          <summary style={{ cursor: 'pointer', color: 'var(--oc-ink-3)', display: 'flex', alignItems: 'center', gap: 4 }}>
-            <ChevronRight size={12} /> Provenance &amp; Manifest
-          </summary>
-          <div className="ocean-mono" style={{ paddingTop: 4, color: 'var(--oc-ink-2)', wordBreak: 'break-all' }}>
-            {card.manifestPath}
-          </div>
-        </details>
       )}
     </div>
   );

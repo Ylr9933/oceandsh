@@ -1,5 +1,5 @@
 import { useEffect, useSyncExternalStore } from 'react';
-import { BookOpen, Compass, Database, FileText, LineChart } from 'lucide-react';
+import { BookOpen, Compass, Database, FileText, LineChart, Radio } from 'lucide-react';
 import { OceanWaveIcon } from '../components/Icons';
 import {
   getStudioState,
@@ -42,7 +42,6 @@ export function OceanStudio({ ctx, useTabInfo, useSessions, useWorkspaces, sessi
     }
   }, [currentSessionId, activeWorkspaceDir, state.sessionId, state.cwd]);
 
-  // Honor navigation params passed when opening tab from tool cards or quick dock
   const navParams = tabInfo?.tab?.navigation?.params;
   const navRev = tabInfo?.tab?.navigation?.revision;
   useEffect(() => {
@@ -53,8 +52,13 @@ export function OceanStudio({ ctx, useTabInfo, useSessions, useWorkspaces, sessi
     if (navParams.researchSub) patch.activeResearchSub = navParams.researchSub;
     if (navParams.path) patch.activePath = navParams.path;
     if (navParams.figureUrl) patch.featuredFigureUrl = navParams.figureUrl;
+    if (navParams.pdfUrl !== undefined) patch.featuredPdfUrl = navParams.pdfUrl;
     if (navParams.caption) patch.featuredCaption = navParams.caption;
     if (navParams.runId) patch.featuredRunId = navParams.runId;
+    if (navParams.overlayUrl && navParams.overlayBounds) {
+      patch.mapOverlayUrl = navParams.overlayUrl;
+      patch.mapOverlayBounds = navParams.overlayBounds;
+    }
     if (Object.keys(patch).length > 0) patchStudio(patch);
   }, [navRev, navParams]);
 
@@ -66,17 +70,24 @@ export function OceanStudio({ ctx, useTabInfo, useSessions, useWorkspaces, sessi
           <div style={{ minWidth: 0 }}>
             <div className="ocean-brand-title">Ocean Studio</div>
             <div className="ocean-brand-sub">
-              {state.activePath ? state.activePath.split(/[\\/]/).pop() : 'Companion Oceanography Workbench'}
+              {state.activePath ? state.activePath.split(/[\\/]/).pop() : 'Oceanography Co-Pilot'}
             </div>
           </div>
         </div>
-        {state.busyAction ? (
-          <span className="ocean-pill ocean-pill-accent">Running {state.busyAction}…</span>
-        ) : (
-          <span className={`ocean-pill ${state.statusInfo?.ready ? 'ocean-pill-ok' : 'ocean-pill-warn'}`}>
-            {state.statusInfo?.ready ? 'Scientific Core Ready' : 'Checking Runtime'}
-          </span>
-        )}
+        <div className="ocean-row" style={{ gap: 6, flexWrap: 'nowrap' }}>
+          {state.liveConnected && !state.busyAction && (
+            <span className="ocean-pill ocean-pill-accent" title="Shared workbench context is synced live with your AI Agent">
+              <Radio size={11} /> Co-Pilot Synced
+            </span>
+          )}
+          {state.busyAction ? (
+            <span className="ocean-pill ocean-pill-accent">Analyzing…</span>
+          ) : (
+            <span className={`ocean-pill ${state.statusInfo?.ready ? 'ocean-pill-ok' : 'ocean-pill-warn'}`}>
+              {state.statusInfo?.ready ? 'TEOS-10 Ready' : 'Connecting…'}
+            </span>
+          )}
+        </div>
       </header>
 
       <nav className="ocean-tabs" role="tablist" aria-label="Ocean Studio Sections">
@@ -104,8 +115,8 @@ export function OceanStudio({ ctx, useTabInfo, useSessions, useWorkspaces, sessi
 
       <div className="ocean-scroll">
         {state.error && (
-          <div className="ocean-error-box" role="alert">
-            {state.error}
+          <div className="ocean-error-box" style={{ marginBottom: 10 }}>
+            <strong>Note:</strong> {state.error}
           </div>
         )}
 
@@ -113,10 +124,10 @@ export function OceanStudio({ ctx, useTabInfo, useSessions, useWorkspaces, sessi
         {state.activeTab === 'data' && <DataQcView state={state} ctx={ctx} />}
         {state.activeTab === 'analysis' && <AnalysisPlotView state={state} ctx={ctx} />}
         {state.activeTab === 'research' && <ResearchLabView state={state} ctx={ctx} />}
-        {state.activeTab === 'reports' && <ReportsView state={state} />}
-
-        {state.toast && <div className="ocean-toast" role="status">{state.toast}</div>}
+        {state.activeTab === 'reports' && <ReportsView state={state} ctx={ctx} />}
       </div>
+
+      {state.toast && <div className="ocean-toast" role="status">{state.toast}</div>}
     </div>
   );
 }

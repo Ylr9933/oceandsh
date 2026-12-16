@@ -1,5 +1,5 @@
-import { readFile } from 'node:fs/promises';
-import { extname } from 'node:path';
+import { mkdir, readFile, writeFile } from 'node:fs/promises';
+import { basename, extname, isAbsolute, relative, resolve } from 'node:path';
 import { executePythonAction } from '../runtime/python-bridge.js';
 import { scanWorkspace } from '../runtime/workspace-scanner.js';
 
@@ -14,11 +14,18 @@ const MIME_BY_EXT = {
   '.nc': 'application/x-netcdf',
 };
 
-export function createOceanApiHandlers({ subprocess, bootstrap, runsStore, defaultCwd }) {
+export function createOceanApiHandlers({ subprocess, bootstrap, runsStore, contextStore, defaultCwd }) {
+  function resolveCwd(requestedCwd) {
+    return requestedCwd || contextStore?.get().cwd || defaultCwd || process.cwd();
+  }
+
   async function handleStatus(_req, signal) {
+    const cwd = resolveCwd();
+    runsStore.hydrateFromDisk(cwd);
     const status = await bootstrap.getStatus(signal);
     return {
       ...status,
+      cwd,
       pinnedCount: runsStore.getPinned().length,
       recentRunsCount: runsStore.list().length,
     };
@@ -34,30 +41,138 @@ export function createOceanApiHandlers({ subprocess, bootstrap, runsStore, defau
 
   async function handleWorkspace(req) {
     const body = await req.json().catch(() => ({}));
-    const targetDir = body?.cwd || defaultCwd || process.cwd();
-    return scanWorkspace(targetDir);
+    const cwd = resolveCwd(body?.cwd);
+    runsStore.hydrateFromDisk(cwd);
+    if (body?.cwd && contextStore) {
+      contextStore.update({ cwd }, 'studio');
+    }
+    return scanWorkspace(cwd);
+  }
+
+  async function handleContext(req) {
+    if (req.method === 'GET') {
+      return contextStore ? contextStore.get() : { cwd: resolveCwd() };
+    }
+    const body = await req.json().catch(() => ({}));
+    if (!contextStore) return body;
+    return contextStore.update(body, body?.updatedBy || 'studio');
+  }
+
+  async function handleEvents(req) {
+    const encoder = new TextEncoder();
+    let cleanup = () => {};
+
+    const stream = new ReadableStream({
+      start(controller) {
+        const send = (event, payload) => {
+          try {
+            controller.enqueue(encoder.encode(`event: ${event}\ndata: ${JSON.stringify(payload)}\n\n`));
+          } catch {
+            // Stream closed
+          }
+        };
+
+        if (contextStore) {
+          send('context', contextStore.get());
+        }
+        send('runs', { runs: runsStore.list(), pinned: runsStore.getPinned() });
+
+        const unsubCtx = contextStore ? contextStore.subscribe(snap => send('context', snap)) : () => {};
+        const unsubRuns = runsStore.subscribe(evt => {
+          if (evt.type === 'pin') {
+            send('runs', { runs: runsStore.list(), pinned: runsStore.getPinned() });
+          } else {
+            send('run', { ...evt, runs: runsStore.list(), pinned: runsStore.getPinned() });
+          }
+        });
+        const heartbeat = setInterval(() => {
+          try {
+            controller.enqueue(encoder.encode(': keepalive\n\n'));
+          } catch {
+            // Closed
+          }
+        }, 20_000);
+
+        cleanup = () => {
+          clearInterval(heartbeat);
+          unsubCtx();
+          unsubRuns();
+        };
+
+        req.signal?.addEventListener?.('abort', () => {
+          cleanup();
+          try {
+            controller.close();
+          } catch {
+            // Already closed
+          }
+        });
+      },
+      cancel() {
+        cleanup();
+      },
+    });
+
+    return new Response(stream, {
+      status: 200,
+      headers: {
+        'content-type': 'text/event-stream; charset=utf-8',
+        'cache-control': 'no-cache, no-transform',
+        'connection': 'keep-alive',
+      },
+    });
+  }
+
+  async function handleSaveScript(req) {
+    const body = await req.json().catch(() => ({}));
+    const cwd = resolve(resolveCwd(body?.cwd));
+    const rawInput = String(body?.filename || '').trim();
+    if (!rawInput || rawInput.includes('..') || rawInput.includes('/') || rawInput.includes('\\')) {
+      throw new Error('Invalid script filename.');
+    }
+    const rawName = basename(rawInput);
+    const ext = extname(rawName).toLowerCase();
+    if (!rawName || (ext !== '.py' && ext !== '.m')) {
+      throw new Error('Filename must end with .py or .m.');
+    }
+    const content = String(body?.content || '');
+    if (!content.trim()) {
+      throw new Error('Script content is empty.');
+    }
+    const scriptsDir = resolve(cwd, 'scripts');
+    const target = resolve(scriptsDir, rawName);
+    const rel = relative(scriptsDir, target);
+    if (!rel || rel.startsWith('..') || isAbsolute(rel)) {
+      throw new Error('Invalid script path.');
+    }
+    await mkdir(scriptsDir, { recursive: true });
+    await writeFile(target, content, 'utf8');
+    return { savedPath: target, relativePath: `scripts/${rawName}` };
   }
 
   async function handleRun(req) {
     const body = await req.json();
-    if (!body || typeof body !== 'object' || Array.isArray(body)) {
-      throw new Error('Request payload must be a JSON object.');
-    }
-    const { action, cwd, sessionId, ...params } = body;
+    const action = body?.action;
     if (!action || typeof action !== 'string') {
-      throw new Error('Missing required string field: action.');
+      throw new Error('Missing OceanDSH action name.');
     }
-    const resolvedCwd = cwd || defaultCwd || process.cwd();
-    const result = await executePythonAction(subprocess, action, params, {
-      cwd: resolvedCwd,
-      signal: req.signal,
-    });
-    return runsStore.record(result, { sessionId, cwd: resolvedCwd });
+    const cwd = resolveCwd(body?.cwd);
+    const params = { ...body };
+    delete params.action;
+    delete params.cwd;
+    delete params.sessionId;
+
+    const result = await executePythonAction(subprocess, action, params, { cwd, signal: req.signal });
+    const recorded = runsStore.record(result, { sessionId: body?.sessionId, cwd, inputPath: params?.path });
+    contextStore?.syncFromToolResult(action, params, recorded, recorded.run, 'studio');
+    return recorded;
   }
 
   async function handleRuns() {
+    const cwd = resolveCwd();
+    runsStore.hydrateFromDisk(cwd);
     return {
-      runs: runsStore.list(30),
+      runs: runsStore.list(),
       pinned: runsStore.getPinned(),
     };
   }
@@ -65,22 +180,22 @@ export function createOceanApiHandlers({ subprocess, bootstrap, runsStore, defau
   async function handlePin(req) {
     const body = await req.json();
     if (!body?.runId) throw new Error('Missing runId.');
-    const run = runsStore.setPinned(String(body.runId), body.pinned !== false);
-    return { run, pinned: runsStore.getPinned() };
+    const entry = runsStore.setPinned(body.runId, Boolean(body.pinned));
+    return { entry, pinned: runsStore.getPinned() };
   }
 
   async function handleArtifact(req) {
     const url = new URL(req.url, 'http://localhost');
-    const runId = url.searchParams.get('runId') || '';
-    const file = url.searchParams.get('file') || '';
+    const runId = url.searchParams.get('runId');
+    const file = url.searchParams.get('file');
     const target = runsStore.resolveArtifactFile(runId, file);
     const bytes = await readFile(target);
-    const ext = extname(target).toLowerCase();
+    const mime = MIME_BY_EXT[extname(target).toLowerCase()] || 'application/octet-stream';
     return new Response(bytes, {
       status: 200,
       headers: {
-        'content-type': MIME_BY_EXT[ext] || 'application/octet-stream',
-        'cache-control': 'private, max-age=3600',
+        'content-type': mime,
+        'cache-control': 'private, max-age=300',
       },
     });
   }
@@ -89,6 +204,9 @@ export function createOceanApiHandlers({ subprocess, bootstrap, runsStore, defau
     status: { methods: ['GET'], handler: handleStatus },
     bootstrap: { methods: ['GET', 'POST'], handler: handleBootstrap },
     workspace: { methods: ['POST'], handler: handleWorkspace },
+    context: { methods: ['GET', 'POST'], handler: handleContext },
+    events: { methods: ['GET'], raw: true, handler: handleEvents },
+    save_script: { methods: ['POST'], handler: handleSaveScript },
     run: { methods: ['POST'], handler: handleRun },
     runs: { methods: ['GET'], handler: handleRuns },
     pin: { methods: ['POST'], handler: handlePin },
@@ -102,7 +220,7 @@ export function registerOceanRoutes(ctx, deps) {
     ctx.effect(() => ctx.connection.fetch.register({
       path: `/api/oceandsh/${name}`,
       methods: route.methods,
-      ...(route.methods.includes('POST') ? { requestBody: 'buffered' } : {}),
+      requestBody: 'buffered',
       async fetch(request) {
         try {
           if (route.raw) {

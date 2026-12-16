@@ -1,3 +1,4 @@
+import { createContextStore } from './api/context-store.js';
 import { createRunsStore } from './api/runs-store.js';
 import { registerOceanRoutes } from './api/routes.js';
 import { createRuntimeBootstrap } from './runtime/bootstrap.js';
@@ -10,6 +11,7 @@ export function apply(ctx) {
   const stop = new AbortController();
   const bootstrap = createRuntimeBootstrap(ctx.subprocess);
   const runsStore = createRunsStore();
+  const contextStore = createContextStore(process.cwd());
 
   ctx.effect(() => () => {
     stop.abort();
@@ -19,6 +21,7 @@ export function apply(ctx) {
   registerOceanToolsAndGuidance(ctx, {
     subprocess: ctx.subprocess,
     runsStore,
+    contextStore,
   });
 
   ctx.inject(['connection'], scope => {
@@ -26,6 +29,7 @@ export function apply(ctx) {
       subprocess: ctx.subprocess,
       bootstrap,
       runsStore,
+      contextStore,
       defaultCwd: process.cwd(),
     });
   });

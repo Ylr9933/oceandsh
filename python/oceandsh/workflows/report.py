@@ -4,11 +4,19 @@ from __future__ import annotations
 
 import base64
 import html
+from importlib.metadata import PackageNotFoundError, version as pkg_version
 import json
 from pathlib import Path
 from typing import Any
 
 from ..core.provenance import create_run_dir, verify_manifest, write_manifest
+
+
+def _oceandsh_version() -> str:
+    try:
+        return pkg_version("oceandsh")
+    except PackageNotFoundError:
+        return "0.2.0"
 
 
 def _encode_png_data_uri(path: Path) -> str:
@@ -54,31 +62,36 @@ def build_report(params: dict[str, Any], cwd: str | Path | None = None) -> dict[
         action = m.get("action", "analysis")
         run_id = m.get("run_id", f"run-{idx}")
         summary = m.get("summary") or {}
+        heading = action.replace("_", " ").title()
+        if summary.get("variable"):
+            heading = f"{heading} — {summary['variable']}"
         md_lines.extend([
             "",
-            f"## {idx}. {action.upper()} (`{run_id}`)",
+            f"## {idx}. {heading}",
             "",
             f"- **UTC Timestamp**: {m.get('created_utc')}",
-            f"- **Integrity**: {'Verified (SHA-256 match)' if entry['verified'] else 'Warning: modified artifact'}",
+            f"- **Reproducibility**: {'Verified' if entry['verified'] else 'Source files modified'}",
             "",
-            "| Metric | Value |",
+            "| Parameter | Value |",
             "|---|---|",
         ])
         rows_html = []
         for k, v in summary.items():
+            if k in {"figure_png", "figure_pdf", "overlay_png", "python_path", "matlab_path", "report_md", "report_html"}:
+                continue
             val_str = json.dumps(v) if isinstance(v, (dict, list)) else str(v)
             md_lines.append(f"| `{k}` | `{val_str[:160]}` |")
-            rows_html.append(f"<tr><td><code>{html.escape(str(k))}</code></td><td>{html.escape(val_str[:220])}</td></tr>")
+            rows_html.append(f"<tr><td>{html.escape(str(k).replace('_', ' ').title())}</td><td>{html.escape(val_str[:220])}</td></tr>")
 
         figs_html = []
         for out in m.get("outputs", []):
             p = Path(out["path"])
-            if p.suffix.lower() == ".png" and p.is_file():
+            if p.suffix.lower() == ".png" and p.name != "overlay.png" and p.is_file():
                 figure_count += 1
                 md_lines.extend(["", f"![{p.name}]({p.as_posix()})"])
                 uri = _encode_png_data_uri(p)
                 figs_html.append(
-                    f'<figure><img src="{uri}" alt="{html.escape(p.name)}"/><figcaption>{html.escape(p.name)} (SHA-256: {out["sha256"][:12]})</figcaption></figure>'
+                    f'<figure><img src="{uri}" alt="{html.escape(p.name)}"/><figcaption>{html.escape(heading)}</figcaption></figure>'
                 )
 
         if m.get("warnings"):
@@ -89,7 +102,7 @@ def build_report(params: dict[str, Any], cwd: str | Path | None = None) -> dict[
             warn_html = "<div class='caveats'>" + "".join(f"<p>{html.escape(w)}</p>" for w in m["warnings"]) + "</div>"
 
         html_sections.append(
-            f"<section class='card'><h2>{idx}. {html.escape(action.upper())} <span>{html.escape(run_id)}</span></h2>"
+            f"<section class='card'><h2>{idx}. {html.escape(heading)} <span>{html.escape(m.get('created_utc', '')[:19])}</span></h2>"
             f"<table><tbody>{''.join(rows_html)}</tbody></table>"
             f"{''.join(figs_html)}{warn_html}</section>"
         )
@@ -136,7 +149,7 @@ def build_report(params: dict[str, Any], cwd: str | Path | None = None) -> dict[
 <div class="wrap">
   <header>
     <h1>{html.escape(title)}</h1>
-    <div class="meta">Compiled by OceanDSH v0.2.0 | Verified runs: {len(verified_entries)} | Figures: {figure_count} | Integrity: {'PASS' if all_verified else 'CHECK WARNINGS'}</div>
+    <div class="meta">Compiled by OceanDSH v{html.escape(_oceandsh_version())} | Analyses: {len(verified_entries)} | Figures: {figure_count} | Integrity: {'Verified' if all_verified else 'Check caveats'}</div>
     {f'<p>{html.escape(notes)}</p>' if notes else ''}
   </header>
   {''.join(html_sections)}

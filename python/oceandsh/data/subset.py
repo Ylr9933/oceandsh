@@ -59,7 +59,25 @@ def subset_dataset(params: dict[str, Any], cwd: str | Path | None = None) -> dic
                 warnings.append("Converted >180 longitude bounds to [-180, 180] to match dataset convention.")
 
             sub = _slice_axis(sub, lat_name, south, north)
-            sub = _slice_axis(sub, lon_name, west, east)
+            if west > east:
+                # Split across antimeridian and concatenate along longitude
+                lon_max_ds = float(np.nanmax(lon_vals))
+                if lon_max_ds > 180.0:
+                    west_360 = west % 360.0
+                    east_360 = east % 360.0
+                    if west_360 <= east_360:
+                        sub = _slice_axis(sub, lon_name, west_360, east_360)
+                    else:
+                        part_w = _slice_axis(sub, lon_name, west_360, 360.0)
+                        part_e = _slice_axis(sub, lon_name, 0.0, east_360)
+                        sub = xr.concat([part_w, part_e], dim=lon_name)
+                else:
+                    part_w = _slice_axis(sub, lon_name, west, 180.0)
+                    part_e = _slice_axis(sub, lon_name, -180.0, east)
+                    sub = xr.concat([part_w, part_e], dim=lon_name)
+                warnings.append("Applied antimeridian date-line split concatenation along longitude.")
+            else:
+                sub = _slice_axis(sub, lon_name, west, east)
 
         if params.get("start") and params.get("end"):
             if not time_name:
