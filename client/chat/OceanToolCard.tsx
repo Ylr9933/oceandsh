@@ -72,14 +72,20 @@ export function OceanToolCard({ ctx, phase, block, toolName = 'ocean_tool' }: To
 
   const card = extractMeta(block, toolName);
   if (!card) {
+    const rawErr = block?.isError && Array.isArray(block?.content)
+      ? block.content.find((c: any) => typeof c?.text === 'string')?.text
+      : null;
     return (
-      <div className="ocean-tool-card">
+      <div className="ocean-tool-card" data-oceandsh-tool={toolName}>
         <div className="ocean-tool-head">
           <span style={{ display: 'flex', alignItems: 'center', gap: 6, fontWeight: 600 }}>
             <OceanWaveIcon size={14} /> {toolName}
           </span>
-          <span className="ocean-pill ocean-pill-warn">Completed</span>
+          <span className={`ocean-pill ${block?.isError ? 'ocean-pill-danger' : 'ocean-pill-warn'}`}>
+            {block?.isError ? 'Error' : 'Completed'}
+          </span>
         </div>
+        {rawErr && <div className="ocean-error-box">{rawErr}</div>}
       </div>
     );
   }
@@ -96,19 +102,23 @@ export function OceanToolCard({ ctx, phase, block, toolName = 'ocean_tool' }: To
       ...(figUrl ? { figureUrl: figUrl } : {}),
       ...(card.runId ? { runId: card.runId } : {}),
       ...(card.summary?.path ? { path: card.summary.path } : {}),
-      caption: `${card.action.toUpperCase()} · ${card.runId || ''}`,
+      caption: card.summary?.kind ? `${card.action.toUpperCase()} (${card.summary.kind})` : card.action.toUpperCase(),
     });
   }
 
   return (
     <div className="ocean-tool-card" data-oceandsh-tool={toolName}>
       <div className="ocean-tool-head">
-        <span style={{ display: 'flex', alignItems: 'center', gap: 6, fontWeight: 600 }}>
+        <span style={{ display: 'flex', alignItems: 'center', gap: 6, fontWeight: 600, minWidth: 0, overflow: 'hidden' }}>
           <OceanWaveIcon size={14} />
-          <span>{toolName}</span>
-          {card.runId && <span className="ocean-muted ocean-mono" style={{ fontSize: 11 }}>{card.runId}</span>}
+          <span style={{ whiteSpace: 'nowrap' }}>{toolName}</span>
+          {card.runId && (
+            <span className="ocean-muted ocean-mono" style={{ fontSize: 11, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
+              {card.runId}
+            </span>
+          )}
         </span>
-        <div className="ocean-row" style={{ gap: 5 }}>
+        <div className="ocean-row" style={{ gap: 5, flexWrap: 'nowrap', flexShrink: 0 }}>
           <span className={`ocean-pill ${card.status === 'ok' ? 'ocean-pill-ok' : 'ocean-pill-warn'}`}>
             {card.status}
           </span>

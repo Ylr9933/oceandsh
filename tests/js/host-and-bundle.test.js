@@ -54,6 +54,8 @@ test('host plugin registers 18 ocean tools with presentationMeta, 3 skills, syst
     assert.equal(typeof t.output.presentationMeta, 'function');
     const meta = t.output.presentationMeta({}, { action: 'sample', summary: { ok: 1 }, manifest: { run_id: 'r1' } });
     assert.ok(meta.oceandshCard);
+    assert.deepStrictEqual(meta, JSON.parse(JSON.stringify(meta)));
+    assert.equal(Object.hasOwn(meta.oceandshCard, 'citations'), false);
   }
   assert.equal(skills.length, 3);
   assert.equal(prompts.length, 1);
