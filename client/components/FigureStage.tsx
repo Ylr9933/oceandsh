@@ -28,7 +28,8 @@ export function FigureStage({ imageUrl, pdfUrl, caption, runId, pinned, onPin, o
         <img
           src={imageUrl}
           alt={caption || 'Oceanographic figure'}
-          style={{ transform: `scale(${zoom})`, transformOrigin: 'top center', transition: 'transform 0.15s ease' }}
+          className={zoom === 1 ? 'is-fit' : undefined}
+          style={zoom === 1 ? undefined : { transform: `scale(${zoom})`, transformOrigin: 'top center', transition: 'transform 0.15s ease' }}
         />
       </div>
       <div className="ocean-figure-bar">
