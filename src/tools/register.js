@@ -3,20 +3,22 @@ import { TOOL_SPECS } from './catalog.js';
 import { NATIVE_SKILLS, SCIENTIST_SYSTEM_PROMPT } from './guidance.js';
 
 function buildPresentationMeta(toolName, value) {
-  return {
-    oceandshCard: {
-      toolName,
-      action: value.action || toolName.replace(/^ocean_/, ''),
-      status: value.status || 'ok',
-      runId: value.manifest?.run_id || null,
-      manifestPath: value.manifest?.manifest_path || null,
-      summary: value.summary || {},
-      warnings: value.warnings || [],
-      artifactUrls: value.artifact_urls || {},
-      citations: Array.isArray(value.citations) ? value.citations.slice(0, 6) : undefined,
-      hasCode: Boolean(value.code),
-    },
+  const card = {
+    toolName,
+    action: value?.action || toolName.replace(/^ocean_/, ''),
+    status: value?.status || 'ok',
+    runId: value?.manifest?.run_id || null,
+    manifestPath: value?.manifest?.manifest_path || null,
+    summary: value?.summary && typeof value.summary === 'object' ? value.summary : {},
+    warnings: Array.isArray(value?.warnings) ? value.warnings : [],
+    artifactUrls: value?.artifact_urls && typeof value.artifact_urls === 'object' ? value.artifact_urls : {},
+    hasCode: Boolean(value?.code),
   };
+  if (Array.isArray(value?.citations) && value.citations.length > 0) {
+    card.citations = value.citations.slice(0, 6);
+  }
+  // Ensure strict lossless JSON round-trip (no undefined keys, NaN, or Infinity)
+  return JSON.parse(JSON.stringify({ oceandshCard: card }));
 }
 
 export function registerOceanToolsAndGuidance(ctx, { subprocess, runsStore }) {

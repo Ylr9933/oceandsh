@@ -28,6 +28,13 @@ def _select_slice(da, time_index: int = 0, depth_index: int = 0, time_name: str 
     return da, notes
 
 
+def _set_titled_header(ax, title: str, notes: list[str]) -> None:
+    """Place left-aligned figure title and non-overlapping axes-anchored slice subtitle."""
+    ax.set_title(title, loc="left", pad=22 if notes else 10)
+    if notes:
+        ax.text(0.0, 1.012, " | ".join(notes), transform=ax.transAxes, fontsize=8.8, color="#475569", va="bottom", ha="left")
+
+
 def render_ocean_plot(params: dict[str, Any], cwd: str | Path | None = None) -> dict[str, Any]:
     """Render spatial map, current quiver field, vertical section, or time-series/Hovmoller figure."""
     apply_editorial_style()
@@ -106,9 +113,7 @@ def render_ocean_plot(params: dict[str, Any], cwd: str | Path | None = None) -> 
             apply_geo_ticks(ax)
             ax.set_xlabel("Longitude")
             ax.set_ylabel("Latitude")
-            ax.set_title(title, loc="left", pad=18)
-            if notes:
-                fig.text(0.125, 0.915, " | ".join(notes), fontsize=9, color="#475569")
+            _set_titled_header(ax, title, notes)
             stem = "currents"
 
         elif kind == "section":
@@ -141,9 +146,7 @@ def render_ocean_plot(params: dict[str, Any], cwd: str | Path | None = None) -> 
             cbar.set_label(f"{var_name} [{units}]" if units else var_name)
             ax.set_xlabel(horiz)
             ax.set_ylabel(f"{vert_name} [{vert.get('units') or ''}]".strip())
-            ax.set_title(f"Vertical Section: {ds[var_name].attrs.get('long_name') or var_name}", loc="left", pad=16)
-            if notes:
-                fig.text(0.125, 0.915, " | ".join(notes), fontsize=9, color="#475569")
+            _set_titled_header(ax, f"Vertical Section: {ds[var_name].attrs.get('long_name') or var_name}", notes)
             stem = "section"
 
         elif kind == "timeseries":
@@ -209,9 +212,7 @@ def render_ocean_plot(params: dict[str, Any], cwd: str | Path | None = None) -> 
             ax.set_xlabel("Longitude")
             ax.set_ylabel("Latitude")
             title = ds[var_name].attrs.get("long_name") or var_name
-            ax.set_title(title, loc="left", pad=18)
-            if notes:
-                fig.text(0.125, 0.915, " | ".join(notes), fontsize=9, color="#475569")
+            _set_titled_header(ax, title, notes)
             stem = "figure"
 
         png_path, pdf_path = save_figure_pair(fig, run_dir, stem)
