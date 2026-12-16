@@ -42,7 +42,7 @@ def _hobday_climatology(
             "treat threshold percentiles as short-baseline diagnostics rather than a full 30-year climatology."
         )
 
-    doy = b_dates.dayofyear.to_numpy()
+    doy = b_dates.day_of_year.to_numpy()
     # Map leap day 366 -> 365 for smooth 365-day seasonal cycle
     doy = np.where(doy == 366, 365, doy)
 
@@ -60,7 +60,7 @@ def _hobday_climatology(
     clim_smooth = _circular_moving_mean(clim_365, 15)
     thresh_smooth = _circular_moving_mean(thresh_365, 15)
 
-    all_doy = np.where(dates.dayofyear.to_numpy() == 366, 365, dates.dayofyear.to_numpy())
+    all_doy = np.where(dates.day_of_year.to_numpy() == 366, 365, dates.day_of_year.to_numpy())
     clim_series = clim_smooth[all_doy - 1]
     thresh_series = thresh_smooth[all_doy - 1]
     return clim_series, thresh_series, span_years, warnings

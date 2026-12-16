@@ -1,13 +1,14 @@
 import { openStudioTab, stagePromptInSession } from '../api/client';
 import { OceanWaveIcon } from '../components/Icons';
 
-export function HeroStarter({ ctx, sessionId }: { ctx: any; sessionId?: string }) {
+export function HeroStarter({ ctx, sessionId, inputActions }: { ctx: any; sessionId?: string; inputActions?: any }) {
   function launch() {
     openStudioTab(ctx, { tab: 'observatory' });
     stagePromptInSession(
       ctx,
       sessionId,
       'Use ocean-scientist: generate the South China Sea reference benchmark with ocean_sample, inspect its CF metadata, screen SST with ocean_quality, and render a spatial plot.',
+      inputActions,
     );
   }
 
