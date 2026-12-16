@@ -57,15 +57,20 @@ def generate_sample(params: dict[str, Any] | None = None, cwd: str | Path | None
     u = np.stack([u_geo * (1.0 - 0.03 * k) for k in range(3)], axis=0)
     v = np.stack([v_geo * (1.0 - 0.03 * k) for k in range(3)], axis=0)
 
-    # 3D temperature field [time, depth, lat, lon] for vertical cross-sections
+    # 3D temperature field [time, depth, lat, lon] anchored strictly at temp(z=0) == sst
+    t_deep = 9.2
     temp_4d = np.empty((3, depths.size, lat.size, lon.size), dtype=float)
     for k in range(3):
+        # Thermocline deepens inside warm anticyclonic eddy and shoals in cyclonic eddy
+        z_tc = 65.0 + 30.0 * anti + 22.0 * cyc
+        f0 = 0.5 * (1.0 - np.tanh((0.0 - z_tc) / 55.0)) * 0.92 + 0.08
         for zi, z_m in enumerate(depths):
-            # Thermocline deepens inside warm anticyclonic eddy and shoals in cyclonic eddy
-            z_tc = 62.0 + 30.0 * anti + 22.0 * cyc
-            scale = np.where(z_m <= 25.0, 1.0, 0.34 + 0.66 / (1.0 + np.exp((z_m - z_tc) / 42.0)))
-            deep_floor = 9.5 + (1.0 - np.tanh((z_m - 120.0) / 90.0)) * 5.0
-            fld = deep_floor + (sst[k] - 10.0) * scale
+            if z_m <= 0.0:
+                frac = np.ones_like(z_tc)
+            else:
+                raw_f = 0.5 * (1.0 - np.tanh((z_m - z_tc) / 55.0)) * 0.92 + 0.08 * np.exp(-z_m / 260.0)
+                frac = np.clip(raw_f / np.maximum(f0, 1e-6), 0.0, 1.0)
+            fld = t_deep + (sst[k] - t_deep) * frac
             fld[land] = np.nan
             temp_4d[k, zi] = fld
 

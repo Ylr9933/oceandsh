@@ -59,6 +59,7 @@ export interface StudioState {
   datasetOverlayOpacity: number;
   mapOverlayUrl: string;
   mapOverlayBounds: [number, number, number, number] | null;
+  mapOverlayMeta: { variable?: string; units?: string; vmin?: number; vmax?: number; cmap?: string } | null;
   discoveredFloats: DiscoveredFloat[];
   activePath: string;
   activeVariable: string;
@@ -104,6 +105,7 @@ let state: StudioState = {
   datasetOverlayOpacity: 0.72,
   mapOverlayUrl: '',
   mapOverlayBounds: null,
+  mapOverlayMeta: null,
   discoveredFloats: [],
   activePath: '',
   activeVariable: 'sst',
@@ -221,6 +223,7 @@ function applyHostContextSnapshot(ctxSnap: any) {
   if (ctxSnap.mapOverlayUrl && ctxSnap.mapOverlayBounds) {
     patch.mapOverlayUrl = ctxSnap.mapOverlayUrl;
     patch.mapOverlayBounds = ctxSnap.mapOverlayBounds;
+    if (ctxSnap.mapOverlayMeta !== undefined) patch.mapOverlayMeta = ctxSnap.mapOverlayMeta;
   }
   if (fromAgent) {
     if (Array.isArray(ctxSnap.bbox) && ctxSnap.bbox.length === 4) patch.bbox = ctxSnap.bbox;
@@ -379,6 +382,7 @@ export async function executeStudioAction(action: string, params: Record<string,
     if (result.artifact_urls?.overlay_png && sb) {
       nextPatch.mapOverlayUrl = result.artifact_urls.overlay_png;
       nextPatch.mapOverlayBounds = [sb.west, sb.south, sb.east, sb.north];
+      nextPatch.mapOverlayMeta = result.summary?.overlay_meta || null;
     }
 
     patchStudio(nextPatch, { syncToHost: false });

@@ -108,15 +108,16 @@ def run_quality_control(params: dict[str, Any], cwd: str | Path | None = None) -
             robust_sd = max(1.4826 * mad, 1e-6)
             clim_mask[in_range] = np.abs(arr[in_range] - med) > 4.5 * robust_sd
 
-        # 4. Neighbor spike test along last spatial/sequential axis
+        # 4. IOOS QARTOD 3-point spike test along last spatial/sequential axis
+        # Uses |x[i] - 0.5*(x[i-1]+x[i+1])| - 0.5*|x[i+1]-x[i-1]| to prevent neighbor bleed.
         spike_mask = np.zeros_like(missing_mask, dtype=bool)
         if arr.shape[-1] >= 3:
             cleaned = np.where(valid_pos & (~range_mask), arr, np.nan)
             left = np.roll(cleaned, 1, axis=-1)
             right = np.roll(cleaned, -1, axis=-1)
             neighbor_mean = 0.5 * (left + right)
-            diff = np.abs(cleaned - neighbor_mean)
-            # Exclude edges
+            diff = np.maximum(0.0, np.abs(cleaned - neighbor_mean) - 0.5 * np.abs(right - left))
+            # Exclude periodic wrap-around edges
             slicer = [slice(None)] * arr.ndim
             slicer[-1] = 0
             diff[tuple(slicer)] = np.nan
@@ -228,11 +229,12 @@ def run_quality_control(params: dict[str, Any], cwd: str | Path | None = None) -
             apply_geo_ticks(ax, float(np.mean(lats)))
             ax.set_xlabel("Longitude")
             ax.set_ylabel("Latitude")
-            fig.suptitle(f"QARTOD Spatial Anomaly Map — {var_name}", x=0.125, y=0.985, ha="left", fontsize=12, fontweight="semibold", color="#0F172A")
+            slice_note = "Time index 0 | " if da.ndim > 2 else ""
+            fig.suptitle(f"QARTOD Spatial Anomaly Map — {var_name}", x=0.125, y=0.985, ha="left", fontsize=12, fontweight="bold", color="#0F172A")
             fig.text(
                 0.125,
                 0.935,
-                f"Valid Pass: {n_pass}/{n_valid} ({pass_pct:.2f}%) | Suspect: {n_suspect} | Fail: {n_fail} | Masked/Land: {n_missing}",
+                f"{slice_note}Valid Pass: {n_pass}/{n_valid} ({pass_pct:.2f}%) | Suspect: {n_suspect} | Fail: {n_fail} | Masked/Land: {n_missing}",
                 ha="left",
                 fontsize=9,
                 color="#475569",

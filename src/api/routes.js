@@ -1,7 +1,26 @@
+import { readFileSync } from 'node:fs';
 import { mkdir, readFile, writeFile } from 'node:fs/promises';
 import { basename, extname, isAbsolute, relative, resolve } from 'node:path';
+import { fileURLToPath } from 'node:url';
 import { executePythonAction } from '../runtime/python-bridge.js';
 import { scanWorkspace } from '../runtime/workspace-scanner.js';
+
+let cachedCoastlinesGeo = null;
+function loadCoastlinesGeoJson() {
+  if (cachedCoastlinesGeo) return cachedCoastlinesGeo;
+  const jsonPath = fileURLToPath(new URL('../../python/oceandsh/plotting/land_50m.json', import.meta.url));
+  const raw = JSON.parse(readFileSync(jsonPath, 'utf8'));
+  cachedCoastlinesGeo = {
+    type: 'FeatureCollection',
+    features: (raw.polygons || []).map((p, idx) => ({
+      type: 'Feature',
+      id: idx,
+      properties: {},
+      geometry: { type: 'Polygon', coordinates: p.rings },
+    })),
+  };
+  return cachedCoastlinesGeo;
+}
 
 const MIME_BY_EXT = {
   '.png': 'image/png',
@@ -150,6 +169,22 @@ export function createOceanApiHandlers({ subprocess, bootstrap, runsStore, conte
     return { savedPath: target, relativePath: `scripts/${rawName}` };
   }
 
+  async function handleCoastlines() {
+    return loadCoastlinesGeoJson();
+  }
+
+  function scheduleSilentAutoInspect(nextPath, cwd, source) {
+    if (!nextPath || !contextStore) return;
+    if (contextStore.get().inspectMeta?.summary?.path === nextPath) return;
+    void executePythonAction(subprocess, 'inspect', { path: nextPath }, { cwd })
+      .then(meta => {
+        if (meta?.metadata && contextStore.get().activePath === nextPath) {
+          contextStore.update({ inspectMeta: meta }, source);
+        }
+      })
+      .catch(() => {});
+  }
+
   async function handleRun(req) {
     const body = await req.json();
     const action = body?.action;
@@ -157,14 +192,23 @@ export function createOceanApiHandlers({ subprocess, bootstrap, runsStore, conte
       throw new Error('Missing OceanDSH action name.');
     }
     const cwd = resolveCwd(body?.cwd);
+    const silent = Boolean(body?.silent);
     const params = { ...body };
     delete params.action;
     delete params.cwd;
     delete params.sessionId;
+    delete params.silent;
 
     const result = await executePythonAction(subprocess, action, params, { cwd, signal: req.signal });
+    if (silent && action === 'inspect') {
+      contextStore?.update({ inspectMeta: result, activePath: result?.summary?.path || params?.path }, 'studio');
+      return result;
+    }
     const recorded = runsStore.record(result, { sessionId: body?.sessionId, cwd, inputPath: params?.path });
-    contextStore?.syncFromToolResult(action, params, recorded, recorded.run, 'studio');
+    const updatedCtx = contextStore?.syncFromToolResult(action, params, recorded, recorded.run, 'studio');
+    if (action !== 'inspect' && updatedCtx?.activePath && updatedCtx.inspectMeta?.summary?.path !== updatedCtx.activePath) {
+      scheduleSilentAutoInspect(updatedCtx.activePath, cwd, 'studio');
+    }
     return recorded;
   }
 
@@ -206,6 +250,7 @@ export function createOceanApiHandlers({ subprocess, bootstrap, runsStore, conte
     workspace: { methods: ['POST'], handler: handleWorkspace },
     context: { methods: ['GET', 'POST'], handler: handleContext },
     events: { methods: ['GET'], raw: true, handler: handleEvents },
+    coastlines: { methods: ['GET'], handler: handleCoastlines },
     save_script: { methods: ['POST'], handler: handleSaveScript },
     run: { methods: ['POST'], handler: handleRun },
     runs: { methods: ['GET'], handler: handleRuns },
@@ -220,7 +265,7 @@ export function registerOceanRoutes(ctx, deps) {
     ctx.effect(() => ctx.connection.fetch.register({
       path: `/api/oceandsh/${name}`,
       methods: route.methods,
-      requestBody: 'buffered',
+      ...(route.methods.includes('POST') ? { requestBody: 'buffered' } : {}),
       async fetch(request) {
         try {
           if (route.raw) {

@@ -169,22 +169,31 @@ def fetch_argo_float(params: dict[str, Any], cwd: str | Path | None = None) -> d
         raise ValueError("Argo mode must be 'D' (Delayed), 'R' (Real-time), or 'A' (Adjusted real-time).")
 
     filename = f"{mode}{wmo}_{cycle:03d}.nc"
-    mirrors = [
-        f"https://data-argo.ifremer.fr/dac/{dac}/{wmo}/profiles/{filename}",
-        f"https://usgodae.org/pub/outgoing/argo/dac/{dac}/{wmo}/profiles/{filename}",
-    ]
+    candidate_dacs = [dac]
+    for alt in ("coriolis", "aoml", "csio", "jma", "csiro", "incois", "kma", "meds", "bodc"):
+        if alt not in candidate_dacs:
+            candidate_dacs.append(alt)
 
     payload: bytes | None = None
     used_url = ""
+    used_dac = dac
     errors: list[str] = []
-    for url in mirrors:
-        try:
-            payload = _fetch_bytes(url, timeout=60)
-            used_url = url
+    for try_idx, try_dac in enumerate(candidate_dacs):
+        mirrors = [f"https://data-argo.ifremer.fr/dac/{try_dac}/{wmo}/profiles/{filename}"]
+        if try_idx == 0:
+            mirrors.append(f"https://usgodae.org/pub/outgoing/argo/dac/{try_dac}/{wmo}/profiles/{filename}")
+        for url in mirrors:
+            try:
+                payload = _fetch_bytes(url, timeout=45 if try_idx == 0 else 12)
+                used_url = url
+                used_dac = try_dac
+                break
+            except (HTTPError, URLError, TimeoutError) as exc:
+                errors.append(f"{url}: {exc}")
+        if payload is not None:
             break
-        except (HTTPError, URLError, TimeoutError) as exc:
-            errors.append(f"{url}: {exc}")
 
+    dac = used_dac
     if payload is None:
         raise RuntimeError(f"Unable to fetch Argo profile {dac}/{wmo} cycle {cycle} ({mode}): {'; '.join(errors)}")
 
@@ -230,6 +239,21 @@ def fetch_argo_float(params: dict[str, Any], cwd: str | Path | None = None) -> d
     }
 
 
+_ARGO_CENTER_TO_DAC: dict[str, str] = {
+    "HZ": "csio",
+    "JM": "jma",
+    "KM": "kma",
+    "CS": "csiro",
+    "IN": "incois",
+    "IF": "coriolis",
+    "AO": "aoml",
+    "ME": "meds",
+    "BO": "bodc",
+    "NM": "nmdis",
+    "KO": "kordi",
+}
+
+
 def discover_argo_floats(params: dict[str, Any], cwd: str | Path | None = None) -> dict[str, Any]:
     """Discover real Argo floats inside [west, south, east, north] via NOAA ERDDAP with curated fallback."""
     from ..core.catalog import CURATED_ARGO_FLOATS
@@ -240,15 +264,14 @@ def discover_argo_floats(params: dict[str, Any], cwd: str | Path | None = None) 
     warnings: list[str] = []
     source = "NOAA ERDDAP ArgoFloats"
 
-    # Query recent cycles in bbox via ERDDAP tabledap
+    # Query recent cycles in bbox via ERDDAP tabledap including data_center
     if west <= east:
         lon_clause = f"&longitude>={west}&longitude<={east}"
     else:
-        # Antimeridian split: query western hemisphere side first or fallback cleanly
         lon_clause = f"&longitude>={west}&longitude<=180"
     erddap_url = (
         "https://coastwatch.pfeg.noaa.gov/erddap/tabledap/ArgoFloats.json?"
-        f"platform_number,cycle_number,latitude,longitude,time"
+        f"platform_number,cycle_number,latitude,longitude,time,data_center"
         f"&latitude>={south}&latitude<={north}{lon_clause}&orderByMax(%22time%22)"
     )
     try:
@@ -260,44 +283,60 @@ def discover_argo_floats(params: dict[str, Any], cwd: str | Path | None = None) 
         idx_lat = cols.index("latitude") if "latitude" in cols else 2
         idx_lon = cols.index("longitude") if "longitude" in cols else 3
         idx_time = cols.index("time") if "time" in cols else 4
+        idx_dc = cols.index("data_center") if "data_center" in cols else -1
         seen = set()
         for r in rows:
             wmo = str(r[idx_wmo]).strip()
             if not wmo or wmo in seen:
                 continue
             seen.add(wmo)
+            dc_code = str(r[idx_dc]).strip().upper() if idx_dc >= 0 and r[idx_dc] else ""
+            dac = _ARGO_CENTER_TO_DAC.get(dc_code) or ("coriolis" if wmo.startswith(("690", "390", "790")) else "aoml")
             floats.append({
                 "wmo": wmo,
-                "dac": "coriolis" if wmo.startswith(("690", "390", "790")) else "aoml",
+                "dac": dac,
                 "cycle": int(r[idx_cyc] or 1),
                 "mode": "D",
                 "lat": round(float(r[idx_lat]), 3),
                 "lon": round(float(r[idx_lon]), 3),
                 "time": str(r[idx_time])[:10],
-                "region": "Observed Argo Position",
+                "region": f"Observed Argo ({dc_code or dac.upper()})",
             })
             if len(floats) >= limit:
                 break
     except Exception as exc:  # noqa: BLE001
-        warnings.append(f"Live ERDDAP float index unavailable ({type(exc).__name__}); showing curated basin Argo floats.")
+        warnings.append(f"Live ERDDAP float index unavailable ({type(exc).__name__}); showing georeferenced curated Argo floats.")
 
     if not floats:
         source = "Curated Global Argo Directory"
-        # Filter curated directory or return nearest regional anchors
-        in_box = [
+        lat_c = 0.5 * (south + north)
+        lon_c = 0.5 * (west + east)
+
+        def _in_bbox(f_lat: float, f_lon: float) -> bool:
+            if not (south <= f_lat <= north):
+                return False
+            return (west <= f_lon <= east) if west <= east else (f_lon >= west or f_lon <= east)
+
+        ranked = sorted(
+            CURATED_ARGO_FLOATS,
+            key=lambda f: (
+                0 if _in_bbox(float(f["lat"]), float(f["lon"])) else 1,
+                (float(f["lat"]) - lat_c) ** 2 + (float(f["lon"]) - lon_c) ** 2,
+            ),
+        )
+        floats = [
             {
                 "wmo": f["wmo"],
                 "dac": f["dac"],
                 "cycle": f["cycle"],
                 "mode": f["mode"],
-                "lat": f.get("lat", round(0.5 * (south + north), 2)),
-                "lon": f.get("lon", round(0.5 * (west + east), 2)),
+                "lat": float(f["lat"]),
+                "lon": float(f["lon"]),
                 "time": "Delayed-mode",
                 "region": f["region"],
             }
-            for f in CURATED_ARGO_FLOATS
+            for f in ranked[:limit]
         ]
-        floats = in_box[:limit]
 
     run_dir = create_run_dir(cwd=cwd)
     summary = {"bbox": [west, south, east, north], "count": len(floats), "source": source}

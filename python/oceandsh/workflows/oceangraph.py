@@ -72,14 +72,22 @@ def oceangraph_bridge(params: dict[str, Any], cwd: str | Path | None = None) -> 
             lat_name = find_coord_name(ds, LAT_ALIASES, {"latitude"})
             lon_name = find_coord_name(ds, LON_ALIASES, {"longitude"})
             vars_list = list(ds.data_vars)
+            ssh_var = next((v for v in vars_list if v.lower() in {"ssh", "zos", "adt", "sla"}), None)
+            sst_var = next((v for v in vars_list if "sst" in v.lower() or "thetao" in v.lower() or v.lower() == "temp"), None)
+            u_var = next((v for v in vars_list if v.lower() in {"u", "uo", "u_vel", "ugos"}), None)
+            v_var = next((v for v in vars_list if v.lower() in {"v", "vo", "v_vel", "vgos"}), None)
+            detected_fields = {"ssh": ssh_var, "sst": sst_var, "u": u_var, "v": v_var}
+            xihe_compatible = bool(ssh_var or sst_var or (u_var and v_var))
             summary = {
                 "mode": "xihe_forecast_inspect",
                 "file": path.name,
                 "variables": vars_list,
                 "dimensions": {k: int(v) for k, v in ds.sizes.items()},
-                "has_currents": any(v.lower() in {"u", "uo"} for v in vars_list) and any(v.lower() in {"v", "vo"} for v in vars_list),
-                "has_sst": any("sst" in v.lower() or "thetao" in v.lower() for v in vars_list),
-                "has_ssh": any(v.lower() in {"ssh", "zos", "adt"} for v in vars_list),
+                "detected_fields": detected_fields,
+                "xihe_compatible": xihe_compatible,
+                "has_currents": bool(u_var and v_var),
+                "has_sst": bool(sst_var),
+                "has_ssh": bool(ssh_var),
                 "lat_name": lat_name,
                 "lon_name": lon_name,
             }

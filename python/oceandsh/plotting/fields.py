@@ -11,7 +11,7 @@ from ..core.provenance import create_run_dir, write_manifest
 from ..core.validation import open_netcdf_dataset, resolve_input_path
 from ..data.inspect import LAT_ALIASES, LON_ALIASES, TIME_ALIASES, classify_vertical_coordinate, find_coord_name
 from .coastlines import draw_land_mask
-from .style import apply_editorial_style, apply_geo_ticks, format_units, pick_cmap, save_figure_pair, weighted_spatial_mean
+from .style import apply_editorial_style, apply_geo_ticks, cmap_key, format_units, is_diverging_cmap, pick_cmap, save_figure_pair, weighted_spatial_mean
 
 
 def _select_slice(da, time_index: int = 0, depth_index: int = 0, time_name: str | None = None, vert_name: str | None = None):
@@ -32,7 +32,7 @@ def _select_slice(da, time_index: int = 0, depth_index: int = 0, time_name: str 
 def _set_header(fig: plt.Figure, ax, title: str, notes: list[str]) -> None:
     """Place a bold title and non-overlapping subtitle cleanly above the plot axes."""
     ax.set_title("")
-    fig.suptitle(title, x=0.125, y=0.985, ha="left", fontsize=12.5, fontweight="semibold", color="#0F172A")
+    fig.suptitle(title, x=0.125, y=0.985, ha="left", fontsize=12.5, fontweight="bold", color="#0F172A")
     if notes:
         fig.text(0.125, 0.935, " | ".join(notes), ha="left", fontsize=9.2, color="#475569")
         fig.subplots_adjust(top=0.87)
@@ -59,15 +59,22 @@ def _robust_limits(arr: np.ndarray) -> tuple[float, float, np.ndarray]:
 
 
 def _export_map_overlay(lons: np.ndarray, lats: np.ndarray, arr: np.ndarray, cmap, vmin: float, vmax: float, run_dir: Path) -> Path:
-    """Render a transparent borderless PNG overlay aligned with lat/lon bounds for Leaflet bathymetry."""
-    fig = plt.figure(figsize=(6.4, 6.4), frameon=False)
+    """Render a transparent Web-Mercator-projected PNG overlay aligned with Leaflet bounds."""
+    lats_clipped = np.clip(lats, -85.0, 85.0)
+    y_merc = np.log(np.tan(np.pi / 4.0 + np.deg2rad(lats_clipped) / 2.0))
+    lon_span_rad = max(np.deg2rad(float(np.max(lons) - np.min(lons))), 1e-4)
+    y_span = max(float(np.max(y_merc) - np.min(y_merc)), 1e-4)
+    fig_w = 6.4
+    fig_h = float(np.clip(fig_w * (y_span / lon_span_rad), 2.0, 12.0))
+
+    fig = plt.figure(figsize=(fig_w, fig_h), frameon=False)
     ax = fig.add_axes([0.0, 0.0, 1.0, 1.0])
     ax.set_axis_off()
     ax.patch.set_alpha(0.0)
     fig.patch.set_alpha(0.0)
-    ax.pcolormesh(lons, lats, arr, shading="auto", cmap=cmap, vmin=vmin, vmax=vmax)
+    ax.pcolormesh(lons, y_merc, arr, shading="auto", cmap=cmap, vmin=vmin, vmax=vmax)
     ax.set_xlim(float(np.min(lons)), float(np.max(lons)))
-    ax.set_ylim(float(np.min(lats)), float(np.max(lats)))
+    ax.set_ylim(float(np.min(y_merc)), float(np.max(y_merc)))
     out_path = run_dir / "overlay.png"
     fig.savefig(out_path, transparent=True, dpi=180, pad_inches=0)
     plt.close(fig)
@@ -86,6 +93,7 @@ def render_ocean_plot(params: dict[str, Any], cwd: str | Path | None = None) -> 
     run_dir = create_run_dir(cwd=cwd)
     warnings: list[str] = []
     overlay_path: Path | None = None
+    overlay_meta: dict[str, Any] | None = None
     spatial_bounds: dict[str, float] | None = None
     bg_used: str | None = None
 
@@ -123,18 +131,36 @@ def render_ocean_plot(params: dict[str, Any], cwd: str | Path | None = None) -> 
                 bg_arr = np.asarray(bg_da.transpose(lat_name, lon_name).values, dtype=float)
                 cmap = pick_cmap(bg_var, cmap_name)
                 lo, hi, _ = _robust_limits(bg_arr)
+                if is_diverging_cmap(cmap) and lo < 0.0 < hi:
+                    bound = max(abs(lo), abs(hi))
+                    lo, hi = -bound, bound
                 mesh = ax.pcolormesh(lons, lats, bg_arr, shading="auto", cmap=cmap, vmin=lo, vmax=hi, zorder=1)
                 units = format_units(ds[bg_var].attrs.get("units"))
                 cb_label = f"{bg_var} [{units}]" if units else bg_var
                 title = f"{ds[bg_var].attrs.get('long_name') or bg_var} & Surface Currents"
                 overlay_path = _export_map_overlay(lons, lats, bg_arr, cmap, lo, hi, run_dir)
+                overlay_meta = {
+                    "variable": bg_var,
+                    "units": units,
+                    "vmin": round(float(lo), 4),
+                    "vmax": round(float(hi), 4),
+                    "cmap": cmap_key(bg_var, cmap_name),
+                }
             else:
                 cmap = pick_cmap("speed", cmap_name)
                 lo, hi = 0.0, max(0.2, float(np.nanpercentile(speed[np.isfinite(speed)], 98)) if np.any(np.isfinite(speed)) else 1.0)
                 mesh = ax.pcolormesh(lons, lats, speed, shading="auto", cmap=cmap, vmin=lo, vmax=hi, zorder=1)
-                cb_label = f"Current Speed [{format_units(ds[u_var].attrs.get('units') or 'm s-1')}]"
+                u_unit = format_units(ds[u_var].attrs.get("units") or "m s-1")
+                cb_label = f"Current Speed [{u_unit}]"
                 title = "Ocean Surface Geostrophic Velocity"
                 overlay_path = _export_map_overlay(lons, lats, speed, cmap, lo, hi, run_dir)
+                overlay_meta = {
+                    "variable": "speed",
+                    "units": u_unit,
+                    "vmin": round(float(lo), 4),
+                    "vmax": round(float(hi), 4),
+                    "cmap": cmap_key("speed", cmap_name),
+                }
 
             draw_land_mask(ax, float(np.min(lons)), float(np.max(lons)), float(np.min(lats)), float(np.max(lats)))
             ax.set_xlim(float(np.min(lons)), float(np.max(lons)))
@@ -268,6 +294,9 @@ def render_ocean_plot(params: dict[str, Any], cwd: str | Path | None = None) -> 
 
             fig, ax = plt.subplots(figsize=(8.6, 5.6))
             cmap = pick_cmap(var_name, cmap_name)
+            if is_diverging_cmap(cmap) and lo < 0.0 < hi:
+                bound = max(abs(lo), abs(hi))
+                lo, hi = -bound, bound
             mesh = ax.pcolormesh(lons, lats, arr, shading="auto", cmap=cmap, vmin=lo, vmax=hi, zorder=1)
             if params.get("contours", True) and np.sum(np.isfinite(arr)) >= 12:
                 try:
@@ -294,6 +323,13 @@ def render_ocean_plot(params: dict[str, Any], cwd: str | Path | None = None) -> 
             title = ds[var_name].attrs.get("long_name") or var_name
             _set_header(fig, ax, title, notes)
             overlay_path = _export_map_overlay(lons, lats, arr, cmap, lo, hi, run_dir)
+            overlay_meta = {
+                "variable": var_name,
+                "units": units,
+                "vmin": round(float(lo), 4),
+                "vmax": round(float(hi), 4),
+                "cmap": cmap_key(var_name, cmap_name),
+            }
             spatial_bounds = {
                 "west": round(float(np.min(lons)), 4),
                 "south": round(float(np.min(lats)), 4),
@@ -311,6 +347,8 @@ def render_ocean_plot(params: dict[str, Any], cwd: str | Path | None = None) -> 
             "figure_png": str(png_path.resolve()),
             "figure_pdf": str(pdf_path.resolve()),
         }
+        if overlay_meta:
+            summary["overlay_meta"] = overlay_meta
         if spatial_bounds:
             summary["spatial_bounds"] = spatial_bounds
     finally:

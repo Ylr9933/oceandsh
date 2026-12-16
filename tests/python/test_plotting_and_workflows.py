@@ -17,9 +17,13 @@ def test_all_publication_figures(tmp_path: Path):
     assert Path(m_fig["artifacts"]["figure_png"]).stat().st_size > 5000
     assert Path(m_fig["artifacts"]["figure_pdf"]).stat().st_size > 2000
 
-    # 2. Current vectors over SSH
+    # 2. Current vectors over zero-centered diverging SSH
     c_fig = dispatch_action("plot", {"path": files["spatial_field"], "kind": "currents", "u_var": "u", "v_var": "v", "bg_var": "ssh"}, cwd=tmp_path)
     assert Path(c_fig["artifacts"]["figure_png"]).stat().st_size > 5000
+    om = c_fig["summary"]["overlay_meta"]
+    assert om["variable"] == "ssh"
+    assert om["cmap"] == "balance"
+    assert abs(om["vmin"] + om["vmax"]) < 1e-6
 
     # 3. Argo 4-panel + T-S isopycnal diagram
     a_fig = dispatch_action("argo", {"path": files["argo_profile"], "plot": True}, cwd=tmp_path)
@@ -103,3 +107,5 @@ def test_oceangraph_bridge_local_and_xihe(tmp_path: Path):
     xihe = dispatch_action("oceangraph", {"mode": "xihe_forecast_inspect", "path": sample["summary"]["files"]["spatial_field"]}, cwd=tmp_path)
     assert xihe["summary"]["has_sst"] is True
     assert xihe["summary"]["has_currents"] is True
+    assert xihe["summary"]["xihe_compatible"] is True
+    assert xihe["summary"]["detected_fields"] == {"ssh": "ssh", "sst": "sst", "u": "u", "v": "v"}

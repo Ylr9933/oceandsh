@@ -276,10 +276,25 @@ def inspect_dataset(params: dict[str, Any], cwd: str | Path | None = None) -> di
                 for cname, c in ds.coords.items()
             }
 
+            coord_values: dict[str, list[Any]] = {}
+            if time_name and time_name in ds.coords:
+                coord_values["time"] = [str(v)[:16] for v in np.asarray(ds[time_name].values).flat[:120]]
+            v_coord = vertical.get("name")
+            if v_coord and v_coord in ds.coords:
+                v_arr = np.asarray(ds[v_coord].values, dtype=float).ravel()
+                coord_values["vertical"] = [round(float(z), 2) for z in v_arr[:120] if np.isfinite(z)]
+            if lat_name and lat_name in ds.coords and ds[lat_name].ndim == 1:
+                la = np.asarray(ds[lat_name].values, dtype=float)
+                coord_values["lat"] = [round(float(x), 3) for x in la[:160] if np.isfinite(x)]
+            if lon_name and lon_name in ds.coords and ds[lon_name].ndim == 1:
+                lo = np.asarray(ds[lon_name].values, dtype=float)
+                coord_values["lon"] = [round(float(x), 3) for x in lo[:200] if np.isfinite(x)]
+
             info = {
                 "format": "netcdf",
                 "dimensions": {k: int(v) for k, v in ds.sizes.items()},
                 "coordinates": coords_meta,
+                "coord_values": coord_values,
                 "grid_geometry": geometry,
                 "vertical_coordinate": vertical,
                 "time_coverage": time_cov,

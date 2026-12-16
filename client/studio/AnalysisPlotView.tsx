@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import { Flame, Layers, LineChart, MessageSquare, Radar, Waves } from 'lucide-react';
 import { sendToAgent } from '../api/client';
 import { FigureStage } from '../components/FigureStage';
@@ -60,12 +60,41 @@ export function AnalysisPlotView({ state, ctx }: AnalysisPlotViewProps) {
   const [weightVar, setWeightVar] = useState('cell_area');
 
   const activeVar = plotVar || vars[0]?.name || 'sst';
-  const defaultArgoPath = state.datasets.find(d => /argo/i.test(d.name))?.path || state.activePath;
+  const selectedVarMeta = vars.find((v: any) => v.name === activeVar);
+  const vertName: string | null = meta?.vertical_coordinate?.name || (dims.depth ? 'depth' : dims.zlev ? 'zlev' : null);
+  const hasDepthForVar = Boolean(vertName && selectedVarMeta?.dims?.includes(vertName) && depthLevels > 1);
+  const varWithDepth = vars.find((v: any) => vertName && Array.isArray(v.dims) && v.dims.includes(vertName));
+  const coordVals = meta?.coord_values || {};
+
+  const isActiveRealOrProfile = Boolean(
+    state.activePath
+    && (meta?.grid_geometry === 'profile_collection' || /[\\/][DRA]\d{7}_\d{3}\.nc$/i.test(state.activePath) || /argo/i.test(state.activePath)),
+  );
+  const defaultArgoPath = isActiveRealOrProfile
+    ? state.activePath
+    : (state.datasets.find(d => /[\\/]?[DRA]\d{7}_\d{3}\.nc$/i.test(d.name))?.path
+      || state.datasets.find(d => /argo/i.test(d.name))?.path
+      || state.activePath);
   const defaultExtremesPath = state.datasets.find(d => /mhw|extremes|timeseries/i.test(d.name))?.path || state.activePath;
   const defaultEvalPath = state.datasets.find(d => /hindcast|eval|forecast/i.test(d.name))?.path || state.activePath;
   const argoTargetPath = argoPath || defaultArgoPath;
   const extremesTargetPath = extremesPath || defaultExtremesPath;
   const evalTargetPath = evalPath || defaultEvalPath;
+
+  const varSig = vars.map((v: any) => v.name).join(',');
+  useEffect(() => {
+    if (vars.length > 0 && plotVar && !vars.some((v: any) => v.name === plotVar)) {
+      setPlotVar(vars[0].name);
+    }
+  // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [state.activePath, varSig]);
+
+  useEffect(() => {
+    if (plotKind === 'section' && !hasDepthForVar && varWithDepth) {
+      setPlotVar(varWithDepth.name);
+    }
+  // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [plotKind, vertName, varSig]);
 
   const argoRes = state.lastResults.argo;
   const eventsRes = state.lastResults.events;
@@ -147,11 +176,13 @@ export function AnalysisPlotView({ state, ctx }: AnalysisPlotViewProps) {
           </div>
 
           {/* Interactive 4D time / depth / transect controls */}
-          {(timeSteps > 1 || depthLevels > 1 || plotKind === 'section') && (
+          {(timeSteps > 1 || hasDepthForVar || plotKind === 'section') && (
             <div className="ocean-row">
               {timeSteps > 1 && plotKind !== 'timeseries' && (
                 <div className="ocean-field">
-                  <label>Time Step ({state.activeTimeIndex + 1} / {timeSteps})</label>
+                  <label>
+                    Time{coordVals.time?.[state.activeTimeIndex] ? `: ${coordVals.time[state.activeTimeIndex]}` : ''} ({Math.min(state.activeTimeIndex, timeSteps - 1) + 1}/{timeSteps})
+                  </label>
                   <input
                     type="range"
                     min={0}
@@ -161,9 +192,11 @@ export function AnalysisPlotView({ state, ctx }: AnalysisPlotViewProps) {
                   />
                 </div>
               )}
-              {depthLevels > 1 && (plotKind === 'map' || plotKind === 'currents') && (
+              {hasDepthForVar && (plotKind === 'map' || plotKind === 'currents') && (
                 <div className="ocean-field">
-                  <label>Depth Level ({state.activeDepthIndex + 1} / {depthLevels})</label>
+                  <label>
+                    Depth{coordVals.vertical?.[state.activeDepthIndex] !== undefined ? `: ${coordVals.vertical[state.activeDepthIndex]} m` : ''} ({Math.min(state.activeDepthIndex, depthLevels - 1) + 1}/{depthLevels})
+                  </label>
                   <input
                     type="range"
                     min={0}
@@ -178,12 +211,21 @@ export function AnalysisPlotView({ state, ctx }: AnalysisPlotViewProps) {
                   <div className="ocean-field">
                     <label>Transect Axis</label>
                     <select className="ocean-select" value={sectionAxis} onChange={e => setSectionAxis(e.target.value as 'lon' | 'lat')}>
-                      <option value="lon">Zonal (Longitude)</option>
-                      <option value="lat">Meridional (Latitude)</option>
+                      <option value="lon">Zonal (along Longitude)</option>
+                      <option value="lat">Meridional (along Latitude)</option>
                     </select>
                   </div>
                   <div className="ocean-field">
-                    <label>Cross-Section Index ({sliceIndex})</label>
+                    <label>
+                      {sectionAxis === 'lon' ? 'Transect Latitude' : 'Transect Longitude'}
+                      {(() => {
+                        const arr = sectionAxis === 'lon' ? coordVals.lat : coordVals.lon;
+                        const val = Array.isArray(arr) ? arr[Math.min(sliceIndex, Math.max(0, arr.length - 1))] : undefined;
+                        if (val === undefined) return ` (slice ${sliceIndex})`;
+                        const unit = sectionAxis === 'lon' ? (val >= 0 ? '°N' : '°S') : (val >= 0 ? '°E' : '°W');
+                        return `: ${Math.abs(val).toFixed(2)}${unit}`;
+                      })()}
+                    </label>
                     <input
                       type="range"
                       min={0}
@@ -194,6 +236,11 @@ export function AnalysisPlotView({ state, ctx }: AnalysisPlotViewProps) {
                   </div>
                 </>
               )}
+            </div>
+          )}
+          {plotKind === 'section' && !varWithDepth && vars.length > 0 && (
+            <div className="ocean-warning-box">
+              The active dataset lacks a 3D vertical dimension. Select a 3D/4D file or switch Plot Kind to Spatial Scalar Map.
             </div>
           )}
 

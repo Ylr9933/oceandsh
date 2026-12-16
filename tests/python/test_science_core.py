@@ -86,9 +86,18 @@ def test_qartod_qc_immutability_and_inversion(tmp_path: Path):
     qc = dispatch_action("quality", {"path": str(field_nc), "variable": "sst", "lower": -2.0, "upper": 40.0}, cwd=tmp_path)
     assert sha256_file(field_nc) == before_hash
     assert qc["summary"]["missing_count"] >= 1
-    assert qc["summary"]["checks"]["gross_range"] >= 1
-    assert qc["summary"]["checks"]["spike"] >= 1
+    assert qc["summary"]["checks"]["gross_range"] == 1
+    assert qc["summary"]["checks"]["spike"] == 1
+    assert qc["summary"]["fail_count"] == 2
+    assert qc["summary"]["pass_pct"] > 99.0
     assert Path(qc["artifacts"]["dataset_nc"]).is_file()
+
+    # Verify 3D temp(z=0) == sst identically (C1) and realistic 400m cooling
+    with xr.open_dataset(field_nc) as fds:
+        diff_surface = np.abs(fds["temp"].isel(time=1, depth=0).values - fds["sst"].isel(time=1).values)
+        assert float(np.nanmax(diff_surface)) < 1e-6
+        deep_mean = float(np.nanmean(fds["temp"].isel(time=1, depth=-1).values))
+        assert 8.5 <= deep_mean <= 12.5
 
     # Hydrostatic density inversion check (cold salty over warm fresh water -> N^2 < 0)
     p = np.array([10.0, 50.0, 100.0])
@@ -179,3 +188,16 @@ def test_forecast_evaluation_common_mask(tmp_path: Path):
     assert ev["summary"]["best_rmse_model"] == "model_xihe"
     assert ev["summary"]["models"]["model_xihe"]["n_paired"] == ev["summary"]["models"]["model_hycom"]["n_paired"]
     assert ev["summary"]["models"]["model_xihe"]["pearson_r"] > 0.85
+
+
+def test_argo_discovery_georeferenced_fallback(tmp_path: Path, monkeypatch):
+    import oceandsh.data.acquire as acq
+
+    monkeypatch.setattr(acq, "_fetch_bytes", lambda *a, **kw: (_ for _ in ()).throw(TimeoutError("offline")))
+    res = dispatch_action("float_search", {"bbox": [105, 3, 122, 24], "limit": 6}, cwd=tmp_path)
+    floats = res["floats"]
+    assert floats[0]["wmo"] == "2902821"
+    assert floats[0]["dac"] == "csio"
+    assert 3 <= floats[0]["lat"] <= 24 and 105 <= floats[0]["lon"] <= 122
+    atl = next(f for f in floats if f["wmo"] == "6902746")
+    assert atl["lat"] > 30.0 and atl["lon"] < 20.0
