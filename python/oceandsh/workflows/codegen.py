@@ -1,0 +1,275 @@
+"""Dynamic Python and MATLAB code generation with AST and scientific anti-pattern auditing."""
+
+from __future__ import annotations
+
+import ast
+from pathlib import Path
+from typing import Any
+
+from ..core.provenance import create_run_dir, write_manifest
+
+
+PYTHON_TEMPLATES: dict[str, str] = {
+    "inspect": '''"""CF-1.10 NetCDF metadata and coordinate inspection."""
+import xarray as xr
+
+ds = xr.open_dataset(r"{path}")
+print("Dimensions:", dict(ds.sizes))
+print("Calendar:", ds.coords.get("time", None).attrs.get("calendar") if "time" in ds.coords else "N/A")
+for name, da in ds.data_vars.items():
+    print(f"{{name}}: dims={{da.dims}}, units={{da.attrs.get('units')}}, std={{da.attrs.get('standard_name')}}")
+''',
+    "plot_sst": '''"""Area-weighted SST summary and publication figure using cmocean."""
+import cmocean
+import matplotlib.pyplot as plt
+import numpy as np
+import xarray as xr
+
+ds = xr.open_dataset(r"{path}")
+da = ds["{variable}"]
+if "time" in da.dims:
+    da = da.isel(time=0)
+weights = np.cos(np.deg2rad(ds["{lat}"]))
+mean_val = float(da.weighted(weights).mean())
+print(f"Area-weighted mean {variable}: {{mean_val:.3f}} {{da.attrs.get('units', '')}}")
+
+fig, ax = plt.subplots(figsize=(8, 5))
+da.plot(ax=ax, cmap=cmocean.cm.thermal)
+ax.set_title("{variable} Spatial Field")
+plt.tight_layout()
+plt.savefig("sst_field.png", dpi=260)
+''',
+    "plot_currents": '''"""Ocean current speed shading with subsampled quiver arrows."""
+import cmocean
+import matplotlib.pyplot as plt
+import numpy as np
+import xarray as xr
+
+ds = xr.open_dataset(r"{path}")
+u = ds["{u_var}"].isel(time=0) if "time" in ds["{u_var}"].dims else ds["{u_var}"]
+v = ds["{v_var}"].isel(time=0) if "time" in ds["{v_var}"].dims else ds["{v_var}"]
+speed = np.hypot(u, v)
+
+fig, ax = plt.subplots(figsize=(8.5, 5.2))
+speed.plot(ax=ax, cmap=cmocean.cm.speed)
+step = max(1, len(ds["{lon}"]) // 20)
+ax.quiver(ds["{lon}"][::step], ds["{lat}"][::step], u[::step, ::step], v[::step, ::step])
+ax.set_title("Surface Ocean Currents")
+plt.tight_layout()
+plt.savefig("currents_field.png", dpi=260)
+''',
+    "argo_mld_ts": '''"""TEOS-10 Argo profile analysis: SA, CT, sigma-0, and Mixed Layer Depth."""
+import gsw
+import numpy as np
+import xarray as xr
+
+ds = xr.open_dataset(r"{path}")
+p = ds["PRES_ADJUSTED"].isel(N_PROF=0).to_numpy()
+t = ds["TEMP_ADJUSTED"].isel(N_PROF=0).to_numpy()
+sp = ds["PSAL_ADJUSTED"].isel(N_PROF=0).to_numpy()
+qc_t = ds["TEMP_ADJUSTED_QC"].isel(N_PROF=0).astype(str).to_numpy()
+qc_s = ds["PSAL_ADJUSTED_QC"].isel(N_PROF=0).astype(str).to_numpy()
+
+mask = np.isfinite(p) & np.isfinite(t) & np.isfinite(sp) & np.isin(qc_t, ["1", "2"]) & np.isin(qc_s, ["1", "2"])
+p, t, sp = p[mask], t[mask], sp[mask]
+lat = float(ds["LATITUDE"].isel(N_PROF=0)) if "LATITUDE" in ds else 15.0
+lon = float(ds["LONGITUDE"].isel(N_PROF=0)) if "LONGITUDE" in ds else 115.0
+
+sa = gsw.SA_from_SP(sp, p, lon, lat)
+ct = gsw.CT_from_t(sa, t, p)
+sigma0 = gsw.sigma0(sa, ct)
+ref_idx = int(np.argmin(np.abs(p - 10.0)))
+mld_idx = next((i for i in range(ref_idx + 1, len(p)) if sigma0[i] >= sigma0[ref_idx] + 0.03), len(p) - 1)
+print(f"Valid levels: {{len(p)}}, MLD: {{p[mld_idx]:.2f}} dbar")
+''',
+    "mhw_hobday": '''"""Hobday (2016) Marine Heatwave climatology and 90th-percentile threshold."""
+import numpy as np
+import pandas as pd
+import xarray as xr
+
+ds = xr.open_dataset(r"{path}")
+da = ds["{variable}"]
+if da.ndim > 1:
+    da = da.mean(dim=[d for d in da.dims if d != "time"])
+dates = pd.to_datetime(ds["time"].values)
+vals = da.to_numpy()
+doy = dates.dayofyear.to_numpy()
+
+clim = np.array([np.nanmean(vals[np.minimum(np.abs(doy - d), 365 - np.abs(doy - d)) <= 5]) for d in range(1, 366)])
+p90 = np.array([np.nanpercentile(vals[np.minimum(np.abs(doy - d), 365 - np.abs(doy - d)) <= 5], 90) for d in range(1, 366)])
+exceed = vals > p90[np.clip(doy - 1, 0, 364)]
+print(f"Days above P90 threshold: {{int(np.sum(exceed))}} / {{len(vals)}}")
+''',
+    "forecast_eval": '''"""Area-weighted multi-model ocean forecast evaluation with common mask."""
+import numpy as np
+import xarray as xr
+
+ds = xr.open_dataset(r"{path}")
+obs = ds["{obs_var}"].to_numpy()
+mod = ds["{model_var}"].to_numpy()
+w = ds["{weight_var}"].to_numpy() if "{weight_var}" in ds else np.cos(np.deg2rad(ds["{lat}"].to_numpy()))[:, None]
+w = np.broadcast_to(w, obs.shape)
+mask = np.isfinite(obs) & np.isfinite(mod) & np.isfinite(w)
+wn = w[mask] / np.sum(w[mask])
+diff = mod[mask] - obs[mask]
+bias = float(np.sum(wn * diff))
+rmse = float(np.sqrt(np.sum(wn * diff ** 2)))
+print(f"Paired samples: {{int(np.sum(mask))}}, Bias={{bias:.4f}}, RMSE={{rmse:.4f}}")
+''',
+}
+
+MATLAB_TEMPLATES: dict[str, str] = {
+    "inspect": """% CF-1.10 NetCDF metadata inspection in MATLAB
+ncfile = '{path}';
+info = ncinfo(ncfile);
+disp(struct2table(info.Variables));
+""",
+    "plot_sst": """% Area-weighted SST plot in MATLAB
+ncfile = '{path}';
+lon = double(ncread(ncfile, '{lon}'));
+lat = double(ncread(ncfile, '{lat}'));
+fld = double(ncread(ncfile, '{variable}'));
+if ndims(fld) == 3, fld = fld(:,:,1); end
+[LON, LAT] = meshgrid(lon, lat);
+w = cosd(LAT);
+valid = ~isnan(fld');
+w_mean = sum(fld'(valid) .* w(valid)) / sum(w(valid));
+fprintf('Area-weighted mean {variable}: %.3f\\n', w_mean);
+figure; pcolor(LON, LAT, fld'); shading flat; colorbar;
+title('{variable} Spatial Field'); xlabel('Longitude'); ylabel('Latitude');
+""",
+    "plot_currents": """% Surface ocean current quiver plot in MATLAB
+ncfile = '{path}';
+lon = double(ncread(ncfile, '{lon}'));
+lat = double(ncread(ncfile, '{lat}'));
+u = double(ncread(ncfile, '{u_var}'));
+v = double(ncread(ncfile, '{v_var}'));
+if ndims(u) == 3, u = u(:,:,1); v = v(:,:,1); end
+spd = hypot(u', v');
+[LON, LAT] = meshgrid(lon, lat);
+figure; pcolor(LON, LAT, spd); shading flat; colorbar; hold on;
+step = max(1, floor(numel(lon) / 20));
+quiver(LON(1:step:end,1:step:end), LAT(1:step:end,1:step:end), u'(1:step:end,1:step:end), v'(1:step:end,1:step:end), 'k');
+title('Surface Ocean Currents');
+""",
+    "argo_mld_ts": """% TEOS-10 Argo profile analysis using GSW MATLAB toolbox
+ncfile = '{path}';
+p = double(ncread(ncfile, 'PRES_ADJUSTED'));
+t = double(ncread(ncfile, 'TEMP_ADJUSTED'));
+sp = double(ncread(ncfile, 'PSAL_ADJUSTED'));
+p = p(:,1); t = t(:,1); sp = sp(:,1);
+valid = isfinite(p) & isfinite(t) & isfinite(sp);
+p = p(valid); t = t(valid); sp = sp(valid);
+sa = gsw_SA_from_SP(sp, p, 115.0, 15.0);
+ct = gsw_CT_from_t(sa, t, p);
+sigma0 = gsw_sigma0(sa, ct);
+[~, ref_idx] = min(abs(p - 10.0));
+idx = find(sigma0(ref_idx+1:end) >= sigma0(ref_idx) + 0.03, 1) + ref_idx;
+fprintf('MLD = %.2f dbar\\n', p(idx));
+""",
+    "mhw_hobday": """% Marine Heatwave P90 exceedance diagnostic in MATLAB
+ncfile = '{path}';
+sst = double(ncread(ncfile, '{variable}'));
+p90 = prctile(sst(:), 90);
+exceed = sst > p90;
+fprintf('Threshold P90 = %.2f, Exceedance days = %d\\n', p90, sum(exceed(:)));
+""",
+    "forecast_eval": """% Area-weighted forecast Bias and RMSE in MATLAB
+ncfile = '{path}';
+obs = double(ncread(ncfile, '{obs_var}'));
+mod = double(ncread(ncfile, '{model_var}'));
+lat = double(ncread(ncfile, '{lat}'));
+[~, LAT] = meshgrid(1:size(obs,1), lat);
+w = cosd(LAT');
+valid = isfinite(obs) & isfinite(mod);
+wn = w(valid) / sum(w(valid));
+diff = mod(valid) - obs(valid);
+fprintf('Paired=%d, Bias=%.4f, RMSE=%.4f\\n', sum(valid(:)), sum(wn.*diff), sqrt(sum(wn.*(diff.^2))));
+""",
+}
+
+
+def audit_python_code(code: str) -> dict[str, Any]:
+    """Run AST syntax validation and oceanographic static best-practice checks."""
+    ast_ok = True
+    syntax_error = None
+    try:
+        ast.parse(code)
+    except SyntaxError as exc:
+        ast_ok = False
+        syntax_error = f"Line {exc.lineno}: {exc.msg}"
+
+    anti_patterns: list[str] = []
+    if ".mean(" in code and "weighted" not in code and "cos" not in code and ("lat" in code or "sst" in code):
+        anti_patterns.append("Spatial mean without cosine(latitude) or cell_area weighting detected.")
+    if "TEMP" in code and "TEMP_ADJUSTED" not in code:
+        anti_patterns.append("Reads raw Argo TEMP without checking TEMP_ADJUSTED and *_QC flags.")
+    if "sigma" in code.lower() and "depth" in code.lower():
+        anti_patterns.append("Check vertical coordinate convention: do not assume sigma levels equal meters.")
+
+    return {
+        "syntax_valid": ast_ok,
+        "syntax_error": syntax_error,
+        "anti_patterns": anti_patterns,
+    }
+
+
+def generate_code(params: dict[str, Any], cwd: str | Path | None = None) -> dict[str, Any]:
+    """Generate and audit Python and MATLAB ocean analysis code templates."""
+    task = str(params.get("task") or "plot_sst").strip().lower()
+    if task not in PYTHON_TEMPLATES:
+        raise ValueError(f"Unsupported code task '{task}'. Choose from {list(PYTHON_TEMPLATES)}.")
+
+    ctx_vars = {
+        "path": str(params.get("path") or "ocean_dataset.nc"),
+        "variable": str(params.get("variable") or "sst"),
+        "lat": str(params.get("lat_name") or "lat"),
+        "lon": str(params.get("lon_name") or "lon"),
+        "u_var": str(params.get("u_var") or "u"),
+        "v_var": str(params.get("v_var") or "v"),
+        "obs_var": str(params.get("obs_var") or "obs_sst"),
+        "model_var": str(params.get("model_var") or "model_xihe"),
+        "weight_var": str(params.get("weight_var") or "cell_area"),
+    }
+
+    py_code = PYTHON_TEMPLATES[task].format(**ctx_vars)
+    mat_code = MATLAB_TEMPLATES[task].format(**ctx_vars)
+    audit = audit_python_code(py_code)
+
+    run_dir = create_run_dir(cwd=cwd)
+    py_file = run_dir / f"{task}.py"
+    mat_file = run_dir / f"{task}.m"
+    py_file.write_text(py_code, encoding="utf-8")
+    mat_file.write_text(mat_code, encoding="utf-8")
+
+    summary = {
+        "task": task,
+        "python_syntax_valid": audit["syntax_valid"],
+        "anti_pattern_count": len(audit["anti_patterns"]),
+        "python_path": str(py_file.resolve()),
+        "matlab_path": str(mat_file.resolve()),
+    }
+    manifest = write_manifest(
+        run_dir,
+        "code",
+        params,
+        outputs=[py_file, mat_file],
+        summary=summary,
+        warnings=audit["anti_patterns"],
+    )
+    return {
+        "action": "code",
+        "status": "ok",
+        "summary": summary,
+        "code": {
+            "python": py_code,
+            "matlab": mat_code,
+            "audit": audit,
+        },
+        "artifacts": {
+            "python_script": str(py_file.resolve()),
+            "matlab_script": str(mat_file.resolve()),
+        },
+        "warnings": audit["anti_patterns"],
+        "manifest": manifest,
+    }
