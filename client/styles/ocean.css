@@ -43,10 +43,10 @@
 body[data-ds-dark-theme] .ocean-studio,
 body[data-ds-dark-theme] .ocean-portal,
 body[data-ds-dark-theme] .ocean-tool-card {
-  --oc-accent: #38bdf8;
+  --oc-accent: #0ea5e9;
   --oc-accent-soft: rgba(56, 189, 248, 0.14);
-  --oc-accent-border: rgba(56, 189, 248, 0.32);
-  --oc-accent-ink: #082f49;
+  --oc-accent-border: rgba(56, 189, 248, 0.34);
+  --oc-accent-ink: #ffffff;
   --oc-teal: #2dd4bf;
   --oc-teal-soft: rgba(45, 212, 191, 0.14);
   --oc-coral: #fb923c;
@@ -282,14 +282,238 @@ body[data-ds-dark-theme] .ocean-tool-card {
 }
 
 .ocean-btn-primary {
-  background: var(--oc-accent);
-  color: var(--oc-accent-ink);
-  border-color: transparent;
+  background: linear-gradient(135deg, #0284c7 0%, #0b5c7a 100%);
+  color: #ffffff;
+  border-color: rgba(56, 189, 248, 0.38);
+  box-shadow: 0 2px 8px rgba(2, 132, 199, 0.25);
 }
 
 .ocean-btn-primary:hover:not(:disabled) {
-  filter: brightness(1.06);
-  background: var(--oc-accent);
+  filter: brightness(1.08);
+  background: linear-gradient(135deg, #0ea5e9 0%, #0284c7 100%);
+}
+
+/* Telemetry Strip & Guided Missions */
+.ocean-telemetry {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 6px 10px;
+  border-radius: 9px;
+  border: 1px solid var(--oc-border);
+  background: var(--oc-card);
+  font-size: 11.5px;
+  color: var(--oc-ink-2);
+}
+
+.ocean-telemetry-item {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  white-space: nowrap;
+}
+
+.ocean-telemetry-dot {
+  width: 7px;
+  height: 7px;
+  border-radius: 999px;
+}
+
+.ocean-telemetry-dot.is-ok {
+  background: #10b981;
+  box-shadow: 0 0 0 3px rgba(16, 185, 129, 0.18);
+}
+
+.ocean-telemetry-dot.is-warn {
+  background: #f59e0b;
+  box-shadow: 0 0 0 3px rgba(245, 158, 11, 0.18);
+}
+
+.ocean-telemetry-sep {
+  width: 1px;
+  height: 12px;
+  background: var(--oc-border-strong);
+}
+
+.ocean-mission-btn {
+  justify-content: flex-start;
+  height: auto;
+  padding: 9px 11px;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 3px;
+  text-align: left;
+}
+
+.ocean-mission-title {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  font-weight: 600;
+  font-size: 12.5px;
+}
+
+.ocean-mission-sub {
+  font-size: 11px;
+  font-weight: 400;
+  opacity: 0.88;
+  line-height: 1.35;
+}
+
+/* Interactive Real Bathymetry Leaflet Map */
+.ocean-map-shell {
+  position: relative;
+  width: 100%;
+  border-radius: 9px;
+  overflow: hidden;
+  border: 1px solid var(--oc-border-strong);
+  background: #07192b;
+}
+
+.ocean-map-shell.is-drawing .ocean-map-canvas {
+  cursor: crosshair;
+}
+
+.ocean-map-canvas {
+  width: 100%;
+  height: 100%;
+  z-index: 1;
+  background: #07192b;
+}
+
+body[data-ds-dark-theme] .ocean-tile-bathy {
+  filter: brightness(0.76) contrast(1.16) saturate(1.12);
+}
+
+.ocean-map-shell .leaflet-control-attribution {
+  background: rgba(15, 23, 42, 0.68) !important;
+  color: rgba(226, 232, 240, 0.78) !important;
+  font-size: 9.5px !important;
+  padding: 1px 6px !important;
+  border-top-left-radius: 6px;
+}
+
+.ocean-map-shell .leaflet-control-attribution a {
+  color: #7dd3fc !important;
+}
+
+.ocean-map-hud-tl,
+.ocean-map-hud-tr,
+.ocean-map-hud-bl {
+  position: absolute;
+  z-index: 420;
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  pointer-events: none;
+}
+
+.ocean-map-hud-tl {
+  top: 8px;
+  left: 8px;
+  flex-wrap: wrap;
+}
+
+.ocean-map-hud-tr {
+  top: 8px;
+  right: 8px;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+  pointer-events: auto;
+}
+
+.ocean-map-hud-bl {
+  bottom: 8px;
+  left: 8px;
+  pointer-events: auto;
+}
+
+.ocean-map-chip {
+  padding: 3px 8px;
+  border-radius: 999px;
+  background: rgba(15, 23, 42, 0.78);
+  backdrop-filter: blur(8px);
+  border: 1px solid rgba(255, 255, 255, 0.16);
+  color: #e2e8f0;
+  font-size: 10.5px;
+  line-height: 1.3;
+}
+
+.ocean-map-chip.is-accent {
+  background: rgba(14, 165, 233, 0.9);
+  color: #ffffff;
+  border-color: rgba(255, 255, 255, 0.35);
+}
+
+.ocean-map-seg {
+  display: inline-flex;
+  align-items: center;
+  padding: 2px;
+  border-radius: 7px;
+  background: rgba(15, 23, 42, 0.78);
+  backdrop-filter: blur(8px);
+  border: 1px solid rgba(255, 255, 255, 0.16);
+  gap: 2px;
+}
+
+.ocean-map-seg button,
+.ocean-map-chip-btn,
+.ocean-map-icon-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  border: none;
+  background: transparent;
+  color: #e2e8f0;
+  font-size: 10.5px;
+  font-weight: 500;
+  padding: 3px 7px;
+  border-radius: 5px;
+  cursor: pointer;
+}
+
+.ocean-map-seg button:hover,
+.ocean-map-chip-btn:hover,
+.ocean-map-icon-btn:hover {
+  background: rgba(255, 255, 255, 0.14);
+}
+
+.ocean-map-seg button.is-active,
+.ocean-map-chip-btn.is-active {
+  background: #0284c7;
+  color: #ffffff;
+}
+
+.ocean-map-chip-btn,
+.ocean-map-icon-btn {
+  background: rgba(15, 23, 42, 0.78);
+  backdrop-filter: blur(8px);
+  border: 1px solid rgba(255, 255, 255, 0.16);
+  border-radius: 7px;
+  height: 25px;
+}
+
+.ocean-map-chip-btn.is-sst {
+  background: rgba(200, 90, 50, 0.9);
+  border-color: rgba(255, 255, 255, 0.28);
+  color: #ffffff;
+}
+
+.ocean-map-icon-btn {
+  width: 26px;
+  padding: 0;
+  justify-content: center;
+}
+
+.ocean-argo-pin-dot {
+  display: block;
+  width: 12px;
+  height: 12px;
+  border-radius: 999px;
+  background: #f97316;
+  border: 2px solid #ffffff;
+  box-shadow: 0 0 0 4px rgba(249, 115, 22, 0.35);
 }
 
 .ocean-btn-ghost {

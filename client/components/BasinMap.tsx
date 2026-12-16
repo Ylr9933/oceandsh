@@ -1,3 +1,13 @@
+import { useEffect, useRef, useState } from 'react';
+import { Crosshair, Flame, Layers, Maximize2, Minus, Plus } from 'lucide-react';
+import type * as LeafletNS from 'leaflet';
+
+declare function require(id: string): any;
+
+function getLeaflet(): typeof LeafletNS {
+  return require('leaflet') as typeof LeafletNS;
+}
+
 export interface BasinPreset {
   id: string;
   name: string;
@@ -12,119 +22,373 @@ export const DEFAULT_BASINS: BasinPreset[] = [
   { id: 'bay_of_bengal', name: 'Bay of Bengal', bbox: [80, 5, 96, 22], description: 'Freshwater stratification & barrier layer dynamics' },
   { id: 'north_atlantic', name: 'N. Atlantic', bbox: [-65, 35, -10, 65], description: 'Gulf Stream extension & deep mixed layers' },
   { id: 'southern_ocean', name: 'Southern Ocean', bbox: [-70, -68, 80, -40], description: 'Antarctic Circumpolar Current fronts' },
-  { id: 'arctic', name: 'Arctic', bbox: [-180, 66, 180, 88], description: 'Sea-ice marginal zone & halocline' },
-  { id: 'global', name: 'Global', bbox: [-180, -80, 180, 80], description: 'Full global domain' },
+  { id: 'arctic', name: 'Arctic', bbox: [-180, 66, 180, 84], description: 'Sea-ice marginal zone & halocline' },
+  { id: 'global', name: 'Global', bbox: [-180, -75, 180, 75], description: 'Full global domain' },
 ];
 
-function lonToX(lon: number) {
-  return ((lon + 180) / 360) * 360;
-}
-
-function latToY(lat: number) {
-  return ((90 - lat) / 180) * 168;
-}
+type BasemapId = 'bathymetry' | 'satellite' | 'dark';
 
 interface BasinMapProps {
   selectedId: string;
   bbox: [number, number, number, number];
   onSelectBasin: (basin: BasinPreset) => void;
+  onChangeBbox?: (bbox: [number, number, number, number]) => void;
+  datasetBounds?: [number, number, number, number] | null;
+  argoStation?: { lat: number; lon: number; label?: string } | null;
+  height?: number;
 }
 
-export function BasinMap({ selectedId, bbox, onSelectBasin }: BasinMapProps) {
-  const [w, s, e, n] = bbox;
-  const x = lonToX(Math.max(-180, Math.min(180, w)));
-  const x2 = lonToX(Math.max(-180, Math.min(180, e)));
-  const y = latToY(Math.max(-90, Math.min(90, n)));
-  const y2 = latToY(Math.max(-90, Math.min(90, s)));
+const TILE_URLS = {
+  oceanBase: 'https://server.arcgisonline.com/ArcGIS/rest/services/Ocean/World_Ocean_Base/MapServer/tile/{z}/{y}/{x}',
+  oceanRef: 'https://server.arcgisonline.com/ArcGIS/rest/services/Ocean/World_Ocean_Reference/MapServer/tile/{z}/{y}/{x}',
+  imagery: 'https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile/{z}/{y}/{x}',
+  darkBase: 'https://server.arcgisonline.com/ArcGIS/rest/services/Canvas/World_Dark_Gray_Base/MapServer/tile/{z}/{y}/{x}',
+  darkRef: 'https://server.arcgisonline.com/ArcGIS/rest/services/Canvas/World_Dark_Gray_Reference/MapServer/tile/{z}/{y}/{x}',
+  nasaSst: 'https://gibs.earthdata.nasa.gov/wmts/epsg3857/best/GHRSST_L4_MUR_Sea_Surface_Temperature/default/2024-05-01/GoogleMapsCompatible_Level7/{z}/{y}/{x}.png',
+};
+
+function clampLat(v: number) {
+  return Math.max(-84, Math.min(84, v));
+}
+
+function clampLon(v: number) {
+  return Math.max(-180, Math.min(180, v));
+}
+
+function formatCoord(lat: number, lon: number): string {
+  const ns = lat >= 0 ? 'N' : 'S';
+  const normLon = ((((lon + 180) % 360) + 360) % 360) - 180;
+  const ew = normLon >= 0 ? 'E' : 'W';
+  return `${Math.abs(lat).toFixed(2)}°${ns}, ${Math.abs(normLon).toFixed(2)}°${ew}`;
+}
+
+export function BasinMap({
+  selectedId,
+  bbox,
+  onSelectBasin,
+  onChangeBbox,
+  datasetBounds,
+  argoStation,
+  height = 310,
+}: BasinMapProps) {
+  const hostRef = useRef<HTMLDivElement>(null);
+  const mapRef = useRef<LeafletNS.Map | null>(null);
+  const layerGroupRef = useRef<{
+    base?: LeafletNS.TileLayer;
+    ref?: LeafletNS.TileLayer;
+    sst?: LeafletNS.TileLayer;
+    roi?: LeafletNS.Rectangle;
+    dataset?: LeafletNS.Rectangle;
+    station?: LeafletNS.Marker;
+    basinsLayer?: LeafletNS.LayerGroup;
+    drawPreview?: LeafletNS.Rectangle;
+  }>({});
+  const drawModeRef = useRef(false);
+  const drawStartRef = useRef<LeafletNS.LatLng | null>(null);
+  const onChangeBboxRef = useRef(onChangeBbox);
+  onChangeBboxRef.current = onChangeBbox;
+
+  const [basemap, setBasemap] = useState<BasemapId>('bathymetry');
+  const [showSst, setShowSst] = useState(false);
+  const [drawMode, setDrawMode] = useState(false);
+  const [cursorText, setCursorText] = useState<string>('Move pointer over ocean');
+
+  useEffect(() => {
+    drawModeRef.current = drawMode;
+    const map = mapRef.current;
+    if (!map) return;
+    if (drawMode) {
+      map.dragging.disable();
+      map.boxZoom.disable();
+    } else {
+      map.dragging.enable();
+      map.boxZoom.enable();
+      if (layerGroupRef.current.drawPreview) {
+        layerGroupRef.current.drawPreview.remove();
+        layerGroupRef.current.drawPreview = undefined;
+      }
+      drawStartRef.current = null;
+    }
+  }, [drawMode]);
+
+  // Mount Leaflet map once in browser
+  useEffect(() => {
+    if (typeof window === 'undefined' || !hostRef.current) return;
+    const L = getLeaflet();
+
+    const map = L.map(hostRef.current, {
+      center: [(bbox[1] + bbox[3]) / 2, (bbox[0] + bbox[2]) / 2],
+      zoom: 4,
+      minZoom: 1,
+      maxZoom: 11,
+      zoomControl: false,
+      attributionControl: true,
+      worldCopyJump: true,
+    });
+    map.attributionControl.setPrefix(false);
+    mapRef.current = map;
+
+    const basinsLayer = L.layerGroup().addTo(map);
+    layerGroupRef.current.basinsLayer = basinsLayer;
+
+    map.on('mousemove', (ev: LeafletNS.LeafletMouseEvent) => {
+      setCursorText(formatCoord(ev.latlng.lat, ev.latlng.lng));
+      if (drawModeRef.current && drawStartRef.current) {
+        const b = L.latLngBounds(drawStartRef.current, ev.latlng);
+        if (!layerGroupRef.current.drawPreview) {
+          layerGroupRef.current.drawPreview = L.rectangle(b, {
+            color: '#38bdf8',
+            weight: 2,
+            dashArray: '5 4',
+            fillColor: '#38bdf8',
+            fillOpacity: 0.16,
+          }).addTo(map);
+        } else {
+          layerGroupRef.current.drawPreview.setBounds(b);
+        }
+      }
+    });
+
+    map.on('mousedown', (ev: LeafletNS.LeafletMouseEvent) => {
+      if (!drawModeRef.current) return;
+      drawStartRef.current = ev.latlng;
+    });
+
+    const finishDraw = (ev: LeafletNS.LeafletMouseEvent) => {
+      if (!drawModeRef.current || !drawStartRef.current) return;
+      const start = drawStartRef.current;
+      const end = ev.latlng;
+      drawStartRef.current = null;
+      if (layerGroupRef.current.drawPreview) {
+        layerGroupRef.current.drawPreview.remove();
+        layerGroupRef.current.drawPreview = undefined;
+      }
+      const w = Number(clampLon(Math.min(start.lng, end.lng)).toFixed(1));
+      const e = Number(clampLon(Math.max(start.lng, end.lng)).toFixed(1));
+      const s = Number(clampLat(Math.min(start.lat, end.lat)).toFixed(1));
+      const n = Number(clampLat(Math.max(start.lat, end.lat)).toFixed(1));
+      if (Math.abs(e - w) >= 0.4 && Math.abs(n - s) >= 0.4) {
+        onChangeBboxRef.current?.([w, s, e, n]);
+      }
+      setDrawMode(false);
+    };
+    map.on('mouseup', finishDraw);
+
+    const ro = typeof ResizeObserver !== 'undefined'
+      ? new ResizeObserver(() => map.invalidateSize({ animate: false }))
+      : null;
+    ro?.observe(hostRef.current);
+
+    return () => {
+      ro?.disconnect();
+      map.remove();
+      mapRef.current = null;
+      layerGroupRef.current = {};
+    };
+  // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+
+  // Sync basemap + optional NASA MUR SST satellite overlay
+  useEffect(() => {
+    const map = mapRef.current;
+    if (!map) return;
+    const L = getLeaflet();
+
+    layerGroupRef.current.base?.remove();
+    layerGroupRef.current.ref?.remove();
+    layerGroupRef.current.sst?.remove();
+
+    const baseUrl = basemap === 'satellite'
+      ? TILE_URLS.imagery
+      : basemap === 'dark'
+        ? TILE_URLS.darkBase
+        : TILE_URLS.oceanBase;
+
+    const refUrl = basemap === 'dark' ? TILE_URLS.darkRef : TILE_URLS.oceanRef;
+
+    const baseLayer = L.tileLayer(baseUrl, {
+      maxZoom: 13,
+      className: basemap === 'bathymetry' ? 'ocean-tile-bathy' : undefined,
+      attribution: basemap === 'dark' ? 'Esri Dark' : 'Esri, GEBCO, NOAA',
+    }).addTo(map);
+    layerGroupRef.current.base = baseLayer;
+
+    if (showSst) {
+      layerGroupRef.current.sst = L.tileLayer(TILE_URLS.nasaSst, {
+        maxNativeZoom: 7,
+        maxZoom: 13,
+        opacity: 0.68,
+        attribution: 'NASA GIBS MUR SST',
+      }).addTo(map);
+    }
+
+    layerGroupRef.current.ref = L.tileLayer(refUrl, {
+      maxZoom: 13,
+      opacity: basemap === 'bathymetry' ? 0.88 : 0.72,
+    }).addTo(map);
+  }, [basemap, showSst]);
+
+  // Sync active ROI bbox, basin pins, active NetCDF footprint, and Argo float pin
+  useEffect(() => {
+    const map = mapRef.current;
+    if (!map) return;
+    const L = getLeaflet();
+
+    const [w, s, e, n] = bbox;
+    const roiBounds: LeafletNS.LatLngBoundsExpression = [[clampLat(s), clampLon(w)], [clampLat(n), clampLon(e)]];
+
+    layerGroupRef.current.roi?.remove();
+    layerGroupRef.current.roi = L.rectangle(roiBounds, {
+      color: '#38bdf8',
+      weight: 2,
+      fillColor: '#0ea5e9',
+      fillOpacity: 0.14,
+      interactive: false,
+    }).addTo(map);
+
+    layerGroupRef.current.dataset?.remove();
+    if (datasetBounds && datasetBounds[2] > datasetBounds[0] && datasetBounds[3] > datasetBounds[1]) {
+      layerGroupRef.current.dataset = L.rectangle(
+        [[clampLat(datasetBounds[1]), clampLon(datasetBounds[0])], [clampLat(datasetBounds[3]), clampLon(datasetBounds[2])]],
+        { color: '#2dd4bf', weight: 1.8, dashArray: '5 4', fillColor: '#2dd4bf', fillOpacity: 0.08, interactive: false },
+      ).addTo(map);
+    }
+
+    layerGroupRef.current.station?.remove();
+    if (argoStation) {
+      const icon = L.divIcon({
+        className: 'ocean-argo-pin',
+        html: '<span class="ocean-argo-pin-dot"></span>',
+        iconSize: [14, 14],
+        iconAnchor: [7, 7],
+      });
+      layerGroupRef.current.station = L.marker([clampLat(argoStation.lat), clampLon(argoStation.lon)], { icon })
+        .bindTooltip(argoStation.label || `Station ${argoStation.lat.toFixed(2)}, ${argoStation.lon.toFixed(2)}`, { direction: 'top' })
+        .addTo(map);
+    }
+
+    const basinsLayer = layerGroupRef.current.basinsLayer;
+    if (basinsLayer) {
+      basinsLayer.clearLayers();
+      for (const b of DEFAULT_BASINS) {
+        if (b.id === 'global') continue;
+        const active = b.id === selectedId;
+        const marker = L.circleMarker([clampLat((b.bbox[1] + b.bbox[3]) / 2), clampLon((b.bbox[0] + b.bbox[2]) / 2)], {
+          radius: active ? 6.5 : 4.5,
+          color: '#ffffff',
+          weight: 1.5,
+          fillColor: active ? '#f97316' : '#0ea5e9',
+          fillOpacity: 0.95,
+        });
+        marker.bindTooltip(`${b.name} [${b.bbox.join(', ')}]`, { direction: 'top', opacity: 0.92 });
+        marker.on('click', () => onSelectBasin(b));
+        marker.addTo(basinsLayer);
+      }
+    }
+
+    if (selectedId === 'global' || (e - w) >= 320) {
+      map.setView([16, 110], 1, { animate: true });
+    } else {
+      map.flyToBounds(roiBounds, { padding: [24, 24], maxZoom: 5, duration: 0.45 });
+    }
+  }, [bbox, selectedId, datasetBounds, argoStation, onSelectBasin]);
+
+  function fitActiveRoi() {
+    const map = mapRef.current;
+    if (!map) return;
+    if (selectedId === 'global' || (bbox[2] - bbox[0]) >= 320) {
+      map.setView([16, 110], 1, { animate: true });
+    } else {
+      map.flyToBounds([[clampLat(bbox[1]), clampLon(bbox[0])], [clampLat(bbox[3]), clampLon(bbox[2])]], {
+        padding: [24, 24],
+        maxZoom: 5,
+        duration: 0.35,
+      });
+    }
+  }
 
   return (
     <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
-      <svg
-        viewBox="0 0 360 168"
-        style={{
-          width: '100%',
-          height: 'auto',
-          borderRadius: 8,
-          border: '1px solid var(--oc-border)',
-          background: 'linear-gradient(180deg, rgba(11,92,122,0.13) 0%, rgba(15,118,110,0.08) 100%)',
-        }}
-        role="img"
-        aria-label="Global Ocean Basin Selector"
+      <div
+        className={`ocean-map-shell ${drawMode ? 'is-drawing' : ''}`}
+        style={{ height }}
+        role="region"
+        aria-label="Interactive Ocean Bathymetry & Basin Map"
       >
-        {/* Graticule */}
-        {[-60, -30, 0, 30, 60].map(lat => (
-          <line key={lat} x1={0} y1={latToY(lat)} x2={360} y2={latToY(lat)} stroke="currentColor" strokeOpacity={lat === 0 ? 0.2 : 0.1} strokeWidth={0.6} strokeDasharray={lat === 0 ? undefined : '2 3'} />
-        ))}
-        {[-120, -60, 0, 60, 120].map(lon => (
-          <line key={lon} x1={lonToX(lon)} y1={0} x2={lonToX(lon)} y2={168} stroke="currentColor" strokeOpacity={lon === 0 ? 0.18 : 0.1} strokeWidth={0.6} strokeDasharray="2 3" />
-        ))}
+        <div ref={hostRef} className="ocean-map-canvas" />
 
-        {/* Stylized world continents (North/South America, Greenland, Eurasia, Africa, Maritime Continent, Japan, Australia, Antarctica) */}
-        <g fill="currentColor" fillOpacity={0.18} stroke="currentColor" strokeOpacity={0.16} strokeWidth={0.45} strokeLinejoin="round">
-          {/* North America */}
-          <path d="M18,24 L42,16 L76,14 L106,20 L118,30 L108,42 L94,48 L88,62 L78,66 L72,76 L62,72 L52,58 L38,44 L22,35 Z" />
-          {/* Greenland */}
-          <path d="M126,10 L152,10 L156,22 L140,30 L128,22 Z" />
-          {/* South America */}
-          <path d="M88,78 L108,76 L126,88 L128,104 L115,126 L104,145 L97,145 L96,120 L86,98 Z" />
-          {/* Europe & Asia */}
-          <path d="M168,46 L170,30 L186,20 L218,16 L264,14 L318,18 L340,26 L326,38 L308,48 L296,62 L288,74 L276,72 L264,82 L252,74 L240,80 L226,68 L210,68 L194,54 L176,54 Z" />
-          {/* Africa */}
-          <path d="M166,56 L192,56 L208,66 L218,82 L208,104 L196,126 L184,126 L176,102 L166,86 L160,72 Z" />
-          {/* Japan */}
-          <path d="M312,42 L318,38 L322,46 L314,52 Z" />
-          {/* Maritime Continent (Sumatra/Borneo/New Guinea) */}
-          <path d="M276,84 L288,88 L286,94 L274,90 Z M292,82 L302,82 L302,90 L292,90 Z M312,86 L328,90 L326,95 L312,92 Z" />
-          {/* Australia */}
-          <path d="M294,104 L318,100 L334,110 L330,126 L310,128 L294,118 Z" />
-          {/* Antarctica */}
-          <path d="M0,156 L360,156 L360,168 L0,168 Z" />
-        </g>
+        {/* Top-left coordinate & ROI readout */}
+        <div className="ocean-map-hud-tl">
+          <span className="ocean-map-chip ocean-mono">
+            {cursorText}
+          </span>
+          {drawMode && (
+            <span className="ocean-map-chip is-accent">
+              Drag on ocean to set ROI
+            </span>
+          )}
+        </div>
 
-        {/* Subtle coordinate labels */}
-        <g fill="currentColor" fillOpacity={0.45} fontSize="6.2" fontFamily="monospace">
-          <text x="4" y={latToY(60) - 2}>60N</text>
-          <text x="4" y={latToY(0) - 2}>EQ</text>
-          <text x="4" y={latToY(-60) - 2}>60S</text>
-          <text x={lonToX(-120) + 2} y="152">120W</text>
-          <text x={lonToX(0) + 2} y="152">0</text>
-          <text x={lonToX(120) + 2} y="152">120E</text>
-        </g>
+        {/* Top-right layer switcher & Draw ROI */}
+        <div className="ocean-map-hud-tr">
+          <div className="ocean-map-seg" role="group" aria-label="Ocean Basemap">
+            <button type="button" className={basemap === 'bathymetry' ? 'is-active' : ''} onClick={() => setBasemap('bathymetry')} title="Esri / GEBCO / NOAA Ocean Bathymetry">
+              <Layers size={11} /> Bathymetry
+            </button>
+            <button type="button" className={basemap === 'satellite' ? 'is-active' : ''} onClick={() => setBasemap('satellite')} title="World Satellite Imagery">
+              Satellite
+            </button>
+            <button type="button" className={basemap === 'dark' ? 'is-active' : ''} onClick={() => setBasemap('dark')} title="Dark Ocean Canvas">
+              Dark
+            </button>
+          </div>
 
-        {/* Selected BBox highlight */}
-        <rect
-          x={Math.min(x, x2)}
-          y={Math.min(y, y2)}
-          width={Math.max(4, Math.abs(x2 - x))}
-          height={Math.max(4, Math.abs(y2 - y))}
-          fill="var(--oc-coral)"
-          fillOpacity={0.22}
-          stroke="var(--oc-coral)"
-          strokeWidth={1.3}
-          rx={2}
-        />
+          <button
+            type="button"
+            className={`ocean-map-chip-btn ${showSst ? 'is-sst' : ''}`}
+            onClick={() => setShowSst(v => !v)}
+            title="Toggle NASA GIBS GHRSST MUR Satellite SST layer"
+          >
+            <Flame size={11} /> NASA SST
+          </button>
 
-        {/* Clickable basin markers */}
-        {DEFAULT_BASINS.filter(b => b.id !== 'global').map(basin => {
-          const cx = lonToX((basin.bbox[0] + basin.bbox[2]) / 2);
-          const cy = latToY((basin.bbox[1] + basin.bbox[3]) / 2);
-          const active = basin.id === selectedId;
-          return (
-            <g key={basin.id} style={{ cursor: 'pointer' }} onClick={() => onSelectBasin(basin)}>
-              <circle cx={cx} cy={cy} r={active ? 5.2 : 3.6} fill={active ? 'var(--oc-coral)' : 'var(--oc-accent)'} stroke="#fff" strokeWidth={1} />
-              <title>{`${basin.name}: [${basin.bbox.join(', ')}]`}</title>
-            </g>
-          );
-        })}
-      </svg>
+          {onChangeBbox && (
+            <button
+              type="button"
+              className={`ocean-map-chip-btn ${drawMode ? 'is-active' : ''}`}
+              onClick={() => setDrawMode(v => !v)}
+              title="Drag a custom bounding box directly on the map"
+            >
+              <Crosshair size={11} /> {drawMode ? 'Cancel' : 'Draw ROI'}
+            </button>
+          )}
+        </div>
 
+        {/* Bottom-left zoom + fit */}
+        <div className="ocean-map-hud-bl">
+          <button type="button" className="ocean-map-icon-btn" onClick={() => mapRef.current?.zoomIn()} title="Zoom in" aria-label="Zoom in">
+            <Plus size={13} />
+          </button>
+          <button type="button" className="ocean-map-icon-btn" onClick={() => mapRef.current?.zoomOut()} title="Zoom out" aria-label="Zoom out">
+            <Minus size={13} />
+          </button>
+          <button type="button" className="ocean-map-icon-btn" onClick={fitActiveRoi} title="Fit active ROI" aria-label="Fit active ROI">
+            <Maximize2 size={12} />
+          </button>
+        </div>
+      </div>
+
+      {/* Basin quick-jump chips */}
       <div className="ocean-row" style={{ gap: 5 }}>
         {DEFAULT_BASINS.map(basin => (
           <button
             key={basin.id}
             type="button"
             className={`ocean-btn ocean-btn-sm ${basin.id === selectedId ? 'ocean-btn-primary' : ''}`}
-            onClick={() => onSelectBasin(basin)}
+            onClick={() => {
+              setDrawMode(false);
+              onSelectBasin(basin);
+            }}
             title={basin.description}
           >
             {basin.name}

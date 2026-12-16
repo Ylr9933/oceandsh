@@ -5,7 +5,11 @@ import { fileURLToPath } from 'node:url';
 import { Script } from 'node:vm';
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '..');
-const css = (await readFile(resolve(ROOT, 'client/styles/ocean.css'), 'utf8')).replaceAll('\r\n', '\n');
+const rawLeafletCss = (await readFile(resolve(ROOT, 'node_modules/leaflet/dist/leaflet.css'), 'utf8'))
+  .replaceAll('\r\n', '\n')
+  .replace(/background-image:\s*url\([^)]+\);?/g, '');
+const oceanCss = (await readFile(resolve(ROOT, 'client/styles/ocean.css'), 'utf8')).replaceAll('\r\n', '\n');
+const css = `${rawLeafletCss}\n${oceanCss}`;
 
 const result = await build({
   entryPoints: [resolve(ROOT, 'client/entry.tsx')],

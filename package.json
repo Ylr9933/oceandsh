@@ -68,9 +68,11 @@
     "install:plugin": "node scripts/install.mjs"
   },
   "devDependencies": {
+    "@types/leaflet": "^1.9.23",
     "@types/react": "^19.0.3",
     "@types/react-dom": "^19.0.2",
     "esbuild": "^0.25.5",
+    "leaflet": "^1.9.4",
     "lucide-react": "^0.468.0",
     "react": "^19.0.0",
     "react-dom": "^19.0.0",
