@@ -34,7 +34,7 @@ const STUDIO_TAB_KIND = 'ocean-studio';
 
 function StudioTabTitle({ useTabInfo }: any) {
   const info = useTabInfo?.();
-  const title = info?.tab?.title || 'Ocean Studio';
+  const title = info?.tab?.title || 'Ocean';
   return (
     <span style={{ display: 'inline-flex', alignItems: 'center', gap: 5 }}>
       <OceanWaveIcon size={13} />
@@ -98,11 +98,11 @@ export function apply(ctx: any) {
       kind: STUDIO_TAB_KIND,
       priority: 'extension',
       keepMounted: true,
-      title: () => 'Ocean Studio',
+      title: () => 'Ocean',
       guide: [{
         id: 'studio',
         order: 12,
-        title: () => 'Ocean Studio',
+        title: () => 'Ocean',
         description: () => 'CF/NetCDF explorer, cmocean plots, Argo TEOS-10, QARTOD QC, MHW & OceanGraph',
         icon: OceanWaveIcon,
       }],
