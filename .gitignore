@@ -1,0 +1,15 @@
+.local/
+.venv/
+node_modules/
+artifacts/
+build/
+dist/
+__pycache__/
+.pytest_cache/
+.ruff_cache/
+*.egg-info/
+*.tgz
+.env
+*.nc
+!tests/fixtures/*.nc
+client/dist/*.map
