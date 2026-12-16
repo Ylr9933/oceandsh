@@ -1,0 +1,79 @@
+{
+  "name": "oceandsh",
+  "version": "0.2.0",
+  "description": "Companion Ocean Studio, CF/NetCDF diagnostics, TEOS-10 Argo analysis, QARTOD QC, ocean extremes, forecast evaluation and OceanGraph bridge for DeepSeek Harness",
+  "type": "module",
+  "license": "MIT",
+  "keywords": [
+    "dsh-plugin",
+    "deepseek-harness",
+    "oceanography",
+    "netcdf",
+    "argo",
+    "teos-10",
+    "qartod",
+    "oceangraph"
+  ],
+  "main": "./src/index.js",
+  "exports": {
+    ".": "./src/index.js",
+    "./client": "./client/dist/panel.js",
+    "./icon": "./assets/icon.svg",
+    "./locale/*.json": "./locale/*.json",
+    "./package.json": "./package.json"
+  },
+  "files": [
+    "src",
+    "client/dist",
+    "assets",
+    "locale",
+    "python/oceandsh/**/*.py",
+    "pyproject.toml",
+    "cordis.patch.yml",
+    "scripts",
+    "docs",
+    "README.md",
+    "LICENSE"
+  ],
+  "engines": {
+    "node": "^24.22.3 || >=26.13.1",
+    "dsh": "^0.3.0-rc.3"
+  },
+  "dsh": {
+    "bundle": {
+      "patch": "./cordis.patch.yml"
+    },
+    "client": {
+      "platform": "web",
+      "immediately": true,
+      "inject": [
+        "@deepseek-ai/dsh-client-connection",
+        "@deepseek-ai/dsh-client-ui-theme",
+        "@deepseek-ai/dsh-client-ui-sidebar-right",
+        "@deepseek-ai/dsh-client-ui-conversation",
+        "@deepseek-ai/dsh-client-ui-tool",
+        "@deepseek-ai/dsh-client-ui-session-panel",
+        "@deepseek-ai/dsh-client-ui-layout",
+        "@deepseek-ai/dsh-client-ui-workspace"
+      ]
+    }
+  },
+  "scripts": {
+    "setup": "node scripts/setup.mjs",
+    "build": "node scripts/build.mjs",
+    "typecheck": "tsc -p client/tsconfig.json --noEmit",
+    "check:english": "node scripts/verify-english.mjs",
+    "test": "node --test tests/js/*.test.js",
+    "test:py": "node scripts/run-pytest.mjs",
+    "install:plugin": "node scripts/install.mjs"
+  },
+  "devDependencies": {
+    "@types/react": "^19.0.3",
+    "@types/react-dom": "^19.0.2",
+    "esbuild": "^0.25.5",
+    "lucide-react": "^0.468.0",
+    "react": "^19.0.0",
+    "react-dom": "^19.0.0",
+    "typescript": "^5.7.3"
+  }
+}

@@ -1,0 +1,7 @@
+{
+  "plugin": {
+    "name": "OceanDSH",
+    "studioTitle": "Ocean Studio",
+    "tagline": "Companion oceanography workbench for DeepSeek Harness"
+  }
+}
