@@ -456,7 +456,7 @@ body[data-ds-dark-theme] .ocean-tool-card {
 .ocean-figure-viewport {
   background: #ffffff;
   display: flex;
-  align-items: center;
+  align-items: flex-start;
   justify-content: center;
   max-height: 320px;
   overflow: auto;
@@ -468,6 +468,12 @@ body[data-ds-dark-theme] .ocean-tool-card {
   height: auto;
   display: block;
   border-radius: 4px;
+}
+
+.ocean-figure-viewport img.is-fit {
+  max-height: 300px;
+  width: auto;
+  object-fit: contain;
 }
 
 .ocean-figure-bar {
