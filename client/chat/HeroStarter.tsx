@@ -1,5 +1,5 @@
 import { focusAgentChat, openStudioTab } from '../api/client';
-import { OceanWaveIcon } from '../components/Icons';
+import { DolphinIcon } from '../components/Icons';
 import { t, useLocale } from '../i18n';
 
 export function HeroStarter({ ctx, sessionId }: { ctx: any; sessionId?: string }) {
@@ -17,7 +17,7 @@ export function HeroStarter({ ctx, sessionId }: { ctx: any; sessionId?: string }
       onClick={launch}
       title={t('hero.title', undefined, locale)}
     >
-      <OceanWaveIcon size={14} />
+      <DolphinIcon size={14} />
       <span>{t('brand.researchBtn', undefined, locale)}</span>
     </button>
   );

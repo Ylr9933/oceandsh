@@ -1,6 +1,7 @@
 import { useState } from 'react';
 import { BarChart3, CheckCircle2, Code2, ExternalLink, FileText, MessageSquare, Pin } from 'lucide-react';
 import { sendToAgent } from '../api/client';
+import { LogbookIcon, OceanHorizonMotif } from '../components/Icons';
 import { t, useLocale } from '../i18n';
 import { executeStudioAction, showToast, StudioState, togglePinRun } from '../state/studioStore';
 import { formatToolTitle } from '../utils/formatters';
@@ -49,7 +50,7 @@ export function ReportsView({ state, ctx }: { state: StudioState; ctx: any }) {
     <div style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>
       <div className="oc-card">
         <div className="oc-card-h">
-          <span className="ocean-card-title"><FileText size={14} /> <span className="oc-heading-mark">{t('reports.title', undefined, locale)}</span></span>
+          <span className="ocean-card-title"><LogbookIcon size={14} /> <span className="oc-heading-mark">{t('reports.title', undefined, locale)}</span></span>
           <span className="ocean-pill ocean-pill-sun">
             {pinnedRuns.length > 0
               ? t('reports.pinnedCount', { n: pinnedRuns.length }, locale)
@@ -141,6 +142,7 @@ export function ReportsView({ state, ctx }: { state: StudioState; ctx: any }) {
         <div className="oc-card-b">
           {scientificRuns.length === 0 ? (
             <div className="oc-empty">
+              <OceanHorizonMotif />
               <h4>{t('reports.emptyTitle', undefined, locale)}</h4>
               <p>{t('reports.emptyDesc', undefined, locale)}</p>
             </div>

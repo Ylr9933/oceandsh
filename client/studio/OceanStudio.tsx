@@ -1,7 +1,7 @@
 import { useEffect, useState, useSyncExternalStore } from 'react';
-import { Compass, Database, FileText, LineChart, MessageSquare, Search } from 'lucide-react';
+import { MessageSquare, Search } from 'lucide-react';
 import { focusAgentChat } from '../api/client';
-import { OceanWaveIcon } from '../components/Icons';
+import { DolphinIcon, FishIcon, LogbookIcon, NauticalCompassIcon, SeagullIcon } from '../components/Icons';
 import { OceanPalette } from '../components/OceanPalette';
 import { t, toggleLocale, useLocale } from '../i18n';
 import {
@@ -94,10 +94,10 @@ export function OceanStudio({ ctx, useTabInfo, useSessions, useWorkspaces, sessi
   const kbdShortcut = isMac ? '⌘K' : 'Ctrl+K';
 
   const tabs: { id: 'atlas' | 'explore' | 'data' | 'brief'; targetTab: StudioTabId; label: string; icon: any }[] = [
-    { id: 'atlas', targetTab: 'observatory', label: t('tab.atlas', undefined, locale), icon: Compass },
-    { id: 'explore', targetTab: 'analysis', label: t('tab.explore', undefined, locale), icon: LineChart },
-    { id: 'data', targetTab: 'data', label: t('tab.data', undefined, locale), icon: Database },
-    { id: 'brief', targetTab: 'reports', label: t('tab.brief', undefined, locale), icon: FileText },
+    { id: 'atlas', targetTab: 'observatory', label: t('tab.atlas', undefined, locale), icon: NauticalCompassIcon },
+    { id: 'explore', targetTab: 'analysis', label: t('tab.explore', undefined, locale), icon: SeagullIcon },
+    { id: 'data', targetTab: 'data', label: t('tab.data', undefined, locale), icon: FishIcon },
+    { id: 'brief', targetTab: 'reports', label: t('tab.brief', undefined, locale), icon: LogbookIcon },
   ];
 
   const briefLenses: { id: 'dossier' | 'code' | 'oceangraph' | 'reproduce'; label: string }[] = [
@@ -111,7 +111,7 @@ export function OceanStudio({ ctx, useTabInfo, useSessions, useWorkspaces, sessi
     <div className="ocean-studio" data-oceandsh-studio="true">
       <header className="ocean-studio-topbar">
         <div className="ocean-brand">
-          <span className="ocean-brand-mark"><OceanWaveIcon size={15} /></span>
+          <span className="ocean-brand-mark"><DolphinIcon size={16} /></span>
           <div className="ocean-crumbs">
             <span className="ocean-crumbs-root">{t('brand.studio', undefined, locale)}</span>
             {activeFileName && (

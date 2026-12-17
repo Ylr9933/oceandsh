@@ -184,25 +184,25 @@ def build_report(params: dict[str, Any], cwd: str | Path | None = None) -> dict[
 <meta charset="utf-8"/>
 <title>{html.escape(title)}</title>
 <style>
-  body {{ font-family: "Avenir Next Rounded", "Nunito", "PingFang SC", "Microsoft YaHei UI", -apple-system, sans-serif; color: #14284b; background-color: #fff9ee; background-image: radial-gradient(rgba(20, 40, 75, 0.1) 1.3px, transparent 1.3px); background-size: 24px 24px; margin: 0; padding: 32px; line-height: 1.58; }}
+  body {{ font-family: "Avenir Next Rounded", "Nunito", "PingFang SC", "Microsoft YaHei UI", -apple-system, sans-serif; color: #0b334f; background-color: #f2f9fb; background-image: radial-gradient(rgba(11, 51, 79, 0.11) 1.3px, transparent 1.3px); background-size: 24px 24px; margin: 0; padding: 32px; line-height: 1.58; }}
   .wrap {{ max-width: 980px; margin: 0 auto; }}
-  header {{ background: #ffffff; border: 2px solid #14284b; border-radius: 18px; box-shadow: 4px 4px 0 #14284b; padding: 20px 24px; margin-bottom: 22px; }}
-  h1 {{ margin: 0 0 8px; font-size: 24px; color: #14284b; }}
-  .meta {{ font-size: 13px; color: #4f6282; }}
-  .card {{ background: #FFFFFF; border: 2px solid #14284b; border-radius: 16px; box-shadow: 3px 3px 0 #14284b; padding: 20px; margin-bottom: 20px; }}
+  header {{ background: #ffffff; border: 2px solid #0b334f; border-radius: 18px; box-shadow: 4px 4px 0 #0b334f; padding: 20px 24px; margin-bottom: 22px; }}
+  h1 {{ margin: 0 0 8px; font-size: 24px; color: #0b334f; }}
+  .meta {{ font-size: 13px; color: #3a607a; }}
+  .card {{ background: #ffffff; border: 2px solid #0b334f; border-radius: 16px; box-shadow: 3px 3px 0 #0b334f; padding: 20px; margin-bottom: 20px; }}
   .card h2 {{ margin: 0 0 12px; font-size: 17px; display: flex; justify-content: space-between; align-items: center; }}
-  .card h2 span {{ font-size: 12px; font-family: monospace; color: #4f6282; font-weight: normal; background: #dcebff; padding: 2px 8px; border-radius: 999px; border: 1.2px solid #14284b; }}
+  .card h2 span {{ font-size: 12px; font-family: monospace; color: #0b334f; font-weight: normal; background: #d5f0fa; padding: 2px 8px; border-radius: 999px; border: 1.2px solid #0b334f; }}
   table {{ width: 100%; border-collapse: collapse; font-size: 13px; margin-bottom: 14px; }}
-  td {{ border-bottom: 1px solid #d9e2f1; padding: 6px 8px; vertical-align: top; }}
-  td:first-child {{ width: 32%; color: #4f6282; font-weight: 600; }}
+  td {{ border-bottom: 1px solid #cce3ec; padding: 6px 8px; vertical-align: top; }}
+  td:first-child {{ width: 32%; color: #3a607a; font-weight: 600; }}
   figure {{ margin: 14px 0 0; }}
-  figure img {{ max-width: 100%; border-radius: 10px; border: 1.5px solid #14284b; }}
-  figcaption {{ font-size: 12px; color: #4f6282; margin-top: 4px; }}
-  .caveats {{ margin-top: 12px; padding: 10px 12px; background: #ffe3d6; border: 1.5px solid #14284b; border-radius: 10px; font-size: 13px; color: #14284b; }}
+  figure img {{ max-width: 100%; border-radius: 10px; border: 1.5px solid #0b334f; }}
+  figcaption {{ font-size: 12px; color: #3a607a; margin-top: 4px; }}
+  .caveats {{ margin-top: 12px; padding: 10px 12px; background: #ffe1d6; border: 1.5px solid #0b334f; border-radius: 10px; font-size: 13px; color: #0b334f; }}
   .caveats p {{ margin: 2px 0; }}
-  .code-block {{ border: 1.5px solid #14284b; border-radius: 12px; overflow: hidden; margin-top: 10px; }}
-  .code-head {{ display: flex; justify-content: space-between; align-items: center; padding: 6px 12px; background: #dcebff; border-bottom: 1.5px solid #14284b; font-size: 12px; font-weight: 700; }}
-  .badge {{ background: #ffc94d; border: 1px solid #14284b; border-radius: 999px; padding: 1px 8px; font-size: 11px; font-family: monospace; }}
+  .code-block {{ border: 1.5px solid #0b334f; border-radius: 12px; overflow: hidden; margin-top: 10px; }}
+  .code-head {{ display: flex; justify-content: space-between; align-items: center; padding: 6px 12px; background: #d5f0fa; border-bottom: 1.5px solid #0b334f; font-size: 12px; font-weight: 700; }}
+  .badge {{ background: #7fe0d8; border: 1px solid #0b334f; border-radius: 999px; padding: 1px 8px; font-size: 11px; font-family: monospace; }}
   pre {{ margin: 0; padding: 12px 14px; background: #0f172a; color: #e2e8f0; overflow-x: auto; font-size: 12px; line-height: 1.5; }}
 </style>
 </head>
