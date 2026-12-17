@@ -25,6 +25,7 @@ const OCEAN_TOOLS = [
   'ocean_events',
   'ocean_evaluate',
   'ocean_code',
+  'ocean_run_code',
   'ocean_reproduce',
   'ocean_report',
   'ocean_graph',

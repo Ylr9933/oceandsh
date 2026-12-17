@@ -18,7 +18,7 @@ from .science.evaluation import evaluate_forecasts
 from .science.extremes import detect_extremes
 from .science.qc import run_quality_control
 from .science.statistics import compute_summary
-from .workflows.codegen import generate_code
+from .workflows.codegen import generate_code, run_and_debug_code
 from .workflows.oceangraph import oceangraph_bridge
 from .workflows.report import build_report
 from .workflows.reproduction import run_reproduction
@@ -82,6 +82,7 @@ ACTION_MAP: dict[str, Callable[[dict[str, Any], str | Path | None], dict[str, An
     "events": detect_extremes,
     "evaluate": evaluate_forecasts,
     "code": generate_code,
+    "run_code": run_and_debug_code,
     "reproduce": run_reproduction,
     "report": build_report,
     "oceangraph": oceangraph_bridge,

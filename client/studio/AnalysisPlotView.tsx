@@ -1,10 +1,9 @@
 import { useEffect, useMemo, useState } from 'react';
-import { Compass, Flame, Layers, LineChart, MessageSquare, Play, Radar, ShieldCheck, Waves } from 'lucide-react';
+import { Compass, Flame, Layers, LineChart, MessageSquare, Minus, Play, Plus, Radar, ShieldCheck, Waves } from 'lucide-react';
 import { sendToAgent } from '../api/client';
 import { FigureStage } from '../components/FigureStage';
 import { MetricStrip } from '../components/MetricStrip';
-import { OceanSelect, OceanSelectOption } from '../components/OceanSelect';
-import { formatHeaderBadge, formatVarCountChip, t, useLocale } from '../i18n';
+import { formatHeaderBadge, t, useLocale } from '../i18n';
 import {
   executeStudioAction,
   patchStudio,
@@ -34,7 +33,7 @@ const CMAP_DEFS: { id: string; key: 'explore.cmap.auto' | 'explore.cmap.thermal'
 ];
 
 function fileNameOnly(p?: string): string {
-  if (!p) return 'active dataset';
+  if (!p) return 'active_dataset.nc';
   return p.split(/[\\/]/).pop() || p;
 }
 
@@ -77,22 +76,25 @@ export function AnalysisPlotView({ state, ctx }: AnalysisPlotViewProps) {
 
   // ---- Quality (QARTOD) state ----
   const [qcVar, setQcVar] = useState('');
+  const [qcPreset, setQcPreset] = useState<'default' | 'tropical' | 'polar' | 'current' | 'custom'>('default');
   const [qcLower, setQcLower] = useState('-2.5');
   const [qcUpper, setQcUpper] = useState('40.0');
 
   // ---- Argo TEOS-10 state ----
   const [argoPath, setArgoPath] = useState('');
-  const [argoIdx, setArgoIdx] = useState('0');
-  const [argoRefP, setArgoRefP] = useState('10');
-  const [argoDelta, setArgoDelta] = useState('0.03');
+  const [argoIdx, setArgoIdx] = useState(0);
+  const [argoScheme, setArgoScheme] = useState<'deboyer' | 'shallow' | 'canonical'>('deboyer');
+  const [argoRefP, setArgoRefP] = useState(10);
+  const [argoDelta, setArgoDelta] = useState(0.03);
   const [allowRawArgo, setAllowRawArgo] = useState(false);
   const [showTsFigure, setShowTsFigure] = useState(false);
 
-  // ---- Extremes state ----
+  // ---- Extremes & SST Anomaly state ----
   const [extremesPath, setExtremesPath] = useState('');
-  const [eventMode, setEventMode] = useState<'mhw' | 'mcs' | 'hypoxia' | 'threshold'>('mhw');
+  const [eventMode, setEventMode] = useState<'mhw' | 'mcs' | 'hypoxia' | 'sst_anomaly'>('mhw');
   const [eventVar, setEventVar] = useState('');
-  const [hypoxiaThresh, setHypoxiaThresh] = useState('2.0');
+  const [hypoxiaThresh, setHypoxiaThresh] = useState(2.0);
+  const [sigmaThresh, setSigmaThresh] = useState(1.5);
 
   // ---- Forecast Skill state ----
   const [evalPath, setEvalPath] = useState('');
@@ -117,11 +119,13 @@ export function AnalysisPlotView({ state, ctx }: AnalysisPlotViewProps) {
   const transectLen = Math.max(1, Number((sectionAxis === 'lon' ? dims[latDimName] : dims[lonDimName]) || 1));
   const safeSliceIndex = Math.min(sliceIndex, Math.max(0, transectLen - 1));
 
-  // Synchronize plot & QARTOD variable selections when active dataset changes
+  // Sync plot & QARTOD variables when active dataset or requested activeVariable changes
   const varSig = vars.map((v: any) => v.name).join(',');
   useEffect(() => {
     if (vars.length === 0) return;
-    if (!plotVar || !vars.some((v: any) => v.name === plotVar)) {
+    if (state.activeVariable && vars.some((v: any) => v.name === state.activeVariable)) {
+      setPlotVar(state.activeVariable);
+    } else if (!plotVar || !vars.some((v: any) => v.name === plotVar)) {
       setPlotVar(vars[0].name);
     }
     const foundU = vars.find((v: any) => /^(u|uo|u_surf|eastward_sea_water_velocity)$/i.test(v.name));
@@ -132,14 +136,15 @@ export function AnalysisPlotView({ state, ctx }: AnalysisPlotViewProps) {
     if (bgVar === '__none__' && foundBg) setBgVar(foundBg.name);
 
     if (!qcVar || !vars.some((v: any) => v.name === qcVar)) {
-      const next = vars[0];
+      const next = vars.find((v: any) => v.name === state.activeVariable) || vars[0];
       setQcVar(next.name);
       const [lo, hi] = getDefaultQartodBounds(next.name, next.units);
       setQcLower(lo);
       setQcUpper(hi);
+      setQcPreset('default');
     }
   // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [state.activePath, varSig]);
+  }, [state.activePath, varSig, state.activeVariable]);
 
   useEffect(() => {
     if (plotKind === 'section' && !hasDepthForVar && varWithDepth) {
@@ -148,7 +153,7 @@ export function AnalysisPlotView({ state, ctx }: AnalysisPlotViewProps) {
   // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [plotKind, vertName, varSig]);
 
-  // ---- Real dataset capability matching (NO fake hardcoded defaults!) ----
+  // ---- Real dataset capability matching ----
   const argoDatasets = useMemo(
     () => state.datasets.filter(d => d.header?.kind === 'argo'),
     [state.datasets],
@@ -166,20 +171,26 @@ export function AnalysisPlotView({ state, ctx }: AnalysisPlotViewProps) {
   );
   useEffect(() => {
     setAllowRawArgo(false);
+    setArgoIdx(0);
   }, [argoTargetDs?.path]);
 
-  // Extremes target dataset & dynamic variable choices
+  // Extremes target dataset & dynamic variable choices (exclude Argo vertical profiles when spatial/series files exist)
+  const extremesDatasets = useMemo(() => {
+    const nonArgo = state.datasets.filter(d => d.header?.kind !== 'argo' && d.kind !== 'argo');
+    return nonArgo.length > 0 ? nonArgo : state.datasets;
+  }, [state.datasets]);
+
   const extremesTargetDs = useMemo(() => {
-    if (extremesPath && state.datasets.some(d => d.path === extremesPath)) {
-      return state.datasets.find(d => d.path === extremesPath) || null;
+    if (extremesPath && extremesDatasets.some(d => d.path === extremesPath)) {
+      return extremesDatasets.find(d => d.path === extremesPath) || null;
     }
     return (
-      state.datasets.find(d => d.header?.kind === 'timeseries')
-      || state.datasets.find(d => d.path === state.activePath)
-      || state.datasets[0]
+      extremesDatasets.find(d => d.header?.kind === 'timeseries')
+      || extremesDatasets.find(d => d.path === state.activePath)
+      || extremesDatasets[0]
       || null
     );
-  }, [extremesPath, state.datasets, state.activePath]);
+  }, [extremesPath, extremesDatasets, state.activePath]);
 
   const extremesVars = useMemo(
     () => headerVarsFor(extremesTargetDs, extremesTargetDs?.path === state.activePath ? vars : []),
@@ -200,17 +211,21 @@ export function AnalysisPlotView({ state, ctx }: AnalysisPlotViewProps) {
   }, [extremesTargetDs?.path, extremesVarSig, eventMode]);
 
   // Forecast skill target dataset & dynamic obs/models/clim/weight options
+  const compatibleEvalDatasets = useMemo(
+    () => state.datasets.filter(d => (d.header?.variables?.length || 0) >= 2 && d.header?.kind !== 'argo'),
+    [state.datasets],
+  );
   const evalTargetDs = useMemo(() => {
-    if (evalPath && state.datasets.some(d => d.path === evalPath)) {
-      return state.datasets.find(d => d.path === evalPath) || null;
+    if (evalPath && compatibleEvalDatasets.some(d => d.path === evalPath)) {
+      return compatibleEvalDatasets.find(d => d.path === evalPath) || null;
     }
     return (
-      state.datasets.find(d => d.header?.kind === 'hindcast')
-      || state.datasets.find(d => d.path === state.activePath && (d.header?.variables?.length || 0) >= 2)
-      || state.datasets.find(d => (d.header?.variables?.length || 0) >= 2)
+      compatibleEvalDatasets.find(d => d.header?.kind === 'hindcast')
+      || compatibleEvalDatasets.find(d => d.path === state.activePath)
+      || compatibleEvalDatasets[0]
       || null
     );
-  }, [evalPath, state.datasets, state.activePath]);
+  }, [evalPath, compatibleEvalDatasets, state.activePath]);
 
   const evalVars = useMemo(
     () => headerVarsFor(evalTargetDs, evalTargetDs?.path === state.activePath ? vars : []),
@@ -241,78 +256,13 @@ export function AnalysisPlotView({ state, ctx }: AnalysisPlotViewProps) {
   // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [evalTargetDs?.path, evalVarSig]);
 
-  // ---- Combobox Option Lists ----
-  const datasetOptions: OceanSelectOption[] = useMemo(() => (
-    state.datasets.map(d => ({
-      value: d.path,
-      label: d.name,
-      meta: `${formatHeaderBadge(d.header, d.kind, locale)} · ${(d.bytes / 1024).toFixed(1)} KB`,
-      badge: d.header?.variables?.length ? formatVarCountChip(d.header.variables.length, locale) : undefined,
-      badgeTone: d.header?.kind === 'argo' ? 'ok' : d.header?.kind === 'hindcast' ? 'accent' : 'muted',
-    }))
-  ), [state.datasets, locale]);
-
-  const activeVarOptions: OceanSelectOption[] = useMemo(() => (
-    vars.map((v: any) => ({
-      value: v.name,
-      label: v.name,
-      meta: `${(v.dims || []).join(' × ')}${v.units ? ` · ${formatUnits(v.units)}` : ''}`,
-    }))
-  ), [vars]);
-
-  const argoDatasetOptions: OceanSelectOption[] = useMemo(() => (
-    state.datasets.map(d => {
-      const isArgo = d.header?.kind === 'argo';
-      return {
-        value: d.path,
-        label: d.name,
-        group: isArgo ? t('argo.groupProfiles', undefined, locale) : t('argo.groupOther', undefined, locale),
-        meta: formatHeaderBadge(d.header, d.kind, locale),
-        badge: isArgo
-          ? (d.header?.has_argo_adjusted ? t('argo.badgeAdjusted', undefined, locale) : t('argo.badgeRealtime', undefined, locale))
-          : t('argo.badgeOther', undefined, locale),
-        badgeTone: isArgo ? (d.header?.has_argo_adjusted ? 'ok' : 'warn') : 'muted',
-        disabled: !isArgo,
-        reason: !isArgo ? t('argo.notArgoReason', undefined, locale) : undefined,
-      };
-    })
-  ), [state.datasets, locale]);
-
-  const extremesVarOptions: OceanSelectOption[] = useMemo(() => (
-    extremesVars.map(v => ({
-      value: v.name,
-      label: v.name,
-      meta: `${(v.dims || []).join(' × ')}${v.units ? ` · ${v.units}` : ''}`,
-    }))
-  ), [extremesVars]);
-
-  const evalDatasetOptions: OceanSelectOption[] = useMemo(() => (
-    state.datasets.map(d => {
-      const nVars = d.header?.variables?.length || 0;
-      const compatible = nVars >= 2 && d.header?.kind !== 'argo';
-      return {
-        value: d.path,
-        label: d.name,
-        meta: `${formatHeaderBadge(d.header, d.kind, locale)} · ${formatVarCountChip(nVars, locale)}`,
-        badge: d.header?.kind === 'hindcast'
-          ? t('skill.badgeHindcast', undefined, locale)
-          : compatible
-            ? t('skill.badgeMulti', undefined, locale)
-            : t('skill.badgeSingle', undefined, locale),
-        badgeTone: d.header?.kind === 'hindcast' ? 'ok' : compatible ? 'accent' : 'muted',
-        disabled: !compatible,
-        reason: !compatible ? t('skill.needTwoVars', undefined, locale) : undefined,
-      };
-    })
-  ), [state.datasets, locale]);
-
   const plotRes = state.lastResults.plot;
   const qcRes = state.lastResults.quality;
   const argoRes = state.lastResults.argo;
   const eventsRes = state.lastResults.events;
   const evalRes = state.lastResults.evaluate;
 
-  // Strict per-lens figure, PDF, caption, and runId isolation (zero cross-tab pin/figure leakage)
+  // Strict per-lens figure, PDF, caption, and runId isolation
   const currentImg = (() => {
     if (sub === 'plots') return plotRes?.artifact_urls?.figure_png || '';
     if (sub === 'quality') return qcRes?.artifact_urls?.figure_png || '';
@@ -352,7 +302,12 @@ export function AnalysisPlotView({ state, ctx }: AnalysisPlotViewProps) {
       : t('explore.captionPlot', { subj: plotRes?.summary?.variable || activeVar }, locale);
     if (sub === 'quality') return t('explore.captionQartod', { subj: qcRes?.summary?.variable || qcVar }, locale);
     if (sub === 'argo') return showTsFigure ? t('explore.captionArgoTs', undefined, locale) : t('explore.captionArgo4Panel', undefined, locale);
-    if (sub === 'extremes') return t('explore.captionExtremes', { subj: eventsRes?.summary?.variable || eventVar }, locale);
+    if (sub === 'extremes') {
+      const m = eventsRes?.summary?.mode || eventMode;
+      return m === 'sst_anomaly'
+        ? t('explore.captionAnomaly', { subj: eventsRes?.summary?.variable || eventVar }, locale)
+        : t('explore.captionExtremes', { subj: eventsRes?.summary?.variable || eventVar }, locale);
+    }
     if (sub === 'evaluate') return evalRes?.summary?.best_rmse_model
       ? t('explore.captionSkillBest', { best: evalRes.summary.best_rmse_model }, locale)
       : t('explore.captionSkill', undefined, locale);
@@ -370,6 +325,40 @@ export function AnalysisPlotView({ state, ctx }: AnalysisPlotViewProps) {
     const [lo, hi] = getDefaultQartodBounds(nextVar, vMeta?.units);
     setQcLower(lo);
     setQcUpper(hi);
+    setQcPreset('default');
+  }
+
+  function applyQcPreset(preset: 'default' | 'tropical' | 'polar' | 'current' | 'custom') {
+    setQcPreset(preset);
+    if (preset === 'default') {
+      const vMeta = vars.find((v: any) => v.name === (qcVar || vars[0]?.name));
+      const [lo, hi] = getDefaultQartodBounds(qcVar || vars[0]?.name || 'sst', vMeta?.units);
+      setQcLower(lo);
+      setQcUpper(hi);
+    } else if (preset === 'tropical') {
+      setQcLower('15.0');
+      setQcUpper('36.0');
+    } else if (preset === 'polar') {
+      setQcLower('-2.2');
+      setQcUpper('15.0');
+    } else if (preset === 'current') {
+      setQcLower('-5.0');
+      setQcUpper('5.0');
+    }
+  }
+
+  function applyArgoScheme(scheme: 'deboyer' | 'shallow' | 'canonical') {
+    setArgoScheme(scheme);
+    if (scheme === 'deboyer') {
+      setArgoRefP(10);
+      setArgoDelta(0.03);
+    } else if (scheme === 'shallow') {
+      setArgoRefP(5);
+      setArgoDelta(0.02);
+    } else {
+      setArgoRefP(10);
+      setArgoDelta(0.125);
+    }
   }
 
   function toggleModelVar(name: string) {
@@ -386,11 +375,13 @@ export function AnalysisPlotView({ state, ctx }: AnalysisPlotViewProps) {
   }
 
   const evalSelectableModels = evalVars.filter(v => v.name !== obsVar && v.name !== climVar && v.name !== weightVar);
+  const climCandidates = evalVars.filter(v => v.name !== obsVar && v.name !== weightVar && /clim/i.test(v.name));
+  const weightCandidates = evalVars.filter(v => /area|weight/i.test(v.name));
 
   return (
     <div style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>
-      {/* 5-Lens Segmented Science Switcher — stays anchored at top regardless of figure */}
-      <div className="ocean-segmented" role="group" aria-label={t('explore.lensesAria', undefined, locale)} style={{ overflowX: 'auto' }}>
+      {/* 5-Lens Segmented Science Switcher */}
+      <div className="ocean-segmented" role="group" aria-label={t('explore.lensesAria', undefined, locale)}>
         <button type="button" aria-pressed={sub === 'plots'} onClick={() => patchStudio({ activeSubLab: 'plots' })}>
           <LineChart size={12} /> {t('explore.lensPlots', undefined, locale)}
         </button>
@@ -425,12 +416,12 @@ export function AnalysisPlotView({ state, ctx }: AnalysisPlotViewProps) {
         />
       )}
 
-      {/* ---- Lens 1: Fields & 4D ---- */}
+      {/* ---- Lens 1: Fields & 4D (ZERO dropdowns — visual mode tiles & variable chips) ---- */}
       {sub === 'plots' && (
         <div className="oc-card">
           <div className="oc-card-h">
-            <span className="ocean-card-title"><Layers size={14} /> {t('explore.plotsTitle', undefined, locale)}</span>
-            {state.activePath && <span className="oc-card-h-sub ocean-mono">{fileNameOnly(state.activePath)}</span>}
+            <span className="ocean-card-title"><Layers size={14} /> <span className="oc-heading-mark">{t('explore.plotsTitle', undefined, locale)}</span></span>
+            {state.activePath && <span className="ocean-pill ocean-pill-accent ocean-mono">{fileNameOnly(state.activePath)}</span>}
           </div>
           <div className="oc-card-b">
             {state.datasets.length === 0 ? (
@@ -448,87 +439,107 @@ export function AnalysisPlotView({ state, ctx }: AnalysisPlotViewProps) {
               </div>
             ) : (
               <>
-                <div className="ocean-row">
-                  <div className="ocean-field">
-                    <label>{t('explore.dataset', undefined, locale)}</label>
-                    <OceanSelect
-                      value={state.activePath}
-                      options={datasetOptions}
-                      placeholder={t('explore.chooseDataset', undefined, locale)}
-                      aria-label={t('explore.dataset', undefined, locale)}
-                      onValueChange={p => void selectActiveDataset(p)}
-                    />
-                  </div>
-                  <div className="ocean-field">
-                    <label>{t('explore.plotKind', undefined, locale)}</label>
-                    <OceanSelect
-                      searchable={false}
-                      value={plotKind}
-                      aria-label={t('explore.plotKind', undefined, locale)}
-                      options={[
-                        { value: 'map', label: t('explore.kindMap', undefined, locale), meta: t('explore.kindMapMeta', undefined, locale) },
-                        { value: 'currents', label: t('explore.kindCurrents', undefined, locale), meta: t('explore.kindCurrentsMeta', undefined, locale) },
-                        { value: 'section', label: t('explore.kindSection', undefined, locale), meta: t('explore.kindSectionMeta', undefined, locale) },
-                        { value: 'timeseries', label: t('explore.kindSeries', undefined, locale), meta: t('explore.kindSeriesMeta', undefined, locale) },
-                      ]}
-                      onValueChange={val => setPlotKind(val as any)}
-                    />
+                <div>
+                  <div className="oc-chip-label">{t('explore.modeGridLabel', undefined, locale)}</div>
+                  <div className="oc-tile-grid">
+                    {(
+                      [
+                        ['map', t('explore.kindMap', undefined, locale), t('explore.kindMapMeta', undefined, locale), ''],
+                        ['currents', t('explore.kindCurrents', undefined, locale), t('explore.kindCurrentsMeta', undefined, locale), 'tone-mint'],
+                        ['section', t('explore.kindSection', undefined, locale), t('explore.kindSectionMeta', undefined, locale), 'tone-lilac'],
+                        ['timeseries', t('explore.kindSeries', undefined, locale), t('explore.kindSeriesMeta', undefined, locale), 'tone-sun'],
+                      ] as const
+                    ).map(([kindId, title, desc, tone]) => (
+                      <button
+                        key={kindId}
+                        type="button"
+                        className={`oc-mode-tile ${tone} ${plotKind === kindId ? 'is-on' : ''}`}
+                        onClick={() => setPlotKind(kindId)}
+                      >
+                        <div className="oc-mode-tile-top"><span>{title}</span></div>
+                        <span className="oc-mode-tile-sub">{desc}</span>
+                      </button>
+                    ))}
                   </div>
                 </div>
 
                 {plotKind !== 'currents' ? (
-                  <div className="ocean-field">
-                    <label>{t('data.variable', undefined, locale)}</label>
-                    <OceanSelect
-                      value={activeVar}
-                      options={activeVarOptions}
-                      placeholder={t('explore.selectNumericVar', undefined, locale)}
-                      aria-label={t('data.variable', undefined, locale)}
-                      onValueChange={v => setPlotVar(v)}
-                    />
+                  <div>
+                    <div className="oc-chip-label">{t('explore.varChipsLabel', undefined, locale)}</div>
+                    <div className="oc-chip-group">
+                      {vars.map((v: any) => (
+                        <button
+                          key={v.name}
+                          type="button"
+                          className={`oc-chip ${activeVar === v.name ? 'is-on' : ''}`}
+                          onClick={() => setPlotVar(v.name)}
+                        >
+                          <span className="ocean-mono">{v.name}</span>
+                          {v.units && <span className="oc-chip-sub">{formatUnits(v.units)}</span>}
+                        </button>
+                      ))}
+                    </div>
                   </div>
                 ) : (
-                  <>
-                    <div className="ocean-row">
-                      <div className="ocean-field">
-                        <label>{t('explore.uVar', undefined, locale)}</label>
-                        <OceanSelect
-                          value={uVar}
-                          options={activeVarOptions}
-                          placeholder={t('explore.selectU', undefined, locale)}
-                          aria-label={t('explore.uVar', undefined, locale)}
-                          onValueChange={v => setUVar(v)}
-                        />
+                  <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
+                    <div className="ocean-grid-2">
+                      <div>
+                        <div className="oc-chip-label">{t('explore.uVar', undefined, locale)}</div>
+                        <div className="oc-chip-group">
+                          {vars.map((v: any) => (
+                            <button
+                              key={v.name}
+                              type="button"
+                              className={`oc-chip ${uVar === v.name ? 'is-on tone-mint' : ''}`}
+                              onClick={() => setUVar(v.name)}
+                            >
+                              <span className="ocean-mono">{v.name}</span>
+                            </button>
+                          ))}
+                        </div>
                       </div>
-                      <div className="ocean-field">
-                        <label>{t('explore.vVar', undefined, locale)}</label>
-                        <OceanSelect
-                          value={vVar}
-                          options={activeVarOptions}
-                          placeholder={t('explore.selectV', undefined, locale)}
-                          aria-label={t('explore.vVar', undefined, locale)}
-                          onValueChange={v => setVVar(v)}
-                        />
+                      <div>
+                        <div className="oc-chip-label">{t('explore.vVar', undefined, locale)}</div>
+                        <div className="oc-chip-group">
+                          {vars.map((v: any) => (
+                            <button
+                              key={v.name}
+                              type="button"
+                              className={`oc-chip ${vVar === v.name ? 'is-on tone-mint' : ''}`}
+                              onClick={() => setVVar(v.name)}
+                            >
+                              <span className="ocean-mono">{v.name}</span>
+                            </button>
+                          ))}
+                        </div>
                       </div>
-                      <div className="ocean-field">
-                        <label>{t('explore.bgVar', undefined, locale)}</label>
-                        <OceanSelect
-                          value={bgVar}
-                          options={[
-                            { value: '__none__', label: t('explore.bgAuto', undefined, locale), meta: t('explore.bgAutoMeta', undefined, locale) },
-                            ...activeVarOptions,
-                          ]}
-                          aria-label={t('explore.bgVar', undefined, locale)}
-                          onValueChange={v => setBgVar(v)}
-                        />
+                    </div>
+                    <div>
+                      <div className="oc-chip-label">{t('explore.bgVar', undefined, locale)}</div>
+                      <div className="oc-chip-group">
+                        <button
+                          type="button"
+                          className={`oc-chip ${bgVar === '__none__' ? 'is-on' : ''}`}
+                          onClick={() => setBgVar('__none__')}
+                        >
+                          {t('explore.bgAuto', undefined, locale)}
+                        </button>
+                        {vars.map((v: any) => (
+                          <button
+                            key={v.name}
+                            type="button"
+                            className={`oc-chip ${bgVar === v.name ? 'is-on' : ''}`}
+                            onClick={() => setBgVar(v.name)}
+                          >
+                            <span className="ocean-mono">{v.name}</span>
+                          </button>
+                        ))}
                       </div>
                     </div>
                     {(!uVar || !vVar) && vars.length > 0 && (
-                      <div className="ocean-warning-box">
-                        {t('explore.warnNeedUV', undefined, locale)}
-                      </div>
+                      <div className="ocean-warning-box">{t('explore.warnNeedUV', undefined, locale)}</div>
                     )}
-                  </>
+                  </div>
                 )}
 
                 {(timeSteps > 1 || showDepthSlider || plotKind === 'section') && (
@@ -565,16 +576,22 @@ export function AnalysisPlotView({ state, ctx }: AnalysisPlotViewProps) {
                       <>
                         <div className="ocean-field">
                           <label>{t('explore.transectAxis', undefined, locale)}</label>
-                          <OceanSelect
-                            searchable={false}
-                            value={sectionAxis}
-                            aria-label={t('explore.transectAxis', undefined, locale)}
-                            options={[
-                              { value: 'lon', label: t('explore.axisLon', undefined, locale) },
-                              { value: 'lat', label: t('explore.axisLat', undefined, locale) },
-                            ]}
-                            onValueChange={v => setSectionAxis(v as 'lon' | 'lat')}
-                          />
+                          <div className="oc-chip-group">
+                            <button
+                              type="button"
+                              className={`oc-chip ${sectionAxis === 'lon' ? 'is-on' : ''}`}
+                              onClick={() => setSectionAxis('lon')}
+                            >
+                              {t('explore.axisLon', undefined, locale)}
+                            </button>
+                            <button
+                              type="button"
+                              className={`oc-chip ${sectionAxis === 'lat' ? 'is-on' : ''}`}
+                              onClick={() => setSectionAxis('lat')}
+                            >
+                              {t('explore.axisLat', undefined, locale)}
+                            </button>
+                          </div>
                         </div>
                         <div className="ocean-field">
                           <label>
@@ -601,15 +618,11 @@ export function AnalysisPlotView({ state, ctx }: AnalysisPlotViewProps) {
                 )}
 
                 {plotKind === 'section' && !varWithDepth && vars.length > 0 && (
-                  <div className="ocean-warning-box">
-                    {t('explore.warnNoDepth', undefined, locale)}
-                  </div>
+                  <div className="ocean-warning-box">{t('explore.warnNoDepth', undefined, locale)}</div>
                 )}
 
                 <div>
-                  <div className="ocean-muted" style={{ fontSize: 11, fontWeight: 500, marginBottom: 5 }}>
-                    {t('explore.cmapTitle', undefined, locale)}
-                  </div>
+                  <div className="oc-chip-label">{t('explore.cmapTitle', undefined, locale)}</div>
                   <div className="ocean-cmap-grid" role="radiogroup" aria-label={t('explore.cmapTitle', undefined, locale)}>
                     {CMAP_DEFS.map(sw => {
                       const label = t(sw.key, undefined, locale);
@@ -630,10 +643,13 @@ export function AnalysisPlotView({ state, ctx }: AnalysisPlotViewProps) {
                 </div>
 
                 <div className="ocean-row" style={{ justifyContent: 'space-between' }}>
-                  <label style={{ display: 'inline-flex', alignItems: 'center', gap: 6, fontSize: 12, cursor: 'pointer' }}>
-                    <input type="checkbox" checked={contours} onChange={e => setContours(e.target.checked)} />
+                  <button
+                    type="button"
+                    className={`oc-chip ${contours ? 'is-on' : ''}`}
+                    onClick={() => setContours(c => !c)}
+                  >
                     {t('explore.drawIsolines', undefined, locale)}
-                  </label>
+                  </button>
                   <button
                     type="button"
                     className="ocean-btn ocean-btn-primary"
@@ -662,11 +678,11 @@ export function AnalysisPlotView({ state, ctx }: AnalysisPlotViewProps) {
         </div>
       )}
 
-      {/* ---- Lens 2: IOOS QARTOD Quality ---- */}
+      {/* ---- Lens 2: IOOS QARTOD Quality (Zero dropdowns, physical preset chips) ---- */}
       {sub === 'quality' && (
         <div className="oc-card">
           <div className="oc-card-h">
-            <span className="ocean-card-title"><ShieldCheck size={14} /> {t('qc.title', undefined, locale)}</span>
+            <span className="ocean-card-title"><ShieldCheck size={14} /> <span className="oc-heading-mark">{t('qc.title', undefined, locale)}</span></span>
             <span className="ocean-pill ocean-pill-ok">{t('qc.preserved', undefined, locale)}</span>
           </div>
           <div className="oc-card-b">
@@ -677,28 +693,23 @@ export function AnalysisPlotView({ state, ctx }: AnalysisPlotViewProps) {
               </div>
             ) : (
               <>
-                <div className="ocean-row">
-                  <div className="ocean-field">
-                    <label>{t('explore.dataset', undefined, locale)}</label>
-                    <OceanSelect
-                      value={state.activePath}
-                      options={datasetOptions}
-                      placeholder={t('explore.selectDataset', undefined, locale)}
-                      aria-label={t('explore.dataset', undefined, locale)}
-                      onValueChange={p => void selectActiveDataset(p)}
-                    />
-                  </div>
-                  <div className="ocean-field">
-                    <label>{t('data.variable', undefined, locale)}</label>
-                    <OceanSelect
-                      value={qcVar || vars[0]?.name || ''}
-                      options={activeVarOptions}
-                      placeholder={t('explore.selectVariable', undefined, locale)}
-                      aria-label={t('data.variable', undefined, locale)}
-                      onValueChange={handleSelectQcVar}
-                    />
+                <div>
+                  <div className="oc-chip-label">{t('data.variable', undefined, locale)}</div>
+                  <div className="oc-chip-group">
+                    {vars.map((v: any) => (
+                      <button
+                        key={v.name}
+                        type="button"
+                        className={`oc-chip ${(qcVar || vars[0]?.name) === v.name ? 'is-on' : ''}`}
+                        onClick={() => handleSelectQcVar(v.name)}
+                      >
+                        <span className="ocean-mono">{v.name}</span>
+                        {v.units && <span className="oc-chip-sub">{formatUnits(v.units)}</span>}
+                      </button>
+                    ))}
                   </div>
                 </div>
+
                 {(timeSteps > 1 || (vertName && depthLevels > 1 && vars.find((v: any) => v.name === (qcVar || vars[0]?.name))?.dims?.includes(vertName))) && (
                   <div className="ocean-row">
                     {timeSteps > 1 && (
@@ -731,25 +742,48 @@ export function AnalysisPlotView({ state, ctx }: AnalysisPlotViewProps) {
                     )}
                   </div>
                 )}
-                <div className="ocean-row-end">
-                  <div className="ocean-field">
-                    <label>
-                      {t('qc.lowerBound', undefined, locale)}
-                      {vars.find((v: any) => v.name === (qcVar || vars[0]?.name))?.units
-                        ? ` (${formatUnits(vars.find((v: any) => v.name === (qcVar || vars[0]?.name)).units)})`
-                        : ''}
-                    </label>
-                    <input className="ocean-input" value={qcLower} onChange={e => setQcLower(e.target.value)} />
+
+                <div>
+                  <div className="oc-chip-label">
+                    <span>{t('explore.qcRangeLabel', undefined, locale)}</span>
+                    <span className="ocean-mono" style={{ fontSize: 11 }}>[{qcLower} .. {qcUpper}]</span>
                   </div>
-                  <div className="ocean-field">
-                    <label>
-                      {t('qc.upperBound', undefined, locale)}
-                      {vars.find((v: any) => v.name === (qcVar || vars[0]?.name))?.units
-                        ? ` (${formatUnits(vars.find((v: any) => v.name === (qcVar || vars[0]?.name)).units)})`
-                        : ''}
-                    </label>
-                    <input className="ocean-input" value={qcUpper} onChange={e => setQcUpper(e.target.value)} />
+                  <div className="oc-chip-group">
+                    {(
+                      [
+                        ['default', t('explore.qcDefault', undefined, locale)],
+                        ['tropical', t('explore.qcTropical', undefined, locale)],
+                        ['polar', t('explore.qcPolar', undefined, locale)],
+                        ['current', t('explore.qcCurrent', undefined, locale)],
+                        ['custom', t('explore.qcCustom', undefined, locale)],
+                      ] as const
+                    ).map(([k, lbl]) => (
+                      <button
+                        key={k}
+                        type="button"
+                        className={`oc-chip ${qcPreset === k ? 'is-on tone-sun' : ''}`}
+                        onClick={() => applyQcPreset(k)}
+                      >
+                        {lbl}
+                      </button>
+                    ))}
                   </div>
+                </div>
+
+                {qcPreset === 'custom' && (
+                  <div className="ocean-row">
+                    <div className="ocean-field">
+                      <label>{t('qc.lowerBound', undefined, locale)}</label>
+                      <input className="ocean-input ocean-mono" value={qcLower} onChange={e => setQcLower(e.target.value)} />
+                    </div>
+                    <div className="ocean-field">
+                      <label>{t('qc.upperBound', undefined, locale)}</label>
+                      <input className="ocean-input ocean-mono" value={qcUpper} onChange={e => setQcUpper(e.target.value)} />
+                    </div>
+                  </div>
+                )}
+
+                <div className="ocean-row">
                   <button
                     type="button"
                     className="ocean-btn ocean-btn-primary"
@@ -826,11 +860,11 @@ export function AnalysisPlotView({ state, ctx }: AnalysisPlotViewProps) {
         </div>
       )}
 
-      {/* ---- Lens 3: TEOS-10 Argo Hydrography ---- */}
+      {/* ---- Lens 3: TEOS-10 Argo Hydrography (Zero dropdowns, MLD presets & stepper) ---- */}
       {sub === 'argo' && (
         <div className="oc-card">
           <div className="oc-card-h">
-            <span className="ocean-card-title">{t('argo.title', undefined, locale)}</span>
+            <span className="ocean-card-title"><Waves size={14} /> <span className="oc-heading-mark">{t('argo.title', undefined, locale)}</span></span>
             {argoDatasets.length > 0 && (
               <span className={`ocean-pill ${argoRawOnly ? 'ocean-pill-warn' : 'ocean-pill-ok'}`}>
                 {argoRawOnly ? t('argo.realtimeOnly', undefined, locale) : t('argo.adjustedReady', undefined, locale)}
@@ -843,34 +877,31 @@ export function AnalysisPlotView({ state, ctx }: AnalysisPlotViewProps) {
                 <h4>{t('argo.emptyTitle', undefined, locale)}</h4>
                 <p>{t('argo.emptyDesc', undefined, locale)}</p>
                 <div className="ocean-row" style={{ marginTop: 4 }}>
-                  <button
-                    type="button"
-                    className="ocean-btn ocean-btn-primary"
-                    onClick={() => patchStudio({ activeTab: 'data' })}
-                  >
+                  <button type="button" className="ocean-btn ocean-btn-primary" onClick={() => patchStudio({ activeTab: 'data' })}>
                     <Compass size={12} /> {t('argo.discoverBtn', undefined, locale)}
                   </button>
-                  <button
-                    type="button"
-                    className="ocean-btn"
-                    disabled={Boolean(state.busyAction)}
-                    onClick={() => void loadBenchmarkFromEmpty()}
-                  >
+                  <button type="button" className="ocean-btn" disabled={Boolean(state.busyAction)} onClick={() => void loadBenchmarkFromEmpty()}>
                     <Play size={12} /> {t('argo.loadBenchSuite', undefined, locale)}
                   </button>
                 </div>
               </div>
             ) : (
               <>
-                <div className="ocean-field">
-                  <label>{t('argo.profileDataset', undefined, locale)}</label>
-                  <OceanSelect
-                    value={argoTargetDs?.path || ''}
-                    options={argoDatasetOptions}
-                    placeholder={t('argo.selectPlaceholder', undefined, locale)}
-                    aria-label={t('argo.profileDataset', undefined, locale)}
-                    onValueChange={p => setArgoPath(p)}
-                  />
+                <div>
+                  <div className="oc-chip-label">{t('argo.profileDataset', undefined, locale)}</div>
+                  <div className="oc-chip-group">
+                    {argoDatasets.map(d => (
+                      <button
+                        key={d.path}
+                        type="button"
+                        className={`oc-chip ${argoTargetDs?.path === d.path ? 'is-on tone-mint' : ''}`}
+                        onClick={() => setArgoPath(d.path)}
+                      >
+                        <span className="ocean-mono">{d.name}</span>
+                        <span className="oc-chip-sub">{d.header?.has_argo_adjusted ? t('argo.badgeAdjusted', undefined, locale) : t('argo.badgeRealtime', undefined, locale)}</span>
+                      </button>
+                    ))}
+                  </div>
                 </div>
 
                 {argoRawOnly && (
@@ -885,19 +916,63 @@ export function AnalysisPlotView({ state, ctx }: AnalysisPlotViewProps) {
                   </div>
                 )}
 
-                <div className="ocean-row-end">
-                  <div className="ocean-field"><label>{t('argo.profileIdx', undefined, locale)}</label><input className="ocean-input" value={argoIdx} onChange={e => setArgoIdx(e.target.value)} /></div>
-                  <div className="ocean-field"><label>{t('argo.refPressure', undefined, locale)}</label><input className="ocean-input" value={argoRefP} onChange={e => setArgoRefP(e.target.value)} /></div>
-                  <div className="ocean-field"><label>{t('argo.deltaSigma', undefined, locale)}</label><input className="ocean-input" value={argoDelta} onChange={e => setArgoDelta(e.target.value)} /></div>
+                <div>
+                  <div className="oc-chip-label">{t('argo.mldSchemeLabel', undefined, locale)}</div>
+                  <div className="oc-chip-group">
+                    {(
+                      [
+                        ['deboyer', t('argo.schemeDeBoyer', undefined, locale)],
+                        ['shallow', t('argo.schemeShallow', undefined, locale)],
+                        ['canonical', t('argo.schemeThermocline', undefined, locale)],
+                      ] as const
+                    ).map(([sid, slbl]) => (
+                      <button
+                        key={sid}
+                        type="button"
+                        className={`oc-chip ${argoScheme === sid ? 'is-on' : ''}`}
+                        onClick={() => applyArgoScheme(sid)}
+                      >
+                        {slbl}
+                      </button>
+                    ))}
+                  </div>
+                </div>
+
+                <div className="ocean-row" style={{ justifyContent: 'space-between' }}>
+                  {(() => {
+                    const inspDims = argoTargetDs?.path === state.activePath ? state.inspectMeta?.metadata?.dimensions : null;
+                    const maxProfs = argoRes?.summary?.profile_count ?? inspDims?.N_PROF ?? inspDims?.n_prof ?? inspDims?.prof ?? null;
+                    const maxIdx = typeof maxProfs === 'number' && maxProfs > 0 ? maxProfs - 1 : null;
+                    const safeIdx = maxIdx !== null ? Math.min(argoIdx, maxIdx) : argoIdx;
+                    return (
+                      <div className="ocean-row" style={{ gap: 8 }}>
+                        <span className="ocean-muted" style={{ fontSize: 11.5, fontWeight: 700 }}>{t('argo.profileIdx', undefined, locale)}</span>
+                        <div className="oc-stepper">
+                          <button type="button" disabled={safeIdx <= 0} onClick={() => setArgoIdx(i => Math.max(0, i - 1))} aria-label="Decrease profile">
+                            <Minus size={11} />
+                          </button>
+                          <span>#{safeIdx}{maxProfs ? ` / ${maxProfs}` : ''}</span>
+                          <button
+                            type="button"
+                            disabled={maxIdx !== null && safeIdx >= maxIdx}
+                            onClick={() => setArgoIdx(i => (maxIdx !== null ? Math.min(maxIdx, i + 1) : i + 1))}
+                            aria-label="Increase profile"
+                          >
+                            <Plus size={11} />
+                          </button>
+                        </div>
+                      </div>
+                    );
+                  })()}
                   <button
                     type="button"
                     className="ocean-btn ocean-btn-primary"
                     disabled={!argoTargetDs || (argoRawOnly && !allowRawArgo) || Boolean(state.busyAction)}
                     onClick={() => argoTargetDs && void executeStudioAction('argo', {
                       path: argoTargetDs.path,
-                      profile_index: Number(argoIdx) || 0,
-                      ref_pressure_dbar: Number(argoRefP) || 10,
-                      density_threshold: Number(argoDelta) || 0.03,
+                      profile_index: argoIdx,
+                      ref_pressure_dbar: argoRefP,
+                      density_threshold: argoDelta,
                       ...(allowRawArgo ? { allow_raw: true } : {}),
                     })}
                   >
@@ -949,11 +1024,12 @@ export function AnalysisPlotView({ state, ctx }: AnalysisPlotViewProps) {
         </div>
       )}
 
-      {/* ---- Lens 4: Ocean Extremes ---- */}
+      {/* ---- Lens 4: Ocean Extremes & SST Anomalies (4 visual event cards + threshold pills) ---- */}
       {sub === 'extremes' && (
         <div className="oc-card">
           <div className="oc-card-h">
-            <span className="ocean-card-title">{t('ext.title', undefined, locale)}</span>
+            <span className="ocean-card-title"><Flame size={14} /> <span className="oc-heading-mark">{t('ext.title', undefined, locale)}</span></span>
+            {extremesTargetDs && <span className="ocean-pill ocean-pill-sun ocean-mono">{extremesTargetDs.name}</span>}
           </div>
           <div className="oc-card-b">
             {state.datasets.length === 0 ? (
@@ -963,48 +1039,92 @@ export function AnalysisPlotView({ state, ctx }: AnalysisPlotViewProps) {
               </div>
             ) : (
               <>
-                <div className="ocean-field">
-                  <label>{t('ext.datasetLabel', undefined, locale)}</label>
-                  <OceanSelect
-                    value={extremesTargetDs?.path || ''}
-                    options={datasetOptions}
-                    placeholder={t('explore.selectDataset', undefined, locale)}
-                    aria-label={t('ext.datasetLabel', undefined, locale)}
-                    onValueChange={p => setExtremesPath(p)}
-                  />
-                </div>
-                <div className="ocean-row-end">
-                  <div className="ocean-field">
-                    <label>{t('ext.modeLabel', undefined, locale)}</label>
-                    <OceanSelect
-                      searchable={false}
-                      value={eventMode}
-                      aria-label={t('ext.modeLabel', undefined, locale)}
-                      options={[
-                        { value: 'mhw', label: t('ext.modeMhw', undefined, locale), meta: t('ext.modeMhwMeta', undefined, locale) },
-                        { value: 'mcs', label: t('ext.modeMcs', undefined, locale), meta: t('ext.modeMcsMeta', undefined, locale) },
-                        { value: 'hypoxia', label: t('ext.modeHypoxia', undefined, locale), meta: t('ext.modeHypoxiaMeta', undefined, locale) },
-                        { value: 'threshold', label: t('ext.modeThresh', undefined, locale), meta: t('ext.modeThreshMeta', undefined, locale) },
-                      ]}
-                      onValueChange={v => setEventMode(v as any)}
-                    />
-                  </div>
-                  <div className="ocean-field">
-                    <label>{t('data.variable', undefined, locale)}</label>
-                    <OceanSelect
-                      value={eventVar}
-                      options={extremesVarOptions}
-                      placeholder={t('explore.selectVariable', undefined, locale)}
-                      aria-label={t('data.variable', undefined, locale)}
-                      onValueChange={v => setEventVar(v)}
-                    />
-                  </div>
-                  {(eventMode === 'hypoxia' || eventMode === 'threshold') && (
-                    <div className="ocean-field" style={{ maxWidth: 110 }}>
-                      <label>{t('ext.threshold', undefined, locale)}</label>
-                      <input className="ocean-input" value={hypoxiaThresh} onChange={e => setHypoxiaThresh(e.target.value)} />
+                {extremesDatasets.length > 1 && (
+                  <div>
+                    <div className="oc-chip-label">{t('ext.datasetLabel', undefined, locale)}</div>
+                    <div className="oc-chip-group">
+                      {extremesDatasets.map(d => (
+                        <button
+                          key={d.path}
+                          type="button"
+                          className={`oc-chip ${extremesTargetDs?.path === d.path ? 'is-on' : ''}`}
+                          onClick={() => setExtremesPath(d.path)}
+                        >
+                          <span className="ocean-mono">{d.name}</span>
+                          <span className="oc-chip-sub">{formatHeaderBadge(d.header, d.kind, locale)}</span>
+                        </button>
+                      ))}
                     </div>
-                  )}
+                  </div>
+                )}
+
+                <div>
+                  <div className="oc-chip-label">{t('ext.modeLabel', undefined, locale)}</div>
+                  <div className="oc-tile-grid">
+                    {(
+                      [
+                        ['mhw', t('ext.modeMhw', undefined, locale), t('ext.modeMhwMeta', undefined, locale), 'tone-peach'],
+                        ['mcs', t('ext.modeMcs', undefined, locale), t('ext.modeMcsMeta', undefined, locale), ''],
+                        ['hypoxia', t('ext.modeHypoxia', undefined, locale), t('ext.modeHypoxiaMeta', undefined, locale), 'tone-lilac'],
+                        ['sst_anomaly', t('ext.modeAnomaly', undefined, locale), t('ext.modeAnomalyMeta', undefined, locale), 'tone-sun'],
+                      ] as const
+                    ).map(([mId, mTitle, mDesc, tone]) => (
+                      <button
+                        key={mId}
+                        type="button"
+                        className={`oc-mode-tile ${tone} ${eventMode === mId ? 'is-on' : ''}`}
+                        onClick={() => setEventMode(mId)}
+                      >
+                        <div className="oc-mode-tile-top"><span>{mTitle}</span></div>
+                        <span className="oc-mode-tile-sub">{mDesc}</span>
+                      </button>
+                    ))}
+                  </div>
+                </div>
+
+                <div>
+                  <div className="oc-chip-label">{t('data.variable', undefined, locale)}</div>
+                  <div className="oc-chip-group">
+                    {extremesVars.map(v => (
+                      <button
+                        key={v.name}
+                        type="button"
+                        className={`oc-chip ${eventVar === v.name ? 'is-on' : ''}`}
+                        onClick={() => setEventVar(v.name)}
+                      >
+                        <span className="ocean-mono">{v.name}</span>
+                      </button>
+                    ))}
+                  </div>
+                </div>
+
+                {eventMode === 'hypoxia' && (
+                  <div>
+                    <div className="oc-chip-label">{t('ext.threshold', undefined, locale)}</div>
+                    <div className="oc-chip-group">
+                      {[2.0, 1.4, 0.5].map(v => (
+                        <button key={v} type="button" className={`oc-chip ${hypoxiaThresh === v ? 'is-on tone-lilac' : ''}`} onClick={() => setHypoxiaThresh(v)}>
+                          &lt; {v} mg L⁻¹
+                        </button>
+                      ))}
+                    </div>
+                  </div>
+                )}
+
+                {eventMode === 'sst_anomaly' && (
+                  <div>
+                    <div className="oc-chip-label">{t('ext.sigmaLabel', undefined, locale)}</div>
+                    <div className="oc-chip-group">
+                      {[1.2, 1.5, 2.0].map(s => (
+                        <button key={s} type="button" className={`oc-chip ${sigmaThresh === s ? 'is-on tone-sun' : ''}`} onClick={() => setSigmaThresh(s)}>
+                          ±{s} σ
+                        </button>
+                      ))}
+                    </div>
+                  </div>
+                )}
+
+                <div className="ocean-row">
                   <button
                     type="button"
                     className="ocean-btn ocean-btn-primary"
@@ -1013,7 +1133,8 @@ export function AnalysisPlotView({ state, ctx }: AnalysisPlotViewProps) {
                       path: extremesTargetDs.path,
                       mode: eventMode,
                       variable: eventVar,
-                      ...(eventMode === 'hypoxia' || eventMode === 'threshold' ? { threshold: Number(hypoxiaThresh) } : {}),
+                      ...(eventMode === 'hypoxia' ? { threshold: hypoxiaThresh } : {}),
+                      ...(eventMode === 'sst_anomaly' ? { threshold_sigma: sigmaThresh } : {}),
                     })}
                   >
                     {t('ext.detectBtn', undefined, locale)}
@@ -1029,33 +1150,41 @@ export function AnalysisPlotView({ state, ctx }: AnalysisPlotViewProps) {
                 {eventsRes?.summary && (
                   <>
                     <MetricStrip
-                      items={[
-                        { label: t('ext.kpi.events', undefined, locale), value: eventsRes.summary.event_count },
-                        { label: t('ext.kpi.days', undefined, locale), value: eventsRes.summary.total_event_days },
-                        ...(eventsRes.summary.baseline_years !== undefined ? [{ label: t('ext.kpi.baseline', undefined, locale), value: eventsRes.summary.baseline_years, unit: 'yr' }] : []),
-                        ...(eventsRes.summary.max_intensity_c !== undefined ? [{ label: t('ext.kpi.peak', undefined, locale), value: eventsRes.summary.max_intensity_c, unit: '°C' }] : []),
-                      ]}
+                      items={eventsRes.summary.mode === 'sst_anomaly'
+                        ? [
+                            { label: t('ext.kpi.events', undefined, locale), value: eventsRes.summary.event_count },
+                            { label: t('ext.kpi.warmEvents', undefined, locale), value: eventsRes.summary.warm_event_count ?? 0 },
+                            { label: t('ext.kpi.coldEvents', undefined, locale), value: eventsRes.summary.cold_event_count ?? 0 },
+                            { label: t('ext.kpi.warmPeak', undefined, locale), value: `+${eventsRes.summary.max_warm_anomaly_c}`, unit: '°C' },
+                            { label: t('ext.kpi.coldPeak', undefined, locale), value: eventsRes.summary.max_cold_anomaly_c, unit: '°C' },
+                          ]
+                        : [
+                            { label: t('ext.kpi.events', undefined, locale), value: eventsRes.summary.event_count },
+                            { label: t('ext.kpi.days', undefined, locale), value: eventsRes.summary.total_event_days },
+                            ...(eventsRes.summary.baseline_years !== undefined ? [{ label: t('ext.kpi.baseline', undefined, locale), value: eventsRes.summary.baseline_years, unit: 'yr' }] : []),
+                            ...(eventsRes.summary.max_intensity_c !== undefined ? [{ label: t('ext.kpi.peak', undefined, locale), value: eventsRes.summary.max_intensity_c, unit: '°C' }] : []),
+                          ]}
                     />
                     {eventsRes.summary.events?.length > 0 && (
                       <div style={{ overflowX: 'auto', margin: '0 -14px -12px' }}>
                         <table className="ocean-table">
-                        <thead>
-                          <tr><th>{t('ext.colStart', undefined, locale)}</th><th>{t('ext.colEnd', undefined, locale)}</th><th>{t('ext.colDays', undefined, locale)}</th><th>{t('ext.colSeverity', undefined, locale)}</th></tr>
-                        </thead>
-                        <tbody>
-                          {eventsRes.summary.events.slice(0, 6).map((ev: any, idx: number) => (
-                            <tr key={idx}>
-                              <td className="ocean-mono">{ev.start}</td>
-                              <td className="ocean-mono">{ev.end}</td>
-                              <td>{ev.duration_days}</td>
-                              <td>
-                                {ev.category ? <span className="ocean-pill ocean-pill-alert">{ev.category} (+{ev.intensity_max_c} °C)</span>
-                                  : <span className="ocean-pill ocean-pill-warn">{ev.severity || ev.peak_value}</span>}
-                              </td>
-                            </tr>
-                          ))}
-                        </tbody>
-                      </table>
+                          <thead>
+                            <tr><th>{t('ext.colStart', undefined, locale)}</th><th>{t('ext.colEnd', undefined, locale)}</th><th>{t('ext.colDays', undefined, locale)}</th><th>{t('ext.colSeverity', undefined, locale)}</th></tr>
+                          </thead>
+                          <tbody>
+                            {eventsRes.summary.events.slice(0, 6).map((ev: any, idx: number) => (
+                              <tr key={idx}>
+                                <td className="ocean-mono">{ev.start}</td>
+                                <td className="ocean-mono">{ev.end}</td>
+                                <td>{ev.duration_days}</td>
+                                <td>
+                                  {ev.category ? <span className="ocean-pill ocean-pill-alert">{ev.category} (+{ev.intensity_max_c} °C)</span>
+                                    : <span className={`ocean-pill ${ev.polarity === 'warm' ? 'ocean-pill-alert' : ev.polarity === 'cold' ? 'ocean-pill-accent' : 'ocean-pill-warn'}`}>{ev.severity || ev.peak_value}</span>}
+                                </td>
+                              </tr>
+                            ))}
+                          </tbody>
+                        </table>
                       </div>
                     )}
                     <div className="ocean-row">
@@ -1065,7 +1194,7 @@ export function AnalysisPlotView({ state, ctx }: AnalysisPlotViewProps) {
                         onClick={() => void askAgent(
                           t('prompt.extDrivers', {
                             file: fileNameOnly(extremesTargetDs?.path),
-                            mode: eventMode.toUpperCase(),
+                            mode: (eventsRes.summary.mode || eventMode).toUpperCase(),
                             years: eventsRes.summary.baseline_years || '—',
                             count: eventsRes.summary.event_count,
                             peak: eventsRes.summary.max_intensity_c || '0',
@@ -1083,11 +1212,11 @@ export function AnalysisPlotView({ state, ctx }: AnalysisPlotViewProps) {
         </div>
       )}
 
-      {/* ---- Lens 5: Dynamic Forecast Skill & Taylor Diagram ---- */}
+      {/* ---- Lens 5: Dynamic Forecast Skill & Taylor Diagram (Zero dropdowns — role chip strips) ---- */}
       {sub === 'evaluate' && (
         <div className="oc-card">
           <div className="oc-card-h">
-            <span className="ocean-card-title">{t('skill.title', undefined, locale)}</span>
+            <span className="ocean-card-title"><Radar size={14} /> <span className="oc-heading-mark">{t('skill.title', undefined, locale)}</span></span>
             {evalTargetDs && evalVars.length >= 2 && (
               <span className="ocean-pill ocean-pill-ok">{t('skill.badge', undefined, locale)}</span>
             )}
@@ -1108,74 +1237,89 @@ export function AnalysisPlotView({ state, ctx }: AnalysisPlotViewProps) {
               </div>
             ) : (
               <>
-                <div className="ocean-field">
-                  <label>{t('skill.datasetLabel', undefined, locale)}</label>
-                  <OceanSelect
-                    value={evalTargetDs.path}
-                    options={evalDatasetOptions}
-                    placeholder={t('explore.selectHindcast', undefined, locale)}
-                    aria-label={t('skill.datasetLabel', undefined, locale)}
-                    onValueChange={p => setEvalPath(p)}
-                  />
+                {compatibleEvalDatasets.length > 1 && (
+                  <div>
+                    <div className="oc-chip-label">{t('skill.datasetLabel', undefined, locale)}</div>
+                    <div className="oc-chip-group">
+                      {compatibleEvalDatasets.map(d => (
+                        <button
+                          key={d.path}
+                          type="button"
+                          className={`oc-chip ${evalTargetDs.path === d.path ? 'is-on' : ''}`}
+                          onClick={() => setEvalPath(d.path)}
+                        >
+                          <span className="ocean-mono">{d.name}</span>
+                        </button>
+                      ))}
+                    </div>
+                  </div>
+                )}
+
+                <div>
+                  <div className="oc-chip-label">{t('skill.obsVar', undefined, locale)}</div>
+                  <div className="oc-chip-group">
+                    {evalVars.map(v => (
+                      <button
+                        key={v.name}
+                        type="button"
+                        className={`oc-chip ${obsVar === v.name ? 'is-on' : ''}`}
+                        onClick={() => {
+                          setObsVar(v.name);
+                          setModelVars(prev => prev.filter(m => m !== v.name));
+                        }}
+                      >
+                        <span className="ocean-mono">{v.name}</span>
+                      </button>
+                    ))}
+                  </div>
                 </div>
 
-                <div className="ocean-grid-2">
-                  <div className="ocean-field">
-                    <label>{t('skill.obsVar', undefined, locale)}</label>
-                    <OceanSelect
-                      value={obsVar}
-                      options={evalVars.map(v => ({ value: v.name, label: v.name, meta: v.units || (v.dims || []).join(' × ') }))}
-                      aria-label={t('skill.obsVar', undefined, locale)}
-                      onValueChange={v => {
-                        setObsVar(v);
-                        setModelVars(prev => prev.filter(m => m !== v));
-                      }}
-                    />
-                  </div>
-                  <div className="ocean-field">
-                    <label>{t('skill.climVar', undefined, locale)}</label>
-                    <OceanSelect
-                      value={climVar}
-                      options={[
-                        { value: '__none__', label: t('skill.climNone', undefined, locale) },
-                        ...evalVars.map(v => ({ value: v.name, label: v.name, meta: t('skill.climMeta', undefined, locale) })),
-                      ]}
-                      aria-label={t('skill.climVar', undefined, locale)}
-                      onValueChange={v => setClimVar(v)}
-                    />
-                  </div>
-                </div>
-
-                <div className="ocean-field">
-                  <label>{t('skill.modelsSelected', { n: modelVars.length }, locale)}</label>
-                  <div className="oc-fchips">
+                <div>
+                  <div className="oc-chip-label">{t('skill.modelsSelected', { n: modelVars.length }, locale)}</div>
+                  <div className="oc-chip-group">
                     {evalSelectableModels.map(v => {
                       const on = modelVars.includes(v.name);
                       return (
                         <button
                           key={v.name}
                           type="button"
-                          className={`oc-fchip ${on ? 'is-on' : ''}`}
+                          className={`oc-chip ${on ? 'is-on tone-coral' : ''}`}
                           onClick={() => toggleModelVar(v.name)}
                         >
-                          {v.name}
+                          <span className="ocean-mono">{v.name}</span>
                         </button>
                       );
                     })}
                   </div>
                 </div>
 
-                <div className="ocean-field">
-                  <label>{t('skill.weightingLabel', undefined, locale)}</label>
-                  <OceanSelect
-                    value={weightVar}
-                    options={[
-                      { value: '__auto__', label: t('skill.weightAuto', undefined, locale) },
-                      ...evalVars.map(v => ({ value: v.name, label: v.name, meta: t('skill.weightMeta', undefined, locale) })),
-                    ]}
-                    aria-label={t('skill.weightingLabel', undefined, locale)}
-                    onValueChange={v => setWeightVar(v)}
-                  />
+                <div className="ocean-grid-2">
+                  <div>
+                    <div className="oc-chip-label">{t('skill.climVar', undefined, locale)}</div>
+                    <div className="oc-chip-group">
+                      <button type="button" className={`oc-chip ${climVar === '__none__' ? 'is-on' : ''}`} onClick={() => setClimVar('__none__')}>
+                        {t('skill.climNone', undefined, locale)}
+                      </button>
+                      {climCandidates.map(v => (
+                        <button key={v.name} type="button" className={`oc-chip ${climVar === v.name ? 'is-on' : ''}`} onClick={() => setClimVar(v.name)}>
+                          <span className="ocean-mono">{v.name}</span>
+                        </button>
+                      ))}
+                    </div>
+                  </div>
+                  <div>
+                    <div className="oc-chip-label">{t('skill.weightingLabel', undefined, locale)}</div>
+                    <div className="oc-chip-group">
+                      <button type="button" className={`oc-chip ${weightVar === '__auto__' ? 'is-on' : ''}`} onClick={() => setWeightVar('__auto__')}>
+                        cos(lat)
+                      </button>
+                      {weightCandidates.map(v => (
+                        <button key={v.name} type="button" className={`oc-chip ${weightVar === v.name ? 'is-on' : ''}`} onClick={() => setWeightVar(v.name)}>
+                          <span className="ocean-mono">{v.name}</span>
+                        </button>
+                      ))}
+                    </div>
+                  </div>
                 </div>
 
                 <div className="ocean-row">

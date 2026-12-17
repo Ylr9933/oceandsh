@@ -3,7 +3,13 @@
 from __future__ import annotations
 
 import ast
+import os
 from pathlib import Path
+import re
+import shutil
+import subprocess
+import sys
+import time
 from typing import Any
 
 from ..core.provenance import create_run_dir, write_manifest
@@ -239,8 +245,8 @@ def audit_python_code(code: str) -> dict[str, Any]:
     }
 
 
-def generate_code(params: dict[str, Any], cwd: str | Path | None = None) -> dict[str, Any]:
-    """Generate and audit Python and MATLAB ocean analysis code templates."""
+def render_code_pair(params: dict[str, Any], cwd: str | Path | None = None) -> dict[str, Any]:
+    """Render Python and MATLAB templates + audit metadata without creating a run artifact directory."""
     task = str(params.get("task") or "plot_sst").strip().lower()
     if task not in PYTHON_TEMPLATES:
         raise ValueError(f"Unsupported code task '{task}'. Choose from {list(PYTHON_TEMPLATES)}.")
@@ -254,7 +260,7 @@ def generate_code(params: dict[str, Any], cwd: str | Path | None = None) -> dict
         except Exception:  # noqa: BLE001
             display_path = Path(raw_path).name
 
-    detected = {}
+    detected: dict[str, str] = {}
     if raw_path != "ocean_dataset.nc":
         try:
             from ..core.validation import open_netcdf_dataset, resolve_input_path
@@ -307,6 +313,21 @@ def generate_code(params: dict[str, Any], cwd: str | Path | None = None) -> dict
     py_code = PYTHON_TEMPLATES[task].format(**ctx_vars)
     mat_code = MATLAB_TEMPLATES[task].format(**ctx_vars)
     audit = audit_python_code(py_code)
+    return {
+        "task": task,
+        "python": py_code,
+        "matlab": mat_code,
+        "audit": audit,
+    }
+
+
+def generate_code(params: dict[str, Any], cwd: str | Path | None = None) -> dict[str, Any]:
+    """Generate and audit Python and MATLAB ocean analysis code templates."""
+    rendered = render_code_pair(params, cwd=cwd)
+    task = rendered["task"]
+    py_code = rendered["python"]
+    mat_code = rendered["matlab"]
+    audit = rendered["audit"]
 
     run_dir = create_run_dir(cwd=cwd)
     py_file = run_dir / f"{task}.py"
@@ -343,5 +364,145 @@ def generate_code(params: dict[str, Any], cwd: str | Path | None = None) -> dict
             "matlab_script": str(mat_file.resolve()),
         },
         "warnings": audit["anti_patterns"],
+        "manifest": manifest,
+    }
+
+
+def _diagnose_execution_failure(stderr: str, timed_out: bool) -> dict[str, Any]:
+    if timed_out:
+        return {
+            "error_type": "TimeoutExpired",
+            "error_line": None,
+            "root_cause": "Script execution exceeded the allowed timeout window.",
+            "fix_hints": [
+                "Subset the spatio-temporal domain with xarray .isel()/.sel() before heavy computations.",
+                "Verify no interactive plt.show() call is blocking execution; use plt.savefig().",
+            ],
+        }
+    lines = [ln.strip() for ln in stderr.splitlines() if ln.strip()]
+    last_line = lines[-1] if lines else "Execution failed with non-zero exit code."
+    err_type = last_line.split(":", 1)[0].strip() if ":" in last_line else "RuntimeError"
+    line_matches = re.findall(r'File "[^"]*script\.py", line (\d+)', stderr)
+    err_line = int(line_matches[-1]) if line_matches else None
+
+    hints: list[str] = []
+    if "KeyError" in err_type:
+        hints.append("Verify the variable or coordinate name against ds.data_vars and ds.coords (e.g., PRES_ADJUSTED vs PRES, lat vs latitude).")
+    elif "FileNotFoundError" in err_type:
+        hints.append("Confirm the dataset path is relative to the active workspace directory or use an existing workspace file.")
+    elif "SyntaxError" in err_type or "IndentationError" in err_type:
+        hints.append("Check parentheses, quotes, and indentation near the flagged line.")
+    elif "ModuleNotFoundError" in err_type:
+        hints.append("Only packages in the OceanDSH scientific environment (numpy, scipy, xarray, netCDF4, gsw, cmocean, pandas, matplotlib) are guaranteed.")
+    elif "ValueError" in err_type or "IndexError" in err_type:
+        hints.append("Check array dimensions or empty NaN/QC masks after filtering (ensure valid levels or finite grid points remain).")
+    else:
+        hints.append("Review the traceback above or click Ask AI to Auto-Debug with full stderr and dataset schema context.")
+
+    return {
+        "error_type": err_type,
+        "error_line": err_line,
+        "root_cause": last_line,
+        "fix_hints": hints,
+    }
+
+
+def run_and_debug_code(params: dict[str, Any], cwd: str | Path | None = None) -> dict[str, Any]:
+    """Execute user/generated ocean analysis Python code in the local runtime and diagnose failures."""
+    code_text = str(params.get("code") or "").strip()
+    if not code_text:
+        raise ValueError("Provide Python source code in 'code' to execute and debug.")
+    timeout_s = max(5, min(45, int(params.get("timeout_s") or 25)))
+
+    work_root = Path(cwd).resolve() if cwd else Path.cwd()
+    run_dir = create_run_dir(cwd=work_root)
+    script_path = run_dir / "script.py"
+    script_path.write_text(code_text + "\n", encoding="utf-8")
+
+    audit = audit_python_code(code_text)
+    env = os.environ.copy()
+    env["MPLBACKEND"] = "Agg"
+    env.setdefault("PYTHONIOENCODING", "utf-8")
+
+    t0 = time.perf_counter()
+    started_epoch = time.time() - 0.5
+    timed_out = False
+    stdout = ""
+    stderr = ""
+    returncode = 1
+    try:
+        proc = subprocess.run(
+            [sys.executable, str(script_path)],
+            cwd=str(work_root),
+            env=env,
+            capture_output=True,
+            text=True,
+            timeout=timeout_s,
+            check=False,
+        )
+        stdout = proc.stdout or ""
+        stderr = proc.stderr or ""
+        returncode = proc.returncode
+    except subprocess.TimeoutExpired as exc:
+        timed_out = True
+        stdout = (exc.stdout.decode("utf-8", errors="replace") if isinstance(exc.stdout, bytes) else (exc.stdout or ""))
+        stderr = (exc.stderr.decode("utf-8", errors="replace") if isinstance(exc.stderr, bytes) else (exc.stderr or "")) + f"\nTimeoutExpired: exceeded {timeout_s}s"
+        returncode = -1
+
+    duration_ms = int((time.perf_counter() - t0) * 1000)
+    passed = (returncode == 0) and not timed_out
+    diagnostics = None if passed else _diagnose_execution_failure(stderr, timed_out)
+
+    # Detect PNG figures produced during this execution (in run_dir or work_root)
+    outputs: list[Path] = [script_path]
+    artifacts: dict[str, str] = {"script_py": str(script_path.resolve())}
+    generated_fig: Path | None = None
+    for search_dir in (run_dir, work_root):
+        for cand in sorted(search_dir.glob("*.png"), key=lambda p: p.stat().st_mtime, reverse=True):
+            if cand.stat().st_mtime >= started_epoch:
+                generated_fig = cand
+                break
+        if generated_fig:
+            break
+    if generated_fig is not None:
+        dest_png = run_dir / "output_figure.png"
+        if generated_fig.resolve() != dest_png.resolve():
+            shutil.copy2(generated_fig, dest_png)
+        outputs.append(dest_png)
+        artifacts["figure_png"] = str(dest_png.resolve())
+
+    summary = {
+        "task": str(params.get("task") or "custom"),
+        "passed": passed,
+        "returncode": returncode,
+        "duration_ms": duration_ms,
+        "error_type": diagnostics["error_type"] if diagnostics else None,
+        "stdout_lines": len(stdout.splitlines()),
+        "generated_figure": generated_fig is not None,
+    }
+    warnings = list(audit["anti_patterns"])
+    if diagnostics:
+        warnings.append(f"{diagnostics['error_type']}: {diagnostics['root_cause']}")
+
+    manifest = write_manifest(
+        run_dir,
+        "run_code",
+        {"task": summary["task"], "timeout_s": timeout_s},
+        outputs=outputs,
+        summary=summary,
+        warnings=warnings,
+    )
+    return {
+        "action": "run_code",
+        "status": "ok" if passed else "error",
+        "summary": summary,
+        "execution": {
+            "stdout": stdout[:6000],
+            "stderr": stderr[:6000],
+            "diagnostics": diagnostics,
+            "audit": audit,
+        },
+        "artifacts": artifacts,
+        "warnings": warnings,
         "manifest": manifest,
     }

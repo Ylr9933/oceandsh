@@ -37,7 +37,8 @@ def render_events_figure(
     fig, ax = plt.subplots(figsize=(9.4, 4.6))
     var_label = summary.get("variable", "sst")
     units_str = format_units(summary.get("units") or ("mg L-1" if mode == "hypoxia" else "degree_C"))
-    ax.plot(d_sub, v_sub, color="#0F172A", linewidth=1.15, label=var_label.upper())
+    curve_label = f"{var_label.upper()} Anomaly (ΔT)" if mode in {"sst_anomaly", "anomaly"} else var_label.upper()
+    ax.plot(d_sub, v_sub, color="#0F172A", linewidth=1.15, label=curve_label)
 
     if mode in {"mhw", "mcs"}:
         ax.plot(d_sub, c_sub, color="#0B4F6C", linewidth=1.25, linestyle="-", label="Seasonal climatology")
@@ -46,16 +47,28 @@ def render_events_figure(
         fill_color = "#DC2626" if mode == "mhw" else "#2563EB"
         ax.fill_between(d_sub, t_sub, v_sub, where=exceed & np.isfinite(v_sub), color=fill_color, alpha=0.35, label=f"{mode.upper()} exceedance")
         title = f"Marine {'Heatwave' if mode == 'mhw' else 'Cold Spell'} Diagnostics ({summary['event_count']} events)"
+        ax.set_ylabel(f"{var_label.upper()} [{units_str}]" if units_str else var_label.upper())
+    elif mode in {"sst_anomaly", "anomaly"}:
+        pos_th = float(t_sub[0]) if len(t_sub) else 0.5
+        neg_th = -pos_th
+        ax.axhline(0.0, color="#64748B", linewidth=1.0, linestyle="-", label="Climatological Zero")
+        ax.axhline(pos_th, color="#D97706", linewidth=1.05, linestyle="--", label=f"+/- {summary.get('threshold_sigma', 1.5):.1f}σ ({pos_th:.2f}°C)")
+        ax.axhline(neg_th, color="#2563EB", linewidth=1.05, linestyle="--")
+        ax.fill_between(d_sub, 0.0, v_sub, where=(v_sub >= 0.0) & np.isfinite(v_sub), color="#DC2626", alpha=0.32, label="Warm Anomaly (+ΔT)")
+        ax.fill_between(d_sub, 0.0, v_sub, where=(v_sub <= 0.0) & np.isfinite(v_sub), color="#2563EB", alpha=0.28, label="Cold Anomaly (-ΔT)")
+        title = f"SST Anomaly & Standardized Episodes ({summary['event_count']} events)"
+        ax.set_ylabel(f"{var_label.upper()} Anomaly [{units_str}]" if units_str else f"{var_label.upper()} Anomaly")
     elif mode == "hypoxia":
         ax.axhline(float(summary.get("threshold", 2.0)), color="#DC2626", linestyle="--", linewidth=1.3, label=f"Hypoxia threshold ({summary.get('threshold', 2.0)})")
         ax.fill_between(d_sub, v_sub, t_sub, where=(v_sub < t_sub) & np.isfinite(v_sub), color="#DC2626", alpha=0.3, label="Hypoxic episode")
         title = f"Dissolved Oxygen Hypoxia Diagnostics ({summary['event_count']} events)"
+        ax.set_ylabel(f"{var_label.upper()} [{units_str}]" if units_str else var_label.upper())
     else:
         ax.plot(d_sub, t_sub, color="#DC2626", linestyle="--", linewidth=1.2, label="Threshold")
         ax.fill_between(d_sub, t_sub, v_sub, where=(v_sub > t_sub) & np.isfinite(v_sub), color="#DC2626", alpha=0.3)
         title = f"Ocean Anomaly Event Diagnostics ({summary['event_count']} events)"
+        ax.set_ylabel(f"{var_label.upper()} [{units_str}]" if units_str else var_label.upper())
 
-    ax.set_ylabel(f"{var_label.upper()} [{units_str}]" if units_str else var_label.upper())
     ax.legend(loc="upper left", ncol=2, fontsize=8.5)
     fig.suptitle(title, x=0.125, y=0.985, ha="left", fontsize=12.0, fontweight="bold", color="#0F172A")
     fig.text(0.125, 0.935, subtitle_note, ha="left", fontsize=9.0, color="#475569")

@@ -166,31 +166,70 @@ export function OceanStudio({ ctx, useTabInfo, useSessions, useWorkspaces, sessi
         </div>
       </header>
 
-      <nav className="ocean-tabs" role="tablist" aria-label={t('brand.studio', undefined, locale)}>
-        {tabs.map(tab => {
-          const Icon = tab.icon;
-          const selected = currentTab === tab.id;
-          return (
-            <button
-              key={tab.id}
-              type="button"
-              role="tab"
-              aria-selected={selected}
-              className="ocean-tab"
-              onClick={() => patchStudio({ activeTab: tab.targetTab })}
-            >
-              <Icon size={13} />
-              <span>{tab.label}</span>
-              {tab.id === 'brief' && state.pinnedRunIds.length > 0 && (
-                <span className="ocean-tab-badge">{state.pinnedRunIds.length}</span>
-              )}
-              {tab.id === 'data' && state.datasets.length > 0 && (
-                <span className="ocean-tab-badge">{state.datasets.length}</span>
-              )}
-            </button>
-          );
-        })}
-      </nav>
+      <div className="ocean-nav-wrap">
+        <nav className="ocean-tabs" role="tablist" aria-label={t('brand.studio', undefined, locale)}>
+          {tabs.map(tab => {
+            const Icon = tab.icon;
+            const selected = currentTab === tab.id;
+            return (
+              <button
+                key={tab.id}
+                type="button"
+                role="tab"
+                aria-selected={selected}
+                className="ocean-tab"
+                onClick={() => patchStudio({ activeTab: tab.targetTab })}
+              >
+                <Icon size={13} />
+                <span>{tab.label}</span>
+                {tab.id === 'brief' && state.pinnedRunIds.length > 0 && (
+                  <span className="ocean-tab-badge">{state.pinnedRunIds.length}</span>
+                )}
+                {tab.id === 'data' && state.datasets.length > 0 && (
+                  <span className="ocean-tab-badge">{state.datasets.length}</span>
+                )}
+              </button>
+            );
+          })}
+        </nav>
+
+        {state.datasets.length > 0 && (
+          <div className="oc-dataset-ribbon" aria-label={t('studio.ribbonLabel', undefined, locale)}>
+            <span className="ocean-muted" style={{ fontSize: 11, fontWeight: 700, whiteSpace: 'nowrap', flexShrink: 0 }}>
+              {t('studio.ribbonLabel', undefined, locale)}
+            </span>
+            {state.datasets.map(ds => {
+              const on = ds.path === state.activePath;
+              const k = ds.header?.kind || ds.kind;
+              const dotCls = k === 'argo' ? 'is-argo' : k === 'hindcast' ? 'is-hindcast' : (k === 'timeseries' || k === 'tabular') ? 'is-series' : '';
+              return (
+                <button
+                  key={ds.path}
+                  type="button"
+                  className={`oc-ds-pill ${on ? 'is-on' : ''}`}
+                  title={ds.name}
+                  onClick={() => void selectActiveDataset(ds.path)}
+                >
+                  <span className={`oc-ds-dot ${dotCls}`} />
+                  <span className="ocean-mono">{ds.name}</span>
+                </button>
+              );
+            })}
+          </div>
+        )}
+      </div>
+
+      {state.toast && (
+        <div
+          className="ocean-toast"
+          role="status"
+          onClick={() => patchStudio({ toast: '' })}
+          title="Click to dismiss"
+        >
+          <span>{state.toast}</span>
+          <span aria-hidden="true" style={{ fontSize: 12, opacity: 0.75 }}>×</span>
+        </div>
+      )}
 
       <div className="ocean-scroll">
         {state.error && (
@@ -226,7 +265,6 @@ export function OceanStudio({ ctx, useTabInfo, useSessions, useWorkspaces, sessi
       </div>
 
       {paletteOpen && <OceanPalette state={state} ctx={ctx} onClose={() => setPaletteOpen(false)} />}
-      {state.toast && <div className="ocean-toast" role="status">{state.toast}</div>}
     </div>
   );
 }
