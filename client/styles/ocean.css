@@ -1,80 +1,99 @@
-/* OceanDSH Ocean Studio — Pelagic Editorial Surface System */
-/* Inherits DSH light/dark --dsw-alias-* tokens seamlessly */
+/* Orbit-inspired calm editorial design system for Ocean Studio + SkillNet-grade comboboxes.
+ * Uses DSH theme hooks while providing crisp fallbacks for both Light and Dark themes.
+ */
 
 .ocean-studio,
 .ocean-portal,
-.ocean-tool-card {
-  --oc-accent: #0b5c7a;
-  --oc-accent-soft: rgba(11, 92, 122, 0.11);
-  --oc-accent-border: rgba(11, 92, 122, 0.28);
-  --oc-accent-ink: #ffffff;
-  --oc-teal: #0f766e;
-  --oc-teal-soft: rgba(15, 118, 110, 0.11);
-  --oc-coral: #c85a32;
-  --oc-coral-soft: rgba(200, 90, 50, 0.12);
-  --oc-amber: #b45309;
-  --oc-amber-soft: rgba(217, 119, 6, 0.12);
-  --oc-danger: #dc2626;
-  --oc-danger-soft: rgba(220, 38, 38, 0.11);
-  --oc-surface: var(--dsw-alias-bg-layer-1, #ffffff);
-  --oc-surface-alt: var(--dsw-alias-bg-module-platform, #f5f7fa);
-  --oc-card: var(--dsw-alias-card-fill, #fafbfc);
-  --oc-border: var(--dsw-alias-border-l2, rgba(15, 23, 42, 0.1));
-  --oc-border-strong: var(--dsw-alias-border-l3, rgba(15, 23, 42, 0.16));
-  --oc-ink: var(--dsw-alias-label-primary, #0f172a);
-  --oc-ink-2: var(--dsw-alias-label-secondary, #475569);
-  --oc-ink-3: var(--dsw-alias-label-tertiary, #64748b);
-  --oc-mono: var(--ds-font-family-code, 'JetBrains Mono', Consolas, monospace);
-  --oc-sans: var(--dsw-font-family, -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif);
-}
+.ocean-tool-card,
+.oc-select-portal,
+.oc-palette-overlay {
+  --oc-sans: var(--dsw-font-family, "Inter Variable", Inter, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif);
+  --oc-mono: var(--dsw-font-mono, "JetBrains Mono Variable", "JetBrains Mono", ui-monospace, SFMono-Regular, Menlo, monospace);
 
-.ocean-studio {
-  display: flex;
-  flex-direction: column;
-  height: 100%;
-  min-height: 0;
-  color: var(--oc-ink);
-  background: var(--oc-surface);
-  font-family: var(--oc-sans);
-  font-size: 13px;
-  line-height: 1.48;
+  --oc-bg: var(--dsw-alias-bg-module-platform, #f6f8fa);
+  --oc-bg-sunken: #eef1f4;
+  --oc-surface: var(--dsw-alias-bg-layer-1, #ffffff);
+  --oc-surface-alt: var(--dsw-alias-card-fill, #f6f8fa);
+  --oc-surface-3: #eaeef2;
+  --oc-hover: #f0f3f6;
+  --oc-selected: #ddf4ff;
+  --oc-card: var(--oc-surface);
+  --oc-ink: var(--dsw-alias-label-primary, #1f2328);
+  --oc-ink-2: var(--dsw-alias-label-secondary, #4b535d);
+  --oc-ink-3: #57606a;
+  --oc-border: var(--dsw-alias-border-l2, #d8dee4);
+  --oc-border-strong: var(--dsw-alias-border-l3, #c3cad3);
+
+  --oc-accent: #0969da;
+  --oc-accent-soft: rgba(9, 105, 218, 0.1);
+  --oc-accent-border: rgba(9, 105, 218, 0.34);
+  --oc-teal: #1a7f37;
+  --oc-teal-soft: #dafbe1;
+  --oc-amber: #7a4b00;
+  --oc-amber-soft: rgba(210, 153, 34, 0.14);
+  --oc-danger: #cf222e;
+  --oc-danger-soft: #ffebe9;
+  --oc-shadow: 0 10px 30px rgba(31, 35, 40, 0.14);
 }
 
 body[data-ds-dark-theme] .ocean-studio,
 body[data-ds-dark-theme] .ocean-portal,
-body[data-ds-dark-theme] .ocean-tool-card {
-  --oc-accent: #0ea5e9;
-  --oc-accent-soft: rgba(56, 189, 248, 0.14);
-  --oc-accent-border: rgba(56, 189, 248, 0.34);
-  --oc-accent-ink: #ffffff;
-  --oc-teal: #2dd4bf;
-  --oc-teal-soft: rgba(45, 212, 191, 0.14);
-  --oc-coral: #fb923c;
-  --oc-coral-soft: rgba(251, 146, 60, 0.14);
-  --oc-amber: #fbbf24;
-  --oc-amber-soft: rgba(251, 191, 36, 0.14);
-  --oc-danger: #f87171;
-  --oc-danger-soft: rgba(248, 113, 113, 0.14);
-  --oc-surface: var(--dsw-alias-bg-layer-1, #18191b);
-  --oc-surface-alt: var(--dsw-alias-bg-module-platform, #212226);
-  --oc-card: var(--dsw-alias-card-fill, #1e2024);
-  --oc-border: var(--dsw-alias-border-l2, rgba(255, 255, 255, 0.1));
-  --oc-border-strong: var(--dsw-alias-border-l3, rgba(255, 255, 255, 0.18));
-  --oc-ink: var(--dsw-alias-label-primary, #f1f5f9);
-  --oc-ink-2: var(--dsw-alias-label-secondary, #cbd5e1);
-  --oc-ink-3: var(--dsw-alias-label-tertiary, #94a3b8);
+body[data-ds-dark-theme] .ocean-tool-card,
+body[data-ds-dark-theme] .oc-select-portal,
+body[data-ds-dark-theme] .oc-palette-overlay {
+  --oc-bg: var(--dsw-alias-bg-module-platform, #0b0e13);
+  --oc-bg-sunken: #07090d;
+  --oc-surface: var(--dsw-alias-bg-layer-1, #11151c);
+  --oc-surface-alt: var(--dsw-alias-card-fill, #161b23);
+  --oc-surface-3: #1d232d;
+  --oc-hover: #1a2029;
+  --oc-selected: #1b2a40;
+  --oc-card: var(--oc-surface);
+  --oc-ink: var(--dsw-alias-label-primary, #e6edf3);
+  --oc-ink-2: var(--dsw-alias-label-secondary, #aab4c0);
+  --oc-ink-3: #96a2b0;
+  --oc-border: var(--dsw-alias-border-l2, #232a35);
+  --oc-border-strong: var(--dsw-alias-border-l3, #2f3845);
+
+  --oc-accent: #58a6ff;
+  --oc-accent-soft: rgba(88, 166, 255, 0.14);
+  --oc-accent-border: rgba(88, 166, 255, 0.36);
+  --oc-teal: #3fb950;
+  --oc-teal-soft: rgba(46, 160, 67, 0.16);
+  --oc-amber: #d29922;
+  --oc-amber-soft: rgba(210, 153, 34, 0.14);
+  --oc-danger: #f85149;
+  --oc-danger-soft: rgba(248, 81, 73, 0.14);
+  --oc-shadow: 0 12px 34px rgba(0, 0, 0, 0.48);
+}
+
+.ocean-studio {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  height: 100%;
+  min-height: 0;
+  width: 100%;
+  background: var(--oc-bg);
+  color: var(--oc-ink);
+  font-family: var(--oc-sans);
+  font-size: 13px;
+  line-height: 1.5;
+  -webkit-font-smoothing: antialiased;
 }
 
 .ocean-studio * {
   box-sizing: border-box;
 }
 
+/* ---- Orbit Topbar & Breadcrumbs ---- */
 .ocean-studio-topbar {
   display: flex;
   align-items: center;
   justify-content: space-between;
   gap: 8px;
-  padding: 10px 14px 8px;
+  height: 44px;
+  padding: 0 14px;
   border-bottom: 1px solid var(--oc-border);
   background: var(--oc-surface);
   flex-shrink: 0;
@@ -91,34 +110,61 @@ body[data-ds-dark-theme] .ocean-tool-card {
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  width: 26px;
-  height: 26px;
-  border-radius: 7px;
+  width: 24px;
+  height: 24px;
+  border-radius: 6px;
   background: var(--oc-accent-soft);
   color: var(--oc-accent);
   flex-shrink: 0;
 }
 
-.ocean-brand-title {
-  font-weight: 600;
-  font-size: 13.5px;
-  letter-spacing: -0.01em;
+.ocean-crumbs {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+  font-size: 12.5px;
 }
 
-.ocean-brand-sub {
-  font-size: 11px;
+.ocean-crumbs-root {
+  color: var(--oc-ink-2);
+  font-weight: 500;
+  white-space: nowrap;
+}
+
+.ocean-crumbs-sep {
   color: var(--oc-ink-3);
+}
+
+.ocean-crumbs-here {
+  color: var(--oc-ink);
+  font-weight: 600;
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
 }
 
+.ocean-kbd {
+  display: inline-grid;
+  place-items: center;
+  min-width: 18px;
+  height: 18px;
+  padding: 0 5px;
+  border-radius: 4px;
+  border: 1px solid var(--oc-border-strong);
+  border-bottom-width: 2px;
+  background: var(--oc-surface-alt);
+  color: var(--oc-ink-2);
+  font: 10.5px var(--oc-mono);
+}
+
+/* ---- Orbit Hairline Underline Tabs ---- */
 .ocean-tabs {
   display: flex;
-  gap: 4px;
-  padding: 6px 14px;
+  gap: 2px;
+  padding: 0 14px;
   border-bottom: 1px solid var(--oc-border);
-  background: var(--oc-surface-alt);
+  background: var(--oc-surface);
   overflow-x: auto;
   flex-shrink: 0;
 }
@@ -126,43 +172,44 @@ body[data-ds-dark-theme] .ocean-tool-card {
 .ocean-tab {
   display: inline-flex;
   align-items: center;
-  gap: 5px;
-  padding: 5px 10px;
-  border-radius: 7px;
-  border: 1px solid transparent;
+  gap: 6px;
+  height: 36px;
+  padding: 0 10px;
+  border: none;
+  border-bottom: 2px solid transparent;
+  margin-bottom: -1px;
   background: transparent;
   color: var(--oc-ink-2);
-  font-size: 12px;
+  font-size: 12.5px;
   font-weight: 500;
   cursor: pointer;
   white-space: nowrap;
-  transition: background 0.14s ease, color 0.14s ease, border-color 0.14s ease;
+  transition: color 0.12s ease, border-color 0.12s ease;
 }
 
 .ocean-tab:hover {
-  background: var(--oc-accent-soft);
   color: var(--oc-ink);
 }
 
 .ocean-tab[aria-selected='true'] {
-  background: var(--oc-surface);
-  color: var(--oc-accent);
-  border-color: var(--oc-border);
-  box-shadow: 0 1px 2px rgba(0, 0, 0, 0.04);
+  color: var(--oc-ink);
+  font-weight: 600;
+  border-bottom-color: var(--oc-accent);
 }
 
 .ocean-tab-badge {
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  min-width: 16px;
-  height: 16px;
-  padding: 0 4px;
-  border-radius: 999px;
-  background: var(--oc-accent-soft);
-  color: var(--oc-accent);
-  font-size: 10px;
+  min-width: 17px;
+  height: 17px;
+  padding: 0 5px;
+  border-radius: 9px;
+  background: var(--oc-surface-3);
+  color: var(--oc-ink-2);
+  font-size: 10.5px;
   font-weight: 600;
+  font-variant-numeric: tabular-nums;
 }
 
 .ocean-scroll {
@@ -175,10 +222,48 @@ body[data-ds-dark-theme] .ocean-tool-card {
   gap: 12px;
 }
 
+/* ---- Orbit Structured Cards & Callouts ---- */
 .ocean-card {
-  background: var(--oc-card);
+  background: var(--oc-surface);
   border: 1px solid var(--oc-border);
-  border-radius: 10px;
+  border-radius: 8px;
+  padding: 12px 14px;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  min-width: 0;
+}
+
+.oc-card {
+  background: var(--oc-surface);
+  border: 1px solid var(--oc-border);
+  border-radius: 8px;
+  min-width: 0;
+}
+
+.oc-card-h {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 8px;
+  padding: 9px 14px;
+  border-bottom: 1px solid var(--oc-border);
+  background: var(--oc-surface);
+  border-top-left-radius: 7px;
+  border-top-right-radius: 7px;
+  font-size: 12.5px;
+  font-weight: 600;
+  color: var(--oc-ink);
+}
+
+.oc-card-h-sub {
+  font-weight: 400;
+  color: var(--oc-ink-3);
+  font-size: 11.5px;
+}
+
+.oc-card-b {
   padding: 12px 14px;
   display: flex;
   flex-direction: column;
@@ -193,7 +278,7 @@ body[data-ds-dark-theme] .ocean-tool-card {
 }
 
 .ocean-card-title {
-  font-size: 13px;
+  font-size: 12.5px;
   font-weight: 600;
   color: var(--oc-ink);
   display: flex;
@@ -203,7 +288,7 @@ body[data-ds-dark-theme] .ocean-tool-card {
 }
 
 .ocean-muted {
-  color: var(--oc-ink-3);
+  color: var(--oc-ink-2);
   font-size: 12px;
 }
 
@@ -214,96 +299,354 @@ body[data-ds-dark-theme] .ocean-tool-card {
   flex-wrap: wrap;
 }
 
+.ocean-row-end {
+  display: flex;
+  align-items: flex-end;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.oc-sub-divider {
+  border-top: 1px solid var(--oc-border);
+  padding-top: 12px;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
 .ocean-grid-2 {
   display: grid;
   grid-template-columns: repeat(2, minmax(0, 1fr));
-  gap: 8px;
+  gap: 10px;
 }
 
-@media (max-width: 420px) {
+@media (max-width: 440px) {
   .ocean-grid-2 {
     grid-template-columns: 1fr;
   }
 }
 
+/* ---- Orbit Key-Value & Param Chips ---- */
+.oc-kv {
+  display: grid;
+  grid-template-columns: max-content 1fr;
+  gap: 5px 14px;
+  align-items: baseline;
+  margin: 0;
+}
+
+.oc-kv dt {
+  color: var(--oc-ink-3);
+  font-size: 11.5px;
+}
+
+.oc-kv dd {
+  margin: 0;
+  min-width: 0;
+  font-size: 12px;
+  color: var(--oc-ink);
+  overflow-wrap: anywhere;
+}
+
+.oc-params {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 5px;
+  align-items: center;
+}
+
+.oc-param {
+  display: inline-flex;
+  align-items: center;
+  height: 22px;
+  padding: 0 7px;
+  border-radius: 5px;
+  background: var(--oc-surface-alt);
+  border: 1px solid var(--oc-border);
+  font-family: var(--oc-mono);
+  font-size: 11px;
+  color: var(--oc-ink);
+  white-space: nowrap;
+}
+
+.oc-param i {
+  font-style: normal;
+  color: var(--oc-ink-3);
+  margin-right: 3px;
+}
+
+.oc-context-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  flex-wrap: nowrap;
+  padding: 7px 11px;
+  border-radius: 8px;
+  border: 1px solid var(--oc-border);
+  background: var(--oc-surface);
+}
+
+.oc-context-main {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+  flex: 1;
+  flex-wrap: nowrap;
+  overflow: hidden;
+}
+
+.oc-context-main .oc-params {
+  flex: 1;
+  min-width: 0;
+  flex-wrap: nowrap;
+  overflow-x: auto;
+  scrollbar-width: none;
+}
+
+.oc-fchips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 5px;
+  align-items: center;
+}
+
+.oc-fchip {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  height: 24px;
+  padding: 0 9px;
+  border-radius: 12px;
+  border: 1px solid var(--oc-border);
+  background: var(--oc-surface);
+  color: var(--oc-ink-2);
+  font-size: 11.5px;
+  cursor: pointer;
+}
+
+.oc-fchip:hover {
+  background: var(--oc-hover);
+  color: var(--oc-ink);
+}
+
+.oc-fchip.is-on {
+  background: var(--oc-accent-soft);
+  border-color: var(--oc-accent-border);
+  color: var(--oc-accent);
+  font-weight: 500;
+}
+
+.oc-empty {
+  display: grid;
+  place-items: center;
+  text-align: center;
+  padding: 28px 18px;
+  gap: 8px;
+  border: 1px dashed var(--oc-border-strong);
+  border-radius: 8px;
+  background: var(--oc-surface);
+  color: var(--oc-ink-2);
+}
+
+.oc-empty h4 {
+  margin: 0;
+  font-size: 13.5px;
+  font-weight: 600;
+  color: var(--oc-ink);
+}
+
+.oc-empty p {
+  margin: 0;
+  max-width: 440px;
+  font-size: 12px;
+  color: var(--oc-ink-2);
+}
+
+/* ---- KPI Strip ---- */
 .ocean-kpi-strip {
   display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(100px, 1fr));
+  grid-template-columns: repeat(auto-fit, minmax(105px, 1fr));
   gap: 8px;
 }
 
 .ocean-kpi {
-  background: var(--oc-surface);
+  background: var(--oc-surface-alt);
   border: 1px solid var(--oc-border);
-  border-radius: 8px;
-  padding: 8px 10px;
+  border-radius: 6px;
+  padding: 7px 10px;
 }
 
 .ocean-kpi-label {
-  font-size: 10.5px;
-  text-transform: uppercase;
-  letter-spacing: 0.04em;
+  font-size: 11px;
+  font-weight: 600;
+  letter-spacing: 0.01em;
   color: var(--oc-ink-3);
 }
 
 .ocean-kpi-value {
-  font-size: 15px;
+  font-size: 14px;
   font-weight: 600;
   font-variant-numeric: tabular-nums;
   color: var(--oc-ink);
   margin-top: 2px;
 }
 
+/* ---- Orbit Calm Solid Buttons (Zero AI Gradients) ---- */
 .ocean-btn {
   display: inline-flex;
   align-items: center;
   justify-content: center;
   gap: 6px;
-  height: 30px;
-  padding: 0 11px;
-  border-radius: 7px;
+  height: 28px;
+  padding: 0 10px;
+  border-radius: 6px;
   border: 1px solid var(--oc-border-strong);
-  background: var(--oc-surface);
+  background: var(--oc-surface-alt);
   color: var(--oc-ink);
   font-size: 12px;
   font-weight: 500;
   text-decoration: none;
+  white-space: nowrap;
   cursor: pointer;
-  transition: background 0.14s ease, border-color 0.14s ease, opacity 0.14s ease;
+  transition: background 0.12s ease, border-color 0.12s ease, filter 0.12s ease;
 }
 
 .ocean-btn:hover:not(:disabled) {
-  background: var(--oc-surface-alt);
-  border-color: var(--oc-accent-border);
+  background: var(--oc-surface-3);
+  border-color: var(--oc-border-strong);
+  text-decoration: none;
 }
 
 .ocean-btn:disabled {
-  opacity: 0.52;
+  opacity: 0.5;
   cursor: not-allowed;
 }
 
 .ocean-btn-primary {
-  background: linear-gradient(135deg, #0284c7 0%, #0b5c7a 100%);
+  background: var(--oc-accent);
   color: #ffffff;
-  border-color: rgba(56, 189, 248, 0.38);
-  box-shadow: 0 2px 8px rgba(2, 132, 199, 0.25);
+  border-color: transparent;
+}
+
+body[data-ds-dark-theme] .ocean-btn-primary {
+  color: #0b0e13;
+  font-weight: 600;
 }
 
 .ocean-btn-primary:hover:not(:disabled) {
+  background: var(--oc-accent);
+  border-color: transparent;
   filter: brightness(1.08);
-  background: linear-gradient(135deg, #0ea5e9 0%, #0284c7 100%);
 }
 
-/* Telemetry Strip & Guided Missions */
+.ocean-btn-ghost {
+  border-color: transparent;
+  background: transparent;
+  color: var(--oc-ink-2);
+}
+
+.ocean-btn-ghost:hover:not(:disabled) {
+  background: var(--oc-hover);
+  color: var(--oc-ink);
+}
+
+.ocean-btn-sm {
+  height: 24px;
+  padding: 0 8px;
+  font-size: 11.5px;
+}
+
+/* ---- Segmented Control ---- */
+.ocean-segmented {
+  display: inline-flex;
+  align-self: flex-start;
+  max-width: 100%;
+  overflow-x: auto;
+  scrollbar-width: none;
+  border: 1px solid var(--oc-border-strong);
+  border-radius: 6px;
+  background: var(--oc-surface-alt);
+}
+
+.ocean-segmented button {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  height: 26px;
+  border: none;
+  border-right: 1px solid var(--oc-border-strong);
+  background: transparent;
+  color: var(--oc-ink-2);
+  padding: 0 10px;
+  font-size: 12px;
+  font-weight: 500;
+  cursor: pointer;
+  white-space: nowrap;
+}
+
+.ocean-segmented button:last-child {
+  border-right: none;
+}
+
+.ocean-segmented button:hover {
+  color: var(--oc-ink);
+  background: var(--oc-hover);
+}
+
+.ocean-segmented button[aria-pressed='true'] {
+  background: var(--oc-surface-3);
+  color: var(--oc-ink);
+  font-weight: 600;
+}
+
+/* ---- Pills ---- */
+.ocean-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  height: 22px;
+  padding: 0 8px;
+  border-radius: 11px;
+  font-size: 11px;
+  font-weight: 500;
+  background: var(--oc-surface-3);
+  color: var(--oc-ink-2);
+  white-space: nowrap;
+}
+
+.ocean-pill-ok {
+  background: var(--oc-teal-soft);
+  color: var(--oc-teal);
+}
+
+.ocean-pill-warn {
+  background: var(--oc-amber-soft);
+  color: var(--oc-amber);
+}
+
+.ocean-pill-alert,
+.ocean-pill-danger {
+  background: var(--oc-danger-soft);
+  color: var(--oc-danger);
+}
+
+.ocean-pill-accent {
+  background: var(--oc-accent-soft);
+  color: var(--oc-accent);
+}
+
+/* ---- Live Telemetry & Pulsing Dot ---- */
 .ocean-telemetry {
   display: flex;
   align-items: center;
   justify-content: space-between;
   gap: 8px;
   padding: 6px 10px;
-  border-radius: 9px;
+  border-radius: 8px;
   border: 1px solid var(--oc-border);
-  background: var(--oc-card);
+  background: var(--oc-surface);
   font-size: 11.5px;
   color: var(--oc-ink-2);
 }
@@ -322,13 +665,13 @@ body[data-ds-dark-theme] .ocean-tool-card {
 }
 
 .ocean-telemetry-dot.is-ok {
-  background: #10b981;
-  box-shadow: 0 0 0 3px rgba(16, 185, 129, 0.18);
+  background: var(--oc-teal);
+  box-shadow: 0 0 0 3px color-mix(in srgb, var(--oc-teal) 24%, transparent);
 }
 
 .ocean-telemetry-dot.is-warn {
-  background: #f59e0b;
-  box-shadow: 0 0 0 3px rgba(245, 158, 11, 0.18);
+  background: var(--oc-amber);
+  box-shadow: 0 0 0 3px color-mix(in srgb, var(--oc-amber) 24%, transparent);
 }
 
 .ocean-telemetry-sep {
@@ -337,39 +680,395 @@ body[data-ds-dark-theme] .ocean-tool-card {
   background: var(--oc-border-strong);
 }
 
-.ocean-mission-btn {
-  justify-content: flex-start;
-  height: auto;
-  padding: 9px 11px;
+/* ---- Forms & Inputs ---- */
+.ocean-field {
+  display: flex;
   flex-direction: column;
-  align-items: flex-start;
-  gap: 3px;
-  text-align: left;
+  gap: 4px;
+  flex: 1;
+  min-width: 125px;
 }
 
-.ocean-mission-title {
+.ocean-field label {
+  font-size: 11px;
+  font-weight: 500;
+  color: var(--oc-ink-2);
+}
+
+.ocean-input {
+  height: 28px;
+  padding: 0 9px;
+  border-radius: 6px;
+  border: 1px solid var(--oc-border-strong);
+  background: var(--oc-bg-sunken);
+  color: var(--oc-ink);
+  font-size: 12.5px;
+  font-family: var(--oc-sans);
+  outline: none;
+  width: 100%;
+}
+
+.ocean-input:focus {
+  border-color: var(--oc-accent);
+  box-shadow: 0 0 0 2px var(--oc-accent-soft);
+}
+
+/* ---- SkillNet-Grade Custom Portal Combobox (.oc-select) ---- */
+.oc-select {
+  display: inline-flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  width: 100%;
+  min-width: 120px;
+  height: 28px;
+  padding: 0 9px;
+  border-radius: 6px;
+  border: 1px solid var(--oc-border-strong);
+  background: var(--oc-surface-alt);
+  color: var(--oc-ink);
+  font-size: 12px;
+  font-weight: 500;
+  text-align: left;
+  cursor: pointer;
+  transition: border-color 0.12s ease, background 0.12s ease;
+}
+
+.oc-select.is-compact {
+  height: 25px;
+  padding: 0 8px;
+  font-size: 11.5px;
+}
+
+.oc-select:hover:not(:disabled) {
+  border-color: var(--oc-accent);
+  background: var(--oc-hover);
+}
+
+.oc-select:focus-visible,
+.oc-select[aria-expanded='true'] {
+  outline: none;
+  border-color: var(--oc-accent);
+  box-shadow: 0 0 0 2px var(--oc-accent-soft);
+}
+
+.oc-select:disabled {
+  opacity: 0.5;
+  cursor: not-allowed;
+}
+
+.oc-select-val {
   display: flex;
   align-items: center;
-  gap: 5px;
+  gap: 6px;
+  min-width: 0;
+  flex: 1;
+}
+
+.oc-select-label {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.oc-select-chev {
+  flex-shrink: 0;
+  color: var(--oc-ink-3);
+  transition: transform 0.14s ease;
+}
+
+.oc-select[aria-expanded='true'] .oc-select-chev {
+  transform: rotate(180deg);
+}
+
+.oc-select-badge {
+  display: inline-flex;
+  align-items: center;
+  height: 17px;
+  padding: 0 5px;
+  border-radius: 4px;
+  font-size: 10px;
   font-weight: 600;
+  white-space: nowrap;
+  flex-shrink: 0;
+}
+
+.oc-select-badge.tone-accent { background: var(--oc-accent-soft); color: var(--oc-accent); }
+.oc-select-badge.tone-ok { background: var(--oc-teal-soft); color: var(--oc-teal); }
+.oc-select-badge.tone-warn { background: var(--oc-amber-soft); color: var(--oc-amber); }
+.oc-select-badge.tone-muted { background: var(--oc-surface-3); color: var(--oc-ink-2); }
+
+.oc-select-portal {
+  position: fixed;
+  inset: 0;
+  z-index: 2000;
+  pointer-events: none;
+  font-family: var(--oc-sans);
+}
+
+.oc-select-menu {
+  position: fixed;
+  pointer-events: auto;
+  display: flex;
+  flex-direction: column;
+  padding: 5px;
+  border-radius: 8px;
+  border: 1px solid var(--oc-border-strong);
+  background: var(--oc-surface);
+  color: var(--oc-ink);
+  box-shadow: var(--oc-shadow);
+  overflow: hidden;
+}
+
+.oc-select-search {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 0 8px;
+  height: 30px;
+  margin-bottom: 4px;
+  border-radius: 6px;
+  border: 1px solid var(--oc-border);
+  background: var(--oc-bg-sunken);
+  color: var(--oc-ink-3);
+}
+
+.oc-select-search:focus-within {
+  border-color: var(--oc-accent);
+}
+
+.oc-select-search input {
+  flex: 1;
+  min-width: 0;
+  border: none;
+  outline: none;
+  background: transparent;
+  color: var(--oc-ink);
+  font-size: 12px;
+}
+
+.oc-select-options {
+  overflow-y: auto;
+  min-height: 0;
+  scrollbar-width: thin;
+}
+
+.oc-select-group {
+  padding: 6px 8px 3px;
+  font-size: 10.5px;
+  font-weight: 600;
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+  color: var(--oc-ink-3);
+}
+
+.oc-select-option {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 6px 8px;
+  border-radius: 6px;
+  cursor: pointer;
+}
+
+.oc-select-option.is-active {
+  background: var(--oc-hover);
+}
+
+.oc-select-option[aria-selected='true'] {
+  background: var(--oc-selected);
+}
+
+.oc-select-option.is-disabled {
+  opacity: 0.48;
+  cursor: not-allowed;
+}
+
+.oc-select-opt-main {
+  min-width: 0;
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.oc-select-opt-top {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.oc-select-opt-title {
   font-size: 12.5px;
+  font-weight: 500;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 
-.ocean-mission-sub {
+.oc-select-opt-meta {
+  font-family: var(--oc-mono);
+  font-size: 10.5px;
+  color: var(--oc-ink-3);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.oc-select-check {
+  flex-shrink: 0;
+  color: var(--oc-accent);
+}
+
+.oc-select-empty {
+  padding: 12px 8px;
+  text-align: center;
+  font-size: 12px;
+  color: var(--oc-ink-3);
+}
+
+/* ---- Orbit Command Palette (⌘K) ---- */
+.oc-palette-overlay {
+  position: fixed;
+  inset: 0;
+  z-index: 2100;
+  background: rgba(0, 0, 0, 0.5);
+  display: grid;
+  place-items: start center;
+  padding-top: 10vh;
+  font-family: var(--oc-sans);
+}
+
+.oc-palette {
+  width: min(520px, calc(100vw - 24px));
+  background: var(--oc-surface);
+  color: var(--oc-ink);
+  border: 1px solid var(--oc-border-strong);
+  border-radius: 10px;
+  box-shadow: var(--oc-shadow);
+  overflow: hidden;
+}
+
+.oc-palette-input {
+  width: 100%;
+  border: none;
+  border-bottom: 1px solid var(--oc-border);
+  background: transparent;
+  color: var(--oc-ink);
+  padding: 12px 14px;
+  font-size: 13.5px;
+  outline: none;
+}
+
+.oc-palette-items {
+  max-height: 56vh;
+  overflow-y: auto;
+  padding: 6px;
+}
+
+.oc-palette-group {
+  padding: 7px 10px 3px;
+  font-size: 10.5px;
+  font-weight: 600;
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+  color: var(--oc-ink-3);
+}
+
+.oc-palette-item {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 7px 10px;
+  border-radius: 6px;
+  cursor: pointer;
+}
+
+.oc-palette-item.is-on {
+  background: var(--oc-selected);
+}
+
+.oc-palette-ico {
+  color: var(--oc-ink-2);
+  flex-shrink: 0;
+}
+
+.oc-palette-label {
+  flex: 1;
+  min-width: 0;
+  font-size: 12.5px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.oc-palette-hint {
+  font-family: var(--oc-mono);
   font-size: 11px;
-  font-weight: 400;
-  opacity: 0.88;
-  line-height: 1.35;
+  color: var(--oc-ink-3);
+  white-space: nowrap;
 }
 
-/* Interactive Real Bathymetry Leaflet Map */
+/* ---- Orbit Hairline Tables ---- */
+.ocean-table {
+  width: 100%;
+  border-collapse: separate;
+  border-spacing: 0;
+  font-size: 12px;
+}
+
+.ocean-table th {
+  position: sticky;
+  top: 0;
+  z-index: 2;
+  background: var(--oc-surface);
+  text-align: left;
+  padding: 0 10px;
+  height: 30px;
+  border-bottom: 1px solid var(--oc-border);
+  font-size: 11px;
+  letter-spacing: 0.01em;
+  color: var(--oc-ink-3);
+  font-weight: 600;
+  white-space: nowrap;
+}
+
+.ocean-table td {
+  height: 36px;
+  padding: 5px 10px;
+  border-bottom: 1px solid var(--oc-border);
+  vertical-align: middle;
+}
+
+.ocean-table tr:last-child td {
+  border-bottom: none;
+}
+
+.ocean-table tr.is-click {
+  cursor: pointer;
+}
+
+.ocean-table tr.is-click:hover td {
+  background: var(--oc-hover);
+}
+
+.ocean-table tr.is-selected td {
+  background: var(--oc-selected);
+}
+
+.ocean-table tr.is-selected td:first-child {
+  box-shadow: inset 2.5px 0 0 var(--oc-accent);
+}
+
+/* ---- Interactive Leaflet Bathymetry Map ---- */
 .ocean-map-shell {
   position: relative;
   width: 100%;
-  border-radius: 9px;
+  border-radius: 7px;
   overflow: hidden;
   border: 1px solid var(--oc-border-strong);
-  background: #07192b;
+  background: #cfe2f3;
 }
 
 .ocean-map-shell.is-drawing .ocean-map-canvas {
@@ -380,19 +1079,26 @@ body[data-ds-dark-theme] .ocean-tool-card {
   width: 100%;
   height: 100%;
   z-index: 1;
-  background: #07192b;
+  background: #cfe2f3;
+}
+
+body[data-ds-dark-theme] .ocean-map-shell,
+body[data-ds-dark-theme] .ocean-map-canvas,
+.ocean-map-shell.is-dark-map,
+.ocean-map-shell.is-dark-map .ocean-map-canvas {
+  background: #0e1b2a;
 }
 
 body[data-ds-dark-theme] .ocean-tile-bathy {
-  filter: brightness(0.76) contrast(1.16) saturate(1.12);
+  filter: brightness(0.76) contrast(1.14) saturate(1.1);
 }
 
 .ocean-map-shell .leaflet-control-attribution {
-  background: rgba(15, 23, 42, 0.68) !important;
-  color: rgba(226, 232, 240, 0.78) !important;
+  background: rgba(11, 14, 19, 0.72) !important;
+  color: rgba(226, 232, 240, 0.8) !important;
   font-size: 9.5px !important;
   padding: 1px 6px !important;
-  border-top-left-radius: 6px;
+  border-top-left-radius: 5px;
 }
 
 .ocean-map-shell .leaflet-control-attribution a {
@@ -410,49 +1116,37 @@ body[data-ds-dark-theme] .ocean-tile-bathy {
   pointer-events: none;
 }
 
-.ocean-map-hud-tl {
-  top: 8px;
-  left: 8px;
-  flex-wrap: wrap;
-}
-
-.ocean-map-hud-tr {
-  top: 8px;
-  right: 8px;
-  flex-wrap: wrap;
-  justify-content: flex-end;
-  pointer-events: auto;
-}
-
-.ocean-map-hud-bl {
-  bottom: 8px;
-  left: 8px;
-  pointer-events: auto;
-}
+.ocean-map-hud-tl { top: 8px; left: 8px; flex-wrap: wrap; }
+.ocean-map-hud-tr { top: 8px; right: 8px; flex-wrap: wrap; justify-content: flex-end; pointer-events: auto; }
+.ocean-map-hud-bl { bottom: 8px; left: 8px; pointer-events: auto; }
 
 .ocean-map-chip {
   padding: 3px 8px;
   border-radius: 999px;
-  background: rgba(15, 23, 42, 0.78);
+  background: rgba(11, 14, 19, 0.78);
   backdrop-filter: blur(8px);
   border: 1px solid rgba(255, 255, 255, 0.16);
-  color: #e2e8f0;
+  color: #e6edf3;
   font-size: 10.5px;
   line-height: 1.3;
 }
 
 .ocean-map-chip.is-accent {
-  background: rgba(14, 165, 233, 0.9);
+  background: rgba(9, 105, 218, 0.92);
   color: #ffffff;
-  border-color: rgba(255, 255, 255, 0.35);
+}
+
+.ocean-map-chip.is-warn {
+  background: rgba(154, 103, 0, 0.92);
+  color: #fef3c7;
 }
 
 .ocean-map-seg {
   display: inline-flex;
   align-items: center;
   padding: 2px;
-  border-radius: 7px;
-  background: rgba(15, 23, 42, 0.78);
+  border-radius: 6px;
+  background: rgba(11, 14, 19, 0.78);
   backdrop-filter: blur(8px);
   border: 1px solid rgba(255, 255, 255, 0.16);
   gap: 2px;
@@ -466,7 +1160,7 @@ body[data-ds-dark-theme] .ocean-tile-bathy {
   gap: 4px;
   border: none;
   background: transparent;
-  color: #e2e8f0;
+  color: #e6edf3;
   font-size: 10.5px;
   font-weight: 500;
   padding: 3px 7px;
@@ -482,17 +1176,17 @@ body[data-ds-dark-theme] .ocean-tile-bathy {
 
 .ocean-map-seg button.is-active,
 .ocean-map-chip-btn.is-active {
-  background: #0284c7;
+  background: #0969da;
   color: #ffffff;
 }
 
 .ocean-map-chip-btn,
 .ocean-map-icon-btn {
-  background: rgba(15, 23, 42, 0.78);
+  background: rgba(11, 14, 19, 0.78);
   backdrop-filter: blur(8px);
   border: 1px solid rgba(255, 255, 255, 0.16);
-  border-radius: 7px;
-  height: 25px;
+  border-radius: 6px;
+  height: 24px;
 }
 
 .ocean-map-chip-btn.is-sst {
@@ -502,173 +1196,81 @@ body[data-ds-dark-theme] .ocean-tile-bathy {
 }
 
 .ocean-map-icon-btn {
-  width: 26px;
+  width: 25px;
   padding: 0;
   justify-content: center;
 }
 
 .ocean-argo-pin-dot {
   display: block;
-  width: 12px;
-  height: 12px;
+  width: 11px;
+  height: 11px;
   border-radius: 999px;
   background: #f97316;
   border: 2px solid #ffffff;
-  box-shadow: 0 0 0 4px rgba(249, 115, 22, 0.35);
+  box-shadow: 0 0 0 3px rgba(249, 115, 22, 0.35);
 }
 
-.ocean-btn-ghost {
-  border-color: transparent;
-  background: transparent;
-  color: var(--oc-ink-2);
-}
-
-.ocean-btn-ghost:hover:not(:disabled) {
-  background: var(--oc-accent-soft);
-  color: var(--oc-accent);
-}
-
-.ocean-btn-sm {
-  height: 25px;
-  padding: 0 8px;
-  font-size: 11.5px;
-}
-
-.ocean-pill {
-  display: inline-flex;
-  align-items: center;
-  gap: 4px;
-  padding: 2px 8px;
-  border-radius: 999px;
-  font-size: 11px;
-  font-weight: 500;
-  background: var(--oc-surface-alt);
-  color: var(--oc-ink-2);
-  border: 1px solid var(--oc-border);
-}
-
-.ocean-pill-ok {
-  background: var(--oc-teal-soft);
-  color: var(--oc-teal);
-  border-color: transparent;
-}
-
-.ocean-pill-warn {
-  background: var(--oc-amber-soft);
-  color: var(--oc-amber);
-  border-color: transparent;
-}
-
-.ocean-pill-alert {
-  background: var(--oc-coral-soft);
-  color: var(--oc-coral);
-  border-color: transparent;
-}
-
-.ocean-pill-accent {
-  background: var(--oc-accent-soft);
-  color: var(--oc-accent);
-  border-color: transparent;
-}
-
-.ocean-field {
+.ocean-map-legend-bar {
   display: flex;
-  flex-direction: column;
-  gap: 4px;
-  min-width: 0;
-  flex: 1;
-}
-
-.ocean-field label {
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 8px;
+  padding: 6px 10px;
+  border-radius: 6px;
+  border: 1px solid var(--oc-border);
+  background: var(--oc-surface-alt);
   font-size: 11px;
-  font-weight: 500;
   color: var(--oc-ink-2);
 }
 
-.ocean-input,
-.ocean-select {
-  height: 30px;
-  padding: 0 9px;
-  border-radius: 7px;
+.ocean-input-compact {
+  height: 24px;
+  padding: 0 7px;
+  border-radius: 5px;
   border: 1px solid var(--oc-border-strong);
   background: var(--oc-surface);
   color: var(--oc-ink);
-  font-size: 12px;
-  font-family: inherit;
-  width: 100%;
+  font-family: var(--oc-mono);
+  font-size: 11px;
+  outline: none;
 }
 
-.ocean-input:focus,
-.ocean-select:focus {
-  outline: 2px solid var(--oc-accent-border);
-  outline-offset: 0;
-  border-color: var(--oc-accent);
-}
-
-.ocean-segmented {
+.ocean-sst-legend {
   display: inline-flex;
-  padding: 2px;
-  border-radius: 8px;
-  background: var(--oc-surface-alt);
-  border: 1px solid var(--oc-border);
-  gap: 2px;
-  flex-wrap: wrap;
-}
-
-.ocean-segmented button {
-  border: none;
-  background: transparent;
-  color: var(--oc-ink-2);
-  padding: 4px 10px;
-  border-radius: 6px;
-  font-size: 11.5px;
-  font-weight: 500;
-  cursor: pointer;
-}
-
-.ocean-segmented button[aria-pressed='true'] {
-  background: var(--oc-surface);
-  color: var(--oc-accent);
-  box-shadow: 0 1px 2px rgba(0, 0, 0, 0.06);
-}
-
-.ocean-table {
-  width: 100%;
-  border-collapse: collapse;
-  font-size: 12px;
-}
-
-.ocean-table th,
-.ocean-table td {
-  text-align: left;
-  padding: 6px 7px;
-  border-bottom: 1px solid var(--oc-border);
-  vertical-align: middle;
-}
-
-.ocean-table th {
+  align-items: center;
+  gap: 6px;
+  font-family: var(--oc-mono);
   font-size: 10.5px;
-  text-transform: uppercase;
-  letter-spacing: 0.04em;
-  color: var(--oc-ink-3);
-  font-weight: 600;
+  color: var(--oc-ink-2);
 }
 
+.ocean-sst-ramp {
+  display: inline-block;
+  width: 84px;
+  height: 8px;
+  border-radius: 999px;
+  border: 1px solid var(--oc-border-strong);
+  background: linear-gradient(90deg, #1d4ed8 0%, #06b6d4 28%, #fde047 58%, #f97316 80%, #dc2626 100%);
+}
+
+/* ---- Code, Swatches, Figure Stage & Alerts ---- */
 .ocean-mono {
   font-family: var(--oc-mono);
   font-size: 11.5px;
 }
 
 .ocean-code {
-  background: var(--oc-surface);
+  background: var(--oc-bg-sunken);
   border: 1px solid var(--oc-border);
-  border-radius: 8px;
+  border-radius: 6px;
   padding: 10px 12px;
   font-family: var(--oc-mono);
   font-size: 11.5px;
   line-height: 1.5;
   overflow-x: auto;
-  max-height: 310px;
+  max-height: 360px;
   margin: 0;
   color: var(--oc-ink);
 }
@@ -676,7 +1278,7 @@ body[data-ds-dark-theme] .ocean-tile-bathy {
 .ocean-figure-stage {
   background: var(--oc-surface);
   border: 1px solid var(--oc-border);
-  border-radius: 10px;
+  border-radius: 8px;
   overflow: hidden;
   display: flex;
   flex-direction: column;
@@ -687,13 +1289,9 @@ body[data-ds-dark-theme] .ocean-tile-bathy {
   display: flex;
   align-items: flex-start;
   justify-content: center;
-  max-height: 340px;
+  max-height: 380px;
   overflow: auto;
-  padding: 10px;
-}
-
-body[data-ds-dark-theme] .ocean-figure-viewport {
-  background: #13171d;
+  padding: 4px;
 }
 
 .ocean-figure-viewport img {
@@ -704,8 +1302,8 @@ body[data-ds-dark-theme] .ocean-figure-viewport {
 }
 
 .ocean-figure-viewport img.is-fit {
-  max-height: 300px;
-  width: auto;
+  max-height: 360px;
+  width: 100%;
   object-fit: contain;
 }
 
@@ -714,7 +1312,7 @@ body[data-ds-dark-theme] .ocean-figure-viewport {
   align-items: center;
   justify-content: space-between;
   gap: 8px;
-  padding: 8px 12px;
+  padding: 7px 12px;
   border-top: 1px solid var(--oc-border);
   background: var(--oc-surface-alt);
   font-size: 11.5px;
@@ -722,18 +1320,19 @@ body[data-ds-dark-theme] .ocean-figure-viewport {
 
 .ocean-qartod-bar {
   display: flex;
-  height: 10px;
+  height: 9px;
   border-radius: 999px;
   overflow: hidden;
-  background: var(--oc-surface-alt);
+  background: var(--oc-surface-3);
   border: 1px solid var(--oc-border);
 }
 
 .ocean-warning-box {
-  padding: 8px 10px;
-  border-radius: 8px;
+  padding: 8px 11px;
+  border-radius: 6px;
+  border: 1px solid color-mix(in srgb, var(--oc-amber) 35%, transparent);
   background: var(--oc-amber-soft);
-  color: var(--oc-amber);
+  color: var(--oc-ink);
   font-size: 12px;
   display: flex;
   flex-direction: column;
@@ -741,37 +1340,93 @@ body[data-ds-dark-theme] .ocean-figure-viewport {
 }
 
 .ocean-error-box {
-  padding: 8px 10px;
-  border-radius: 8px;
+  padding: 8px 11px;
+  border-radius: 6px;
+  border: 1px solid color-mix(in srgb, var(--oc-danger) 35%, transparent);
   background: var(--oc-danger-soft);
   color: var(--oc-danger);
   font-size: 12px;
 }
 
 .ocean-toast {
-  position: fixed;
-  right: 16px;
-  bottom: 16px;
-  padding: 7px 14px;
+  position: absolute;
+  bottom: 14px;
+  left: 50%;
+  transform: translateX(-50%);
+  max-width: calc(100% - 28px);
+  padding: 6px 14px;
   border-radius: 999px;
-  background: var(--oc-ink);
-  color: var(--oc-surface);
-  font-size: 11.5px;
+  background: var(--oc-surface-3);
+  border: 1px solid var(--oc-border-strong);
+  color: var(--oc-ink);
+  font-size: 12px;
   font-weight: 500;
-  box-shadow: 0 8px 24px rgba(0, 0, 0, 0.28);
-  z-index: 60;
+  box-shadow: var(--oc-shadow);
+  z-index: 1200;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
   pointer-events: none;
 }
 
-/* Header Toggle & Composer Quick Entry */
+.ocean-cmap-grid {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 6px;
+}
+
+.ocean-cmap-btn {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  padding: 6px 8px;
+  border-radius: 6px;
+  border: 1px solid var(--oc-border);
+  background: var(--oc-surface-alt);
+  color: var(--oc-ink);
+  text-align: left;
+  font-size: 11px;
+  font-weight: 500;
+  cursor: pointer;
+}
+
+.ocean-cmap-btn:hover {
+  border-color: var(--oc-border-strong);
+  background: var(--oc-hover);
+}
+
+.ocean-cmap-btn.is-selected {
+  border-color: var(--oc-accent);
+  background: var(--oc-selected);
+  color: var(--oc-accent);
+  font-weight: 600;
+}
+
+.ocean-cmap-ramp {
+  display: block;
+  width: 100%;
+  height: 6px;
+  border-radius: 999px;
+  border: 1px solid rgba(128, 128, 128, 0.25);
+}
+
+.oc-tok-kw { color: #0969da; font-weight: 600; }
+body[data-ds-dark-theme] .oc-tok-kw { color: #58a6ff; }
+.oc-tok-str { color: #1a7f37; }
+body[data-ds-dark-theme] .oc-tok-str { color: #7ee787; }
+.oc-tok-num { color: #9a6700; }
+body[data-ds-dark-theme] .oc-tok-num { color: #ffa657; }
+.oc-tok-cmt { color: var(--oc-ink-3); font-style: italic; }
+
+/* ---- Chat Shell Integrations ---- */
 .ocean-header-btn {
   display: inline-flex;
   align-items: center;
   gap: 5px;
   height: 28px;
   padding: 0 9px;
-  border-radius: 7px;
-  border: 1px solid var(--dsw-alias-border-l2, rgba(128, 128, 128, 0.22));
+  border-radius: 6px;
+  border: 1px solid var(--dsw-alias-border-l2, rgba(128, 128, 128, 0.24));
   background: transparent;
   color: var(--dsw-alias-label-primary, inherit);
   font-size: 12px;
@@ -780,14 +1435,14 @@ body[data-ds-dark-theme] .ocean-figure-viewport {
 }
 
 .ocean-header-btn:hover {
-  background: var(--dsw-alias-interactive-bg-hover, rgba(56, 189, 248, 0.1));
+  background: var(--dsw-alias-interactive-bg-hover, rgba(88, 166, 255, 0.1));
 }
 
 .ocean-dot {
   width: 6px;
   height: 6px;
   border-radius: 999px;
-  background: #0f766e;
+  background: #1a7f37;
 }
 
 .ocean-quick-btn {
@@ -796,7 +1451,7 @@ body[data-ds-dark-theme] .ocean-figure-viewport {
   justify-content: center;
   width: 28px;
   height: 28px;
-  border-radius: 7px;
+  border-radius: 6px;
   border: none;
   background: transparent;
   color: var(--dsw-alias-label-secondary, currentColor);
@@ -805,22 +1460,21 @@ body[data-ds-dark-theme] .ocean-figure-viewport {
 
 .ocean-quick-btn:hover {
   background: var(--dsw-alias-interactive-bg-hover, rgba(128, 128, 128, 0.12));
-  color: #0b5c7a;
+  color: #0969da;
 }
 
-/* Document-portaled Menu */
 .ocean-portal {
   position: fixed;
   z-index: 9999;
-  width: 330px;
+  width: 340px;
   max-width: calc(100vw - 24px);
   max-height: 440px;
   overflow-y: auto;
   background: var(--oc-surface);
   color: var(--oc-ink);
   border: 1px solid var(--oc-border-strong);
-  border-radius: 12px;
-  box-shadow: 0 12px 32px rgba(0, 0, 0, 0.22);
+  border-radius: 10px;
+  box-shadow: var(--oc-shadow);
   padding: 10px;
   display: flex;
   flex-direction: column;
@@ -836,8 +1490,8 @@ body[data-ds-dark-theme] .ocean-figure-viewport {
   gap: 8px;
   width: 100%;
   text-align: left;
-  padding: 7px 9px;
-  border-radius: 8px;
+  padding: 6px 8px;
+  border-radius: 6px;
   border: 1px solid transparent;
   background: transparent;
   color: var(--oc-ink);
@@ -845,15 +1499,14 @@ body[data-ds-dark-theme] .ocean-figure-viewport {
 }
 
 .ocean-portal-item:hover {
-  background: var(--oc-accent-soft);
-  border-color: var(--oc-accent-border);
+  background: var(--oc-hover);
+  border-color: var(--oc-border);
 }
 
-/* Inline Chat Tool Card */
 .ocean-tool-card {
   border: 1px solid var(--oc-border);
-  border-radius: 10px;
-  background: var(--oc-card);
+  border-radius: 8px;
+  background: var(--oc-surface);
   color: var(--oc-ink);
   padding: 10px 12px;
   display: flex;
@@ -882,152 +1535,4 @@ body[data-ds-dark-theme] .ocean-figure-viewport {
 
 body[data-ds-dark-theme] .ocean-tool-thumb {
   background: #13171d;
-}
-
-/* Custom Styled Form Controls */
-.ocean-select {
-  appearance: none;
-  -webkit-appearance: none;
-  padding-right: 28px !important;
-  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='12' height='12' viewBox='0 0 24 24' fill='none' stroke='%2364748b' stroke-width='2.2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpolyline points='6 9 12 15 18 9'%3E%3C/polyline%3E%3C/svg%3E");
-  background-repeat: no-repeat;
-  background-position: right 9px center;
-  cursor: pointer;
-}
-
-body[data-ds-dark-theme] .ocean-select {
-  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='12' height='12' viewBox='0 0 24 24' fill='none' stroke='%2394a3b8' stroke-width='2.2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpolyline points='6 9 12 15 18 9'%3E%3C/polyline%3E%3C/svg%3E");
-}
-
-.ocean-select option {
-  background: var(--oc-surface);
-  color: var(--oc-ink);
-}
-
-/* Leaflet SST Legend Bar, Date Input & Colormap Swatches */
-.ocean-map-chip.is-warn {
-  background: rgba(180, 83, 9, 0.9);
-  border-color: rgba(251, 191, 36, 0.45);
-  color: #fef3c7;
-}
-
-.ocean-map-legend-bar {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  flex-wrap: wrap;
-  gap: 8px;
-  padding: 6px 10px;
-  border-radius: 8px;
-  border: 1px solid var(--oc-border);
-  background: var(--oc-surface);
-  font-size: 11px;
-  color: var(--oc-ink-2);
-}
-
-.ocean-input-compact {
-  height: 24px;
-  padding: 0 7px;
-  border-radius: 6px;
-  border: 1px solid var(--oc-border-strong);
-  background: var(--oc-surface-alt);
-  color: var(--oc-ink);
-  font-family: var(--oc-mono);
-  font-size: 11px;
-  outline: none;
-}
-
-.ocean-input-compact:focus {
-  border-color: var(--oc-accent);
-}
-
-.ocean-sst-legend {
-  display: inline-flex;
-  align-items: center;
-  gap: 6px;
-  font-family: var(--oc-mono);
-  font-size: 10.5px;
-  color: var(--oc-ink-2);
-}
-
-.ocean-sst-ramp {
-  display: inline-block;
-  width: 84px;
-  height: 8px;
-  border-radius: 999px;
-  border: 1px solid var(--oc-border-strong);
-  background: linear-gradient(90deg, #1d4ed8 0%, #06b6d4 28%, #fde047 58%, #f97316 80%, #dc2626 100%);
-}
-
-.ocean-cmap-grid {
-  display: grid;
-  grid-template-columns: repeat(3, minmax(0, 1fr));
-  gap: 6px;
-}
-
-.ocean-cmap-btn {
-  display: flex;
-  flex-direction: column;
-  gap: 4px;
-  padding: 6px 8px;
-  border-radius: 7px;
-  border: 1px solid var(--oc-border);
-  background: var(--oc-surface);
-  color: var(--oc-ink);
-  text-align: left;
-  font-size: 11px;
-  font-weight: 500;
-  cursor: pointer;
-  transition: border-color 0.14s ease, background 0.14s ease;
-}
-
-.ocean-cmap-btn:hover {
-  border-color: var(--oc-accent-border);
-  background: var(--oc-surface-alt);
-}
-
-.ocean-cmap-btn.is-selected {
-  border-color: var(--oc-accent);
-  background: var(--oc-accent-soft);
-  color: var(--oc-accent);
-  font-weight: 600;
-}
-
-.ocean-cmap-ramp {
-  display: block;
-  width: 100%;
-  height: 6px;
-  border-radius: 999px;
-  border: 1px solid rgba(128, 128, 128, 0.25);
-}
-
-/* Lightweight Syntax Highlighting Tokens */
-.oc-tok-kw {
-  color: #0284c7;
-  font-weight: 600;
-}
-
-body[data-ds-dark-theme] .oc-tok-kw {
-  color: #38bdf8;
-}
-
-.oc-tok-str {
-  color: #0f766e;
-}
-
-body[data-ds-dark-theme] .oc-tok-str {
-  color: #5eead4;
-}
-
-.oc-tok-num {
-  color: #c2410c;
-}
-
-body[data-ds-dark-theme] .oc-tok-num {
-  color: #fdba74;
-}
-
-.oc-tok-cmt {
-  color: var(--oc-ink-3);
-  font-style: italic;
 }

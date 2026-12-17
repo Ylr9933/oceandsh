@@ -2,6 +2,45 @@ import { oceanApi, patchSharedContext } from '../api/client';
 
 export type StudioTabId = 'observatory' | 'data' | 'analysis' | 'research' | 'reports';
 
+export function normalizeStudioTab(tab?: string | null): 'atlas' | 'explore' | 'data' | 'brief' {
+  switch (tab) {
+    case 'explore':
+    case 'analysis':
+      return 'explore';
+    case 'data':
+      return 'data';
+    case 'brief':
+    case 'research':
+    case 'reports':
+      return 'brief';
+    default:
+      return 'atlas';
+  }
+}
+
+export interface DatasetHeaderVariable {
+  name: string;
+  dims: string[];
+  units?: string | null;
+}
+
+export interface DatasetHeaderInfo {
+  path?: string;
+  kind: 'argo' | 'hindcast' | 'grid_4d' | 'grid_3d' | 'grid_2d' | 'timeseries' | 'tabular' | 'unreadable' | string;
+  summary_badge: string;
+  dimensions?: Record<string, number>;
+  variables: DatasetHeaderVariable[];
+  variable_count?: number;
+  has_time?: boolean;
+  has_depth?: boolean;
+  has_currents?: boolean;
+  has_latlon?: boolean;
+  has_argo_adjusted?: boolean;
+  has_argo_raw?: boolean;
+  vertical_kind?: string | null;
+  vertical_name?: string | null;
+}
+
 export interface WorkspaceDataset {
   name: string;
   path: string;
@@ -10,6 +49,7 @@ export interface WorkspaceDataset {
   bytes: number;
   modifiedAt: string;
   kind: string;
+  header?: DatasetHeaderInfo;
 }
 
 export interface OceanRunEntry {
@@ -46,8 +86,8 @@ export interface DiscoveredFloat {
 
 export interface StudioState {
   activeTab: StudioTabId;
-  activeSubLab: 'plots' | 'argo' | 'extremes' | 'evaluate';
-  activeResearchSub: 'oceangraph' | 'reproduce' | 'code';
+  activeSubLab: 'plots' | 'quality' | 'argo' | 'extremes' | 'evaluate';
+  activeResearchSub: 'dossier' | 'code' | 'oceangraph' | 'reproduce';
   cwd: string;
   sessionId?: string;
   selectedBasinId: string;
@@ -93,7 +133,7 @@ let pendingSyncPayload: Record<string, any> = {};
 let state: StudioState = {
   activeTab: 'observatory',
   activeSubLab: 'plots',
-  activeResearchSub: 'oceangraph',
+  activeResearchSub: 'dossier',
   cwd: '',
   sessionId: undefined,
   selectedBasinId: 'south_china_sea',
@@ -317,14 +357,64 @@ export async function refreshStatusAndCatalog() {
   }
 }
 
+export async function selectActiveDataset(path: string) {
+  if (!path) return null;
+  const switched = path !== state.activePath;
+  const ds = state.datasets.find(d => d.path === path);
+  const firstVar = ds?.header?.variables?.[0]?.name;
+  const patch: Partial<StudioState> = { activePath: path };
+  if (firstVar) patch.activeVariable = firstVar;
+  if (switched) {
+    const nextResults = { ...state.lastResults };
+    if (nextResults.summary?._path && nextResults.summary._path !== path) delete nextResults.summary;
+    if (nextResults.quality?._path && nextResults.quality._path !== path) delete nextResults.quality;
+    if (nextResults.plot?._path && nextResults.plot._path !== path) delete nextResults.plot;
+    patch.lastResults = nextResults;
+  }
+  patchStudio(patch);
+  if (state.inspectMeta?.summary?.path === path) return state.inspectMeta;
+  try {
+    const meta = await oceanApi('run', {
+      body: {
+        action: 'inspect',
+        path,
+        silent: true,
+        cwd: state.cwd || undefined,
+      },
+    });
+    if (state.activePath === path && meta?.metadata) {
+      const vars = meta.metadata.variables?.filter((v: any) => !String(v.name).toUpperCase().endsWith('_QC')) || [];
+      const nextPatch: Partial<StudioState> = { inspectMeta: meta };
+      if (vars.length > 0 && !vars.some((v: any) => v.name === state.activeVariable)) {
+        nextPatch.activeVariable = vars[0].name;
+      }
+      patchStudio(nextPatch, { syncToHost: false });
+    }
+    return meta;
+  } catch {
+    return null;
+  }
+}
+
 export async function refreshWorkspace(cwd?: string) {
   const target = cwd ?? state.cwd;
   try {
     const data = await oceanApi('workspace', { body: { cwd: target || undefined } });
-    patchStudio({
+    const nextDatasets: WorkspaceDataset[] = data.datasets || [];
+    const nextPatch: Partial<StudioState> = {
       cwd: data.root || target,
-      datasets: data.datasets || [],
-    }, { syncToHost: false });
+      datasets: nextDatasets,
+    };
+    const chosenPath = state.activePath && nextDatasets.some(d => d.path === state.activePath)
+      ? state.activePath
+      : (nextDatasets[0]?.path || '');
+    if (chosenPath && chosenPath !== state.activePath) {
+      nextPatch.activePath = chosenPath;
+    }
+    patchStudio(nextPatch, { syncToHost: false });
+    if (chosenPath && state.inspectMeta?.summary?.path !== chosenPath) {
+      void selectActiveDataset(chosenPath);
+    }
   } catch (err: any) {
     patchStudio({ error: err.message }, { syncToHost: false });
   }
@@ -343,11 +433,12 @@ export async function executeStudioAction(action: string, params: Record<string,
     });
 
     const runsPayload = await oceanApi('runs');
+    const taggedResult = { ...result, _path: params.path || state.activePath };
     const nextPatch: Partial<StudioState> = {
       busyAction: null,
       runs: runsPayload.runs || [],
       pinnedRunIds: (runsPayload.pinned || []).map((r: OceanRunEntry) => r.runId),
-      lastResults: { ...state.lastResults, [action]: result },
+      lastResults: { ...state.lastResults, [action]: taggedResult },
     };
 
     if (action === 'sample' && result.summary?.primary_path) {

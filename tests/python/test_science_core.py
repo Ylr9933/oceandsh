@@ -201,3 +201,54 @@ def test_argo_discovery_georeferenced_fallback(tmp_path: Path, monkeypatch):
     assert 3 <= floats[0]["lat"] <= 24 and 105 <= floats[0]["lon"] <= 122
     atl = next(f for f in floats if f["wmo"] == "6902746")
     assert atl["lat"] > 30.0 and atl["lon"] < 20.0
+
+
+def test_scan_headers_and_clean_calendar(tmp_path: Path):
+    sample = dispatch_action("sample", {}, cwd=tmp_path)
+    files = sample["summary"]["files"]
+
+    # Create a real-time Argo file lacking *_ADJUSTED arrays
+    rt_argo = tmp_path / "R5900001_001.nc"
+    xr.Dataset(
+        {
+            "PRES": (["N_PROF", "N_LEVELS"], [[10.0, 50.0, 150.0]]),
+            "TEMP": (["N_PROF", "N_LEVELS"], [[28.0, 24.0, 16.0]]),
+            "PSAL": (["N_PROF", "N_LEVELS"], [[33.8, 34.2, 34.6]]),
+        },
+        coords={"LATITUDE": (["N_PROF"], [15.0]), "LONGITUDE": (["N_PROF"], [115.0])},
+    ).to_netcdf(rt_argo)
+
+    # Gridded file without calendar attribute should return calendar=None (never "None")
+    no_cal = tmp_path / "baseline.nc"
+    xr.Dataset(
+        {"sst": (["lat", "lon"], np.full((4, 4), 25.0))},
+        coords={"lat": np.linspace(10, 13, 4), "lon": np.linspace(110, 113, 4)},
+    ).to_netcdf(no_cal)
+
+    scanned = dispatch_action(
+        "scan_headers",
+        {
+            "paths": [
+                files["spatial_field"],
+                files["argo_profile"],
+                files["extremes_series"],
+                files["forecast_hindcast"],
+                str(rt_argo),
+                str(no_cal),
+            ],
+        },
+        cwd=tmp_path,
+    )
+    by_path = scanned["headers"]
+    assert by_path[files["spatial_field"]]["kind"] == "grid_4d"
+    assert by_path[files["argo_profile"]]["kind"] == "argo"
+    assert by_path[files["argo_profile"]]["has_argo_adjusted"] is True
+    assert by_path[files["extremes_series"]]["kind"] == "timeseries"
+    assert by_path[files["forecast_hindcast"]]["kind"] == "hindcast"
+    assert by_path[str(rt_argo)]["kind"] == "argo"
+    assert by_path[str(rt_argo)]["has_argo_raw"] is True
+    assert by_path[str(rt_argo)]["has_argo_adjusted"] is False
+
+    ins = dispatch_action("inspect", {"path": str(no_cal)}, cwd=tmp_path)
+    assert ins["metadata"]["calendar"] is None
+

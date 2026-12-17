@@ -34,6 +34,8 @@ const MIME_BY_EXT = {
 };
 
 export function createOceanApiHandlers({ subprocess, bootstrap, runsStore, contextStore, defaultCwd }) {
+  const headerCache = new Map();
+
   function resolveCwd(requestedCwd) {
     return requestedCwd || contextStore?.get().cwd || defaultCwd || process.cwd();
   }
@@ -65,7 +67,38 @@ export function createOceanApiHandlers({ subprocess, bootstrap, runsStore, conte
     if (body?.cwd && contextStore) {
       contextStore.update({ cwd }, 'studio');
     }
-    return scanWorkspace(cwd);
+    const scanned = scanWorkspace(cwd);
+    const ncNeed = [];
+    for (const ds of scanned.datasets || []) {
+      const cacheKey = `${ds.path}:${ds.bytes}:${ds.modifiedAt}`;
+      if (headerCache.has(cacheKey)) {
+        ds.header = headerCache.get(cacheKey);
+      } else if (['.nc', '.nc4', '.cdf', '.h5', '.hdf5'].includes(ds.ext) && ncNeed.length < 25) {
+        ncNeed.push(ds);
+      }
+    }
+    if (ncNeed.length > 0) {
+      try {
+        const res = await executePythonAction(
+          subprocess,
+          'scan_headers',
+          { paths: ncNeed.map(d => d.path) },
+          { cwd, signal: req.signal },
+        );
+        const hdrs = res?.headers || {};
+        for (const ds of ncNeed) {
+          const h = hdrs[ds.path];
+          if (h) {
+            const cacheKey = `${ds.path}:${ds.bytes}:${ds.modifiedAt}`;
+            headerCache.set(cacheKey, h);
+            ds.header = h;
+          }
+        }
+      } catch {
+        // Non-fatal when Python runtime is not bootstrapped yet
+      }
+    }
+    return scanned;
   }
 
   async function handleContext(req) {

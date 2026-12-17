@@ -228,7 +228,8 @@ def inspect_dataset(params: dict[str, Any], cwd: str | Path | None = None) -> di
             calendar = None
             if time_name and ds[time_name].size > 0:
                 t_da = ds[time_name]
-                calendar = t_da.attrs.get("calendar") or getattr(getattr(t_da.values.flat[0], "calendar", None), "__str__", lambda: None)()
+                raw_cal = t_da.attrs.get("calendar") or getattr(t_da.values.flat[0], "calendar", None)
+                calendar = str(raw_cal) if raw_cal else None
                 try:
                     t_vals = [str(v)[:19] for v in t_da.values.flat]
                     time_cov = {"start": t_vals[0], "end": t_vals[-1], "steps": len(t_vals), "time_name": time_name}
@@ -337,4 +338,109 @@ def inspect_dataset(params: dict[str, Any], cwd: str | Path | None = None) -> di
         "metadata": info,
         "warnings": dedup_warnings,
         "manifest": manifest,
+    }
+
+
+def _classify_header(ds: xr.Dataset, path: Path) -> dict[str, Any]:
+    """Read only CF coordinate/variable headers without loading data values or creating run artifacts."""
+    all_vars = set(ds.data_vars) | set(ds.coords)
+    has_argo_adj = {"PRES_ADJUSTED", "TEMP_ADJUSTED", "PSAL_ADJUSTED"}.issubset(all_vars)
+    has_argo_raw = {"PRES", "TEMP", "PSAL"}.issubset(all_vars)
+    is_argo = has_argo_adj or has_argo_raw
+
+    lat_name = find_coord_name(ds, LAT_ALIASES, {"latitude"})
+    lon_name = find_coord_name(ds, LON_ALIASES, {"longitude"})
+    time_name = find_coord_name(ds, TIME_ALIASES, {"time"})
+    vert = classify_vertical_coordinate(ds)
+    vert_name = vert.get("name")
+
+    vars_meta: list[dict[str, Any]] = []
+    for vname, da in ds.data_vars.items():
+        if str(vname).upper().endswith("_QC"):
+            continue
+        vars_meta.append({
+            "name": str(vname),
+            "dims": [str(d) for d in da.dims],
+            "units": str(da.attrs.get("units")) if da.attrs.get("units") else None,
+        })
+
+    var_names = [v["name"] for v in vars_meta]
+    low_vars = {v.lower() for v in var_names}
+    has_currents = bool(low_vars & {"u", "uo", "u_vel", "ugos"}) and bool(low_vars & {"v", "vo", "v_vel", "vgos"})
+    has_time = bool(time_name and int(ds.sizes.get(time_name, 0)) > 1)
+    has_depth = bool(vert_name and int(ds.sizes.get(vert_name, 0)) > 1 and not is_argo)
+    has_latlon = bool(lat_name and lon_name)
+
+    spatial_vars = [v for v in vars_meta if lat_name in v["dims"] and lon_name in v["dims"]]
+    is_hindcast = (
+        any(v.lower().startswith("obs") for v in var_names) and any(v.lower().startswith("model") for v in var_names)
+    ) or (
+        len(spatial_vars) >= 2 and any("model" in v["name"].lower() or "forecast" in v["name"].lower() or "xihe" in v["name"].lower() or "hycom" in v["name"].lower() for v in spatial_vars)
+    )
+
+    v_label = "1 var" if len(var_names) == 1 else f"{len(var_names)} vars"
+    if is_argo:
+        kind = "argo"
+        mode_tag = "Adjusted" if has_argo_adj else "Real-time"
+        summary_badge = f"Argo ({mode_tag})"
+    elif is_hindcast:
+        kind = "hindcast"
+        f_label = "1 field" if len(spatial_vars) == 1 else f"{len(spatial_vars)} fields"
+        summary_badge = f"Hindcast · {f_label}"
+    elif has_latlon and has_depth and has_time:
+        kind = "grid_4d"
+        summary_badge = f"4D Grid · {v_label}"
+    elif has_latlon and (has_depth or has_time):
+        kind = "grid_3d"
+        summary_badge = f"3D Grid · {v_label}"
+    elif has_latlon:
+        kind = "grid_2d"
+        summary_badge = f"2D Grid · {v_label}"
+    elif time_name:
+        kind = "timeseries"
+        steps = int(ds.sizes.get(time_name, 0))
+        summary_badge = f"Series · {steps} steps"
+    else:
+        kind = "tabular"
+        summary_badge = f"Dataset · {v_label}"
+
+    return {
+        "path": str(path),
+        "kind": kind,
+        "summary_badge": summary_badge,
+        "dimensions": {str(k): int(v) for k, v in ds.sizes.items()},
+        "variables": vars_meta[:24],
+        "variable_count": len(vars_meta),
+        "has_time": has_time,
+        "has_depth": has_depth,
+        "has_currents": has_currents,
+        "has_latlon": has_latlon,
+        "has_argo_adjusted": has_argo_adj,
+        "has_argo_raw": has_argo_raw,
+        "vertical_kind": vert.get("kind"),
+        "vertical_name": vert_name,
+    }
+
+
+def scan_dataset_headers(params: dict[str, Any], cwd: str | Path | None = None) -> dict[str, Any]:
+    """Batch-read NetCDF headers for workspace indexing without reading heavy arrays or creating manifests."""
+    raw_paths = params.get("paths") or []
+    headers: dict[str, Any] = {}
+    for raw_p in raw_paths[:30]:
+        try:
+            p = resolve_input_path(str(raw_p), cwd=cwd)
+            if p.suffix.lower() not in {".nc", ".nc4", ".cdf", ".h5", ".hdf5"}:
+                continue
+            ds = open_netcdf_dataset(p)
+            try:
+                headers[str(raw_p)] = _classify_header(ds, p)
+            finally:
+                ds.close()
+        except Exception as exc:  # noqa: BLE001
+            headers[str(raw_p)] = {"kind": "unreadable", "summary_badge": "Header error", "error": str(exc), "variables": []}
+    return {
+        "action": "scan_headers",
+        "status": "ok",
+        "headers": headers,
+        "warnings": [],
     }

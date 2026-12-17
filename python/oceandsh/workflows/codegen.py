@@ -27,8 +27,12 @@ import xarray as xr
 
 ds = xr.open_dataset(r"{path}")
 da = ds["{variable}"]
-if "time" in da.dims:
-    da = da.isel(time=0)
+if "{time}" in da.dims:
+    da = da.isel({{"{time}": 0}})
+for zdim in {z_tuple}:
+    if zdim in da.dims:
+        da = da.isel({{zdim: 0}})
+        break
 weights = np.cos(np.deg2rad(ds["{lat}"]))
 mean_val = float(da.weighted(weights).mean())
 print(f"Area-weighted mean {variable}: {{mean_val:.3f}} {{da.attrs.get('units', '')}}")
@@ -46,8 +50,13 @@ import numpy as np
 import xarray as xr
 
 ds = xr.open_dataset(r"{path}")
-u = ds["{u_var}"].isel(time=0) if "time" in ds["{u_var}"].dims else ds["{u_var}"]
-v = ds["{v_var}"].isel(time=0) if "time" in ds["{v_var}"].dims else ds["{v_var}"]
+u = ds["{u_var}"].isel({{"{time}": 0}}) if "{time}" in ds["{u_var}"].dims else ds["{u_var}"]
+v = ds["{v_var}"].isel({{"{time}": 0}}) if "{time}" in ds["{v_var}"].dims else ds["{v_var}"]
+for zdim in {z_tuple}:
+    if zdim in u.dims:
+        u = u.isel({{zdim: 0}})
+    if zdim in v.dims:
+        v = v.isel({{zdim: 0}})
 speed = np.hypot(u, v)
 
 fig, ax = plt.subplots(figsize=(8.5, 5.2))
@@ -90,8 +99,12 @@ import xarray as xr
 ds = xr.open_dataset(r"{path}")
 da = ds["{variable}"]
 if da.ndim > 1:
-    da = da.mean(dim=[d for d in da.dims if d != "time"])
-dates = pd.to_datetime(ds["time"].values)
+    if "{lat}" in da.dims:
+        weights = np.cos(np.deg2rad(ds["{lat}"]))
+        da = da.weighted(weights).mean(dim=[d for d in da.dims if d != "{time}"])
+    else:
+        da = da.mean(dim=[d for d in da.dims if d != "{time}"])
+dates = pd.to_datetime(ds["{time}"].values)
 vals = da.to_numpy()
 doy = dates.dayofyear.to_numpy()
 
@@ -129,11 +142,12 @@ ncfile = '{path}';
 lon = double(ncread(ncfile, '{lon}'));
 lat = double(ncread(ncfile, '{lat}'));
 fld = double(ncread(ncfile, '{variable}'));
-if ndims(fld) == 3, fld = fld(:,:,1); end
+if ndims(fld) == 4, fld = fld(:,:,1,1); elseif ndims(fld) == 3, fld = fld(:,:,1); end
 [LON, LAT] = meshgrid(lon, lat);
 w = cosd(LAT);
-valid = ~isnan(fld');
-w_mean = sum(fld'(valid) .* w(valid)) / sum(w(valid));
+fld_t = fld';
+valid = ~isnan(fld_t);
+w_mean = sum(fld_t(valid) .* w(valid)) / sum(w(valid));
 fprintf('Area-weighted mean {variable}: %.3f\\n', w_mean);
 figure; pcolor(LON, LAT, fld'); shading flat; colorbar;
 title('{variable} Spatial Field'); xlabel('Longitude'); ylabel('Latitude');
@@ -144,7 +158,7 @@ lon = double(ncread(ncfile, '{lon}'));
 lat = double(ncread(ncfile, '{lat}'));
 u = double(ncread(ncfile, '{u_var}'));
 v = double(ncread(ncfile, '{v_var}'));
-if ndims(u) == 3, u = u(:,:,1); v = v(:,:,1); end
+if ndims(u) == 4, u = u(:,:,1,1); v = v(:,:,1,1); elseif ndims(u) == 3, u = u(:,:,1); v = v(:,:,1); end
 spd = hypot(u', v');
 [LON, LAT] = meshgrid(lon, lat);
 figure; pcolor(LON, LAT, spd); shading flat; colorbar; hold on;
@@ -240,16 +254,54 @@ def generate_code(params: dict[str, Any], cwd: str | Path | None = None) -> dict
         except Exception:  # noqa: BLE001
             display_path = Path(raw_path).name
 
+    detected = {}
+    if raw_path != "ocean_dataset.nc":
+        try:
+            from ..core.validation import open_netcdf_dataset, resolve_input_path
+            from ..data.inspect import LAT_ALIASES, LON_ALIASES, TIME_ALIASES, classify_vertical_coordinate, find_coord_name
+
+            resolved_nc = resolve_input_path(raw_path, cwd=cwd)
+            if resolved_nc.is_file() and resolved_nc.suffix.lower() in {".nc", ".nc4", ".cdf"}:
+                ds_hdr = open_netcdf_dataset(resolved_nc)
+                try:
+                    data_names = [str(v) for v in ds_hdr.data_vars if not str(v).upper().endswith("_QC")]
+                    detected["lat"] = find_coord_name(ds_hdr, LAT_ALIASES, {"latitude"}) or "lat"
+                    detected["lon"] = find_coord_name(ds_hdr, LON_ALIASES, {"longitude"}) or "lon"
+                    detected["time"] = find_coord_name(ds_hdr, TIME_ALIASES, {"time"}) or "time"
+                    detected["depth"] = classify_vertical_coordinate(ds_hdr).get("name") or "depth"
+                    if data_names:
+                        detected["variable"] = data_names[0]
+                    for v in data_names:
+                        low = v.lower()
+                        if low in {"u", "uo", "u_surf", "eastward_sea_water_velocity"}:
+                            detected["u_var"] = v
+                        elif low in {"v", "vo", "v_surf", "northward_sea_water_velocity"}:
+                            detected["v_var"] = v
+                        elif low.startswith("obs"):
+                            detected["obs_var"] = v
+                        elif low.startswith(("model", "fcst", "xihe", "hycom")) and "model_var" not in detected:
+                            detected["model_var"] = v
+                        elif "area" in low:
+                            detected["weight_var"] = v
+                finally:
+                    ds_hdr.close()
+        except Exception:  # noqa: BLE001
+            detected = {}
+
+    z_candidates = tuple(dict.fromkeys([str(params.get("depth_name") or detected.get("depth") or "depth"), "depth", "zlev", "deptht", "lev"]))
     ctx_vars = {
         "path": display_path,
-        "variable": str(params.get("variable") or "sst"),
-        "lat": str(params.get("lat_name") or "lat"),
-        "lon": str(params.get("lon_name") or "lon"),
-        "u_var": str(params.get("u_var") or "u"),
-        "v_var": str(params.get("v_var") or "v"),
-        "obs_var": str(params.get("obs_var") or "obs_sst"),
-        "model_var": str(params.get("model_var") or "model_xihe"),
-        "weight_var": str(params.get("weight_var") or "cell_area"),
+        "variable": str(params.get("variable") or detected.get("variable") or "sst"),
+        "lat": str(params.get("lat_name") or detected.get("lat") or "lat"),
+        "lon": str(params.get("lon_name") or detected.get("lon") or "lon"),
+        "time": str(params.get("time_name") or detected.get("time") or "time"),
+        "depth": z_candidates[0],
+        "z_tuple": repr(z_candidates),
+        "u_var": str(params.get("u_var") or detected.get("u_var") or "u"),
+        "v_var": str(params.get("v_var") or detected.get("v_var") or "v"),
+        "obs_var": str(params.get("obs_var") or detected.get("obs_var") or "obs_sst"),
+        "model_var": str(params.get("model_var") or detected.get("model_var") or "model_xihe"),
+        "weight_var": str(params.get("weight_var") or detected.get("weight_var") or "cell_area"),
     }
 
     py_code = PYTHON_TEMPLATES[task].format(**ctx_vars)

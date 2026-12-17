@@ -169,22 +169,24 @@ def render_ocean_plot(params: dict[str, Any], cwd: str | Path | None = None) -> 
             cbar = fig.colorbar(mesh, ax=ax, pad=0.025, extend="both", shrink=0.92)
             cbar.set_label(cb_label)
 
-            step_x = max(1, len(lons) // 20)
-            step_y = max(1, len(lats) // 20)
+            step_x = max(1, len(lons) // 18)
+            step_y = max(1, len(lats) // 18)
+            ref_speed = round(float(np.nanpercentile(speed[np.isfinite(speed)], 90)), 2) if np.any(np.isfinite(speed)) else 0.5
+            ref_speed = max(ref_speed, 0.1)
             q = ax.quiver(
                 lons[::step_x],
                 lats[::step_y],
                 u_arr[::step_y, ::step_x],
                 v_arr[::step_y, ::step_x],
                 color="#0F172A",
-                alpha=0.88,
+                alpha=0.9,
                 scale_units="inches",
-                scale=2.2,
-                width=0.0027,
+                scale=ref_speed * 5.2,
+                width=0.004,
+                headwidth=4.0,
+                headlength=4.8,
                 zorder=4,
             )
-            ref_speed = round(float(np.nanpercentile(speed[np.isfinite(speed)], 90)), 2) if np.any(np.isfinite(speed)) else 0.5
-            ref_speed = max(ref_speed, 0.1)
             ax.quiverkey(q, 0.87, 1.025, ref_speed, f"{ref_speed:.2f} m s\u207b\u00b9", labelpos="E", coordinates="axes")
 
             apply_geo_ticks(ax, float(np.mean(lats)))
@@ -244,6 +246,9 @@ def render_ocean_plot(params: dict[str, Any], cwd: str | Path | None = None) -> 
                 raise ValueError(f"Variable '{var_name}' not found.")
             da = ds[var_name]
             notes: list[str] = []
+            if vert_name and vert_name in da.dims and int(da.sizes.get(vert_name, 0)) > 1:
+                da, d_notes = _select_slice(da, 0, depth_idx, None, vert_name)
+                notes.extend(d_notes)
             if da.ndim > 1 and time_name and time_name in da.dims:
                 spatial = [d for d in da.dims if d != time_name]
                 da, weighted = weighted_spatial_mean(da, lat_name, spatial)

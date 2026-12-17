@@ -224,7 +224,7 @@ export const TOOL_SPECS = {
     description: 'Synchronize Ocean Studio right-sidebar map, study region bbox, active dataset, depth/time slice, NASA SST overlay, or active tab so the scientist sees updates live.',
     properties: {
       tab: { type: 'string', enum: ['observatory', 'data', 'analysis', 'research', 'reports'] },
-      sub_lab: { type: 'string', enum: ['plots', 'argo', 'extremes', 'evaluate'] },
+      sub_lab: { type: 'string', enum: ['plots', 'quality', 'argo', 'extremes', 'evaluate'] },
       bbox: bboxProp,
       active_path: str,
       variable: str,

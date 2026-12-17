@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
-import { existsSync, mkdtempSync, readFileSync, rmSync } from 'node:fs';
+import { existsSync, mkdtempSync, readFileSync, readdirSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import test from 'node:test';
@@ -235,6 +235,16 @@ test('contextStore, SSE events stream, save_script safety, and disk run hydratio
     assert.equal(sampleRes.status, 'ok');
     assert.ok(contextStore.get().activePath);
 
+    // 2b. Verify POST /api/oceandsh/workspace returns enriched NetCDF headers per file
+    const wsRes = await handlers.workspace.handler(new Request('http://localhost/api/oceandsh/workspace', {
+      method: 'POST',
+      body: JSON.stringify({ cwd: workDir }),
+    }));
+    const gridFile = wsRes.datasets.find(d => d.path === sampleRes.summary.primary_path);
+    assert.ok(gridFile?.header, 'workspace route must enrich datasets with header metadata');
+    assert.equal(gridFile.header.kind, 'grid_4d');
+    assert.ok(gridFile.header.variables.some(v => v.name === 'sst'));
+
     // 3. Re-hydrate a brand new runsStore from disk & verify non-default plot filenames survive
     const curPlot = await handlers.run.handler(new Request('http://localhost/api/oceandsh/run', {
       method: 'POST',
@@ -289,6 +299,30 @@ test('contextStore, SSE events stream, save_script safety, and disk run hydratio
   } finally {
     rmSync(workDir, { recursive: true, force: true });
   }
+});
+
+test('client TSX contains zero native <select> elements and zero canned prompt templates', () => {
+  const tsxFiles = [];
+  function walk(dir) {
+    for (const ent of readdirSync(dir, { withFileTypes: true })) {
+      const p = join(dir, ent.name);
+      if (ent.isDirectory() && ent.name !== 'dist' && ent.name !== 'node_modules') {
+        walk(p);
+      } else if (ent.isFile() && ent.name.endsWith('.tsx')) {
+        tsxFiles.push(p);
+      }
+    }
+  }
+  walk(join(ROOT, 'client'));
+  assert.ok(tsxFiles.length > 0);
+  for (const file of tsxFiles) {
+    const src = readFileSync(file, 'utf8');
+    assert.equal(/<select[\s>]/i.test(src), false, `Native <select> forbidden in ${file}`);
+  }
+
+  const bundle = readFileSync(join(ROOT, 'client', 'dist', 'panel.js'), 'utf8');
+  assert.equal(bundle.includes('Use ocean-scientist:'), false, 'Canned Use ocean-scientist prompt forbidden');
+  assert.equal(bundle.includes('with ocean_inspect'), false, 'Canned Inspect prompt forbidden');
 });
 
 test('repository passes English-only gate and npm pack dry-run includes required bundle files', () => {

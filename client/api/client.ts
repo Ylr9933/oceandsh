@@ -30,7 +30,7 @@ export async function sendToAgent(
   ctx: any,
   sessionId: string | undefined,
   prompt: string,
-  options: { autoSend?: boolean; inputActions?: { setDraft?: (text: string) => void } } = {},
+  options: { autoSend?: boolean; inputActions?: { setDraft?: (text: string) => void; getDraft?: () => string } } = {},
 ): Promise<{ ok: boolean; sent?: boolean; error?: string }> {
   const autoSend = options.autoSend ?? true;
 
@@ -60,13 +60,27 @@ export async function sendToAgent(
           // Fall back gracefully to composer draft initialization
         }
       }
+      if (typeof ctx.conversation.input.for === 'function' && retained?.binding?.ctx) {
+        try {
+          const inp = ctx.conversation.input.for(retained.binding.ctx);
+          if (!autoSend && typeof inp?.setDraft === 'function') {
+            const existing = typeof inp.getDraft === 'function' ? String(inp.getDraft() || '').trim() : '';
+            inp.setDraft(existing ? `${existing}\n${prompt}` : prompt);
+            inp.focus?.();
+            ctx.uiWorkspace?.openSession?.(sessionId);
+            return { ok: true, sent: false };
+          }
+        } catch {
+          // Fallback to requestDraftInitialization
+        }
+      }
       if (ctx.conversation.input.requestDraftInitialization) {
         const result = ctx.conversation.input.requestDraftInitialization(retained.binding, {
           prompt,
-          whenDraftExists: 'replace',
+          whenDraftExists: 'ignore',
         });
         if (result !== 'applied') {
-          return { ok: false, error: 'Chat composer is currently busy submitting a message.' };
+          return { ok: false, error: 'Composer already has an active draft — clear or send it first.' };
         }
         ctx.uiWorkspace?.openSession?.(sessionId);
         return { ok: true, sent: false };
@@ -77,7 +91,8 @@ export async function sendToAgent(
   }
 
   if (typeof options.inputActions?.setDraft === 'function') {
-    options.inputActions.setDraft(prompt);
+    const existing = typeof options.inputActions.getDraft === 'function' ? String(options.inputActions.getDraft() || '').trim() : '';
+    options.inputActions.setDraft(!autoSend && existing ? `${existing}\n${prompt}` : prompt);
     return { ok: true, sent: false };
   }
   return { ok: false, error: 'Open an active conversation session to collaborate with the Agent.' };
@@ -96,4 +111,34 @@ export function openStudioTab(ctx: any, params?: Record<string, unknown>) {
   } catch {
     // Ignore when no session is mounted yet
   }
+}
+
+export function focusAgentChat(
+  ctx: any,
+  sessionId: string | undefined,
+): { ok: boolean; error?: string } {
+  if (sessionId && ctx?.sessions?.retain && ctx?.conversation?.input) {
+    const retained = ctx.sessions.retain(sessionId, { source: 'oceandsh-studio' });
+    try {
+      ctx.uiWorkspace?.openSession?.(sessionId);
+      if (typeof ctx.conversation.input.for === 'function' && retained?.binding?.ctx) {
+        try {
+          ctx.conversation.input.for(retained.binding.ctx)?.focus?.();
+          return { ok: true };
+        } catch {
+          // Fall through to DOM fallback
+        }
+      }
+    } finally {
+      retained.release();
+    }
+  }
+  if (typeof document !== 'undefined') {
+    const el = document.querySelector<HTMLElement>('textarea:not([data-oceandsh-studio] *), [contenteditable="true"]');
+    if (el) {
+      el.focus();
+      return { ok: true };
+    }
+  }
+  return { ok: false, error: 'Open or start a chat session first.' };
 }
