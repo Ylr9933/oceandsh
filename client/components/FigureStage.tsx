@@ -1,5 +1,5 @@
 import { useState } from 'react';
-import { Download, MessageSquare, Pin, ZoomIn, ZoomOut } from 'lucide-react';
+import { Download, MessageSquare, Minus, Pin, Plus } from 'lucide-react';
 
 interface FigureStageProps {
   imageUrl: string;
@@ -37,11 +37,14 @@ export function FigureStage({ imageUrl, pdfUrl, caption, runId, pinned, onPin, o
           {caption || 'Publication Figure'}
         </span>
         <div className="ocean-row" style={{ gap: 4, flexWrap: 'nowrap' }}>
-          <button type="button" className="ocean-btn ocean-btn-sm ocean-btn-ghost" onClick={() => setZoom(z => Math.max(0.75, +(z - 0.25).toFixed(2)))} title="Zoom out">
-            <ZoomOut size={13} />
+          <button type="button" className="ocean-btn ocean-btn-sm ocean-btn-ghost" onClick={() => setZoom(z => Math.max(0.75, +(z - 0.25).toFixed(2)))} title="Zoom out" aria-label="Zoom out">
+            <Minus size={12} />
           </button>
-          <button type="button" className="ocean-btn ocean-btn-sm ocean-btn-ghost" onClick={() => setZoom(z => Math.min(2.25, +(z + 0.25).toFixed(2)))} title="Zoom in">
-            <ZoomIn size={13} />
+          <span className="ocean-muted ocean-mono" style={{ fontSize: 11, minWidth: 34, textAlign: 'center' }}>
+            {Math.round(zoom * 100)}%
+          </span>
+          <button type="button" className="ocean-btn ocean-btn-sm ocean-btn-ghost" onClick={() => setZoom(z => Math.min(2.25, +(z + 0.25).toFixed(2)))} title="Zoom in" aria-label="Zoom in">
+            <Plus size={12} />
           </button>
           {pdfUrl && (
             <a className="ocean-btn ocean-btn-sm" href={pdfUrl} target="_blank" rel="noreferrer" download>

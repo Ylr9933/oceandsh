@@ -99,36 +99,49 @@ def run_quality_control(params: dict[str, Any], cwd: str | Path | None = None) -
         valid_pos = ~missing_mask
         range_mask[valid_pos] = (arr[valid_pos] < lower) | (arr[valid_pos] > upper)
 
-        # 3. Climatology / robust 3.5-sigma regional outlier screen on in-range data
+        # 3. Climatology / robust outlier screen computed per depth/time spatial slice (never mixing depths)
         in_range = valid_pos & (~range_mask)
         clim_mask = np.zeros_like(missing_mask, dtype=bool)
-        if np.sum(in_range) >= 8:
+        if arr.ndim >= 3:
+            for idx in np.ndindex(*arr.shape[:-2]):
+                sl_valid = in_range[idx]
+                if np.sum(sl_valid) >= 8:
+                    sl_vals = arr[idx][sl_valid]
+                    med = float(np.median(sl_vals))
+                    mad = float(np.median(np.abs(sl_vals - med)))
+                    robust_sd = max(1.4826 * mad, 1e-6)
+                    sl_clim = np.zeros_like(sl_valid, dtype=bool)
+                    sl_clim[sl_valid] = np.abs(sl_vals - med) > 4.5 * robust_sd
+                    clim_mask[idx] = sl_clim
+        elif np.sum(in_range) >= 8:
             med = float(np.median(arr[in_range]))
             mad = float(np.median(np.abs(arr[in_range] - med)))
             robust_sd = max(1.4826 * mad, 1e-6)
             clim_mask[in_range] = np.abs(arr[in_range] - med) > 4.5 * robust_sd
 
-        # 4. IOOS QARTOD 3-point spike test along last spatial/sequential axis
+        # 4. IOOS QARTOD 3-point spike test along zonal (-1) and meridional (-2) axes
         # Uses |x[i] - 0.5*(x[i-1]+x[i+1])| - 0.5*|x[i+1]-x[i-1]| to prevent neighbor bleed.
         spike_mask = np.zeros_like(missing_mask, dtype=bool)
-        if arr.shape[-1] >= 3:
-            cleaned = np.where(valid_pos & (~range_mask), arr, np.nan)
-            left = np.roll(cleaned, 1, axis=-1)
-            right = np.roll(cleaned, -1, axis=-1)
+        cleaned = np.where(valid_pos & (~range_mask), arr, np.nan)
+        spike_axes = [-1] + ([-2] if arr.ndim >= 2 and arr.shape[-2] >= 3 else [])
+        for ax in spike_axes:
+            if arr.shape[ax] < 3:
+                continue
+            left = np.roll(cleaned, 1, axis=ax)
+            right = np.roll(cleaned, -1, axis=ax)
             neighbor_mean = 0.5 * (left + right)
             diff = np.maximum(0.0, np.abs(cleaned - neighbor_mean) - 0.5 * np.abs(right - left))
-            # Exclude periodic wrap-around edges
             slicer = [slice(None)] * arr.ndim
-            slicer[-1] = 0
+            slicer[ax] = 0
             diff[tuple(slicer)] = np.nan
-            slicer[-1] = -1
+            slicer[ax] = -1
             diff[tuple(slicer)] = np.nan
             valid_diff = diff[np.isfinite(diff)]
             if valid_diff.size >= 5:
                 med_d = float(np.median(valid_diff))
                 mad_d = float(np.median(np.abs(valid_diff - med_d)))
                 thresh = max(spike_sigma * max(1.4826 * mad_d, 1e-6), 0.1 * (upper - lower) * 0.2)
-                spike_mask = np.isfinite(diff) & (diff > thresh)
+                spike_mask |= np.isfinite(diff) & (diff > thresh)
 
         # 5. Flat-line / stuck sensor test for 1D series
         flatline_mask = np.zeros_like(missing_mask, dtype=bool)
@@ -142,23 +155,29 @@ def run_quality_control(params: dict[str, Any], cwd: str | Path | None = None) -
                 else:
                     run_len = 1
 
-        # 6. Hydrostatic density inversion check (N^2 < 0) if T, S, P exist
+        # 6. Hydrostatic density inversion check (N^2 < 0) per Argo profile (never across profiles)
         inversions = 0
         if all(k in ds for k in ("TEMP_ADJUSTED", "PSAL_ADJUSTED", "PRES_ADJUSTED")) or all(k in ds for k in ("TEMP", "PSAL", "PRES")):
             t_k = "TEMP_ADJUSTED" if "TEMP_ADJUSTED" in ds else "TEMP"
             s_k = "PSAL_ADJUSTED" if "PSAL_ADJUSTED" in ds else "PSAL"
             p_k = "PRES_ADJUSTED" if "PRES_ADJUSTED" in ds else "PRES"
-            t_v = np.asarray(ds[t_k].values, dtype=float).ravel()
-            s_v = np.asarray(ds[s_k].values, dtype=float).ravel()
-            p_v = np.asarray(ds[p_k].values, dtype=float).ravel()
-            ok = np.isfinite(t_v) & np.isfinite(s_v) & np.isfinite(p_v)
-            if np.sum(ok) >= 3:
-                sa = gsw.SA_from_SP(s_v[ok], p_v[ok], 0.0, 0.0)
-                ct = gsw.CT_from_t(sa, t_v[ok], p_v[ok])
-                n2, _ = gsw.Nsquared(sa, ct, p_v[ok])
-                inversions = int(np.sum(n2 < -1e-6))
-                if inversions > 0:
-                    warnings.append(f"Detected {inversions} hydrostatically unstable vertical intervals (N^2 < -1e-6 s^-2).")
+            t_arr = np.asarray(ds[t_k].values, dtype=float)
+            s_arr = np.asarray(ds[s_k].values, dtype=float)
+            p_arr = np.asarray(ds[p_k].values, dtype=float)
+            profiles_iter = range(p_arr.shape[0]) if p_arr.ndim >= 2 else [None]
+            for prof_idx in profiles_iter:
+                t_v = t_arr[prof_idx] if prof_idx is not None else t_arr
+                s_v = s_arr[prof_idx] if prof_idx is not None else s_arr
+                p_v = p_arr[prof_idx] if prof_idx is not None else p_arr
+                t_v, s_v, p_v = np.ravel(t_v), np.ravel(s_v), np.ravel(p_v)
+                ok = np.isfinite(t_v) & np.isfinite(s_v) & np.isfinite(p_v)
+                if np.sum(ok) >= 3:
+                    sa = gsw.SA_from_SP(s_v[ok], p_v[ok], 0.0, 0.0)
+                    ct = gsw.CT_from_t(sa, t_v[ok], p_v[ok])
+                    n2, _ = gsw.Nsquared(sa, ct, p_v[ok])
+                    inversions += int(np.sum(n2 < -1e-6))
+            if inversions > 0:
+                warnings.append(f"Detected {inversions} hydrostatically unstable vertical intervals (N^2 < -1e-6 s^-2).")
 
         # 7. Existing Argo *_QC breakdown
         argo_qc_counts = None
@@ -200,7 +219,16 @@ def run_quality_control(params: dict[str, Any], cwd: str | Path | None = None) -
         lon_name = find_coord_name(ds, LON_ALIASES, {"longitude"})
         if lat_name and lon_name and lat_name in da.dims and lon_name in da.dims:
             apply_editorial_style()
-            slicers = {d: 0 for d in da.dims if d not in {lat_name, lon_name}}
+            t_idx = int(params.get("time_index") or 0)
+            z_idx = int(params.get("depth_index") or 0)
+            slicers = {}
+            for d in da.dims:
+                if d in {lat_name, lon_name}:
+                    continue
+                if str(d).lower() in {"time", "t"}:
+                    slicers[d] = min(max(0, t_idx), da.sizes[d] - 1)
+                else:
+                    slicers[d] = min(max(0, z_idx), da.sizes[d] - 1)
             val_2d = np.asarray(da.isel(slicers).transpose(lat_name, lon_name).values, dtype=float)
             qc_da = xr.DataArray(qartod, dims=da.dims).isel(slicers).transpose(lat_name, lon_name)
             qc_2d = np.asarray(qc_da.values, dtype=np.int8)
@@ -229,12 +257,13 @@ def run_quality_control(params: dict[str, Any], cwd: str | Path | None = None) -
             apply_geo_ticks(ax, float(np.mean(lats)))
             ax.set_xlabel("Longitude")
             ax.set_ylabel("Latitude")
-            slice_note = "Time index 0 | " if da.ndim > 2 else ""
+            slice_parts = [f"{k}[{v}]" for k, v in slicers.items()]
+            slice_note = f"Mapped {', '.join(slice_parts)} · Volume Pass: " if slice_parts else "Valid Pass: "
             fig.suptitle(f"QARTOD Spatial Anomaly Map — {var_name}", x=0.125, y=0.985, ha="left", fontsize=12, fontweight="bold", color="#0F172A")
             fig.text(
                 0.125,
                 0.935,
-                f"{slice_note}Valid Pass: {n_pass}/{n_valid} ({pass_pct:.2f}%) | Suspect: {n_suspect} | Fail: {n_fail} | Masked/Land: {n_missing}",
+                f"{slice_note}{n_pass}/{n_valid} ({pass_pct:.2f}%) | Suspect: {n_suspect} | Fail: {n_fail} | Masked/Land: {n_missing}",
                 ha="left",
                 fontsize=9,
                 color="#475569",

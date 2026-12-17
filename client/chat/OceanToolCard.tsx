@@ -48,15 +48,15 @@ const SUBLAB_BY_ACTION: Record<string, { tab: string; subLab?: string; researchS
   download: { tab: 'data' },
   float: { tab: 'data' },
   float_search: { tab: 'observatory' },
-  quality: { tab: 'data' },
+  quality: { tab: 'analysis', subLab: 'quality' },
   plot: { tab: 'analysis', subLab: 'plots' },
   argo: { tab: 'analysis', subLab: 'argo' },
   events: { tab: 'analysis', subLab: 'extremes' },
   evaluate: { tab: 'analysis', subLab: 'evaluate' },
-  oceangraph: { tab: 'research', researchSub: 'oceangraph' },
-  reproduce: { tab: 'research', researchSub: 'reproduce' },
-  code: { tab: 'research', researchSub: 'code' },
-  report: { tab: 'reports' },
+  oceangraph: { tab: 'reports', researchSub: 'oceangraph' },
+  reproduce: { tab: 'reports', researchSub: 'reproduce' },
+  code: { tab: 'reports', researchSub: 'code' },
+  report: { tab: 'reports', researchSub: 'dossier' },
 };
 
 export function OceanToolCard({ ctx, phase, block, toolName = 'ocean_tool' }: ToolCardProps) {
@@ -108,6 +108,11 @@ export function OceanToolCard({ ctx, phase, block, toolName = 'ocean_tool' }: To
     const dest = SUBLAB_BY_ACTION[card.action] || { tab: 'observatory' };
     openStudioTab(ctx, {
       ...dest,
+      action: card.action,
+      summary: card.summary,
+      warnings: card.warnings,
+      citations: card.citations,
+      artifactUrls: card.artifactUrls,
       ...(figUrl ? { figureUrl: figUrl } : {}),
       ...(pdfUrl ? { pdfUrl } : {}),
       ...(overlayUrl && overlayBounds ? { overlayUrl, overlayBounds } : {}),

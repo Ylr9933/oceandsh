@@ -9,7 +9,7 @@ from typing import Any, Callable
 from .core.catalog import get_catalog
 from .core.provenance import collect_software_versions
 from .data.acquire import discover_argo_floats, download_erddap, fetch_argo_float, search_erddap
-from .data.inspect import inspect_dataset
+from .data.inspect import inspect_dataset, scan_dataset_headers
 from .data.subset import subset_dataset
 from .data.synthetic import generate_sample
 from .plotting.fields import render_ocean_plot
@@ -73,6 +73,7 @@ ACTION_MAP: dict[str, Callable[[dict[str, Any], str | Path | None], dict[str, An
     "float": fetch_argo_float,
     "float_search": discover_argo_floats,
     "inspect": inspect_dataset,
+    "scan_headers": scan_dataset_headers,
     "subset": subset_dataset,
     "summary": compute_summary,
     "quality": run_quality_control,

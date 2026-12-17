@@ -143,11 +143,23 @@ export function BasinMap({
   const [localDate, setLocalDate] = useState(nasaSstDate);
   const [drawMode, setDrawMode] = useState(false);
   const [cursorText, setCursorText] = useState<string>('Hover ocean for coordinates');
-  const [tileOffline, setTileOffline] = useState(false);
+  const [isDarkTheme, setIsDarkTheme] = useState(() => (
+    typeof document !== 'undefined' && document.body.hasAttribute('data-ds-dark-theme')
+  ));
+  const darkMapStyleRef = useRef(false);
+  darkMapStyleRef.current = (onChangeBasemap ? basemap : localBasemap) === 'dark' || isDarkTheme;
 
   const activeBasemap = onChangeBasemap ? basemap : localBasemap;
   const activeSst = onToggleNasaSst ? nasaSstEnabled : localSst;
   const activeSstDate = onChangeNasaSstDate ? nasaSstDate : localDate;
+
+  useEffect(() => {
+    if (typeof document === 'undefined' || typeof MutationObserver === 'undefined') return;
+    const sync = () => setIsDarkTheme(document.body.hasAttribute('data-ds-dark-theme'));
+    const obs = new MutationObserver(sync);
+    obs.observe(document.body, { attributes: true, attributeFilter: ['data-ds-dark-theme'] });
+    return () => obs.disconnect();
+  }, []);
 
   useEffect(() => {
     drawModeRef.current = drawMode;
@@ -183,7 +195,26 @@ export function BasinMap({
     map.attributionControl.setPrefix(false);
     mapRef.current = map;
 
+    const coastPane = map.createPane('offlineCoast');
+    coastPane.style.zIndex = '150';
+    coastPane.style.pointerEvents = 'none';
+
     layerGroupRef.current.floatsLayer = L.layerGroup().addTo(map);
+
+    let coastCancelled = false;
+    void fetch('/api/oceandsh/coastlines')
+      .then(r => r.json())
+      .then(res => {
+        if (coastCancelled || !res?.ok || !res.data || !mapRef.current) return;
+        layerGroupRef.current.offlineGeo = L.geoJSON(res.data, {
+          pane: 'offlineCoast',
+          interactive: false,
+          style: darkMapStyleRef.current
+            ? { color: '#475569', weight: 1, fillColor: '#1d2836', fillOpacity: 0.96 }
+            : { color: '#94a3b8', weight: 1, fillColor: '#e8ece6', fillOpacity: 0.96 },
+        }).addTo(map);
+      })
+      .catch(() => {});
 
     map.on('mousemove', (ev: LeafletNS.LeafletMouseEvent) => {
       setCursorText(formatCoord(ev.latlng.lat, ev.latlng.lng));
@@ -233,6 +264,7 @@ export function BasinMap({
     ro?.observe(hostRef.current);
 
     return () => {
+      coastCancelled = true;
       ro?.disconnect();
       map.remove();
       mapRef.current = null;
@@ -241,7 +273,17 @@ export function BasinMap({
   // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
-  // Sync basemap + optional NASA MUR SST satellite overlay
+  // Sync Natural Earth landmass contrast with Light/Dark theme & basemap without touching tile layers
+  useEffect(() => {
+    const darkMapStyle = activeBasemap === 'dark' || isDarkTheme;
+    layerGroupRef.current.offlineGeo?.setStyle?.(
+      darkMapStyle
+        ? { color: '#475569', weight: 1, fillColor: '#1d2836', fillOpacity: 0.96 }
+        : { color: '#94a3b8', weight: 1, fillColor: '#e8ece6', fillOpacity: 0.96 },
+    );
+  }, [activeBasemap, isDarkTheme]);
+
+  // Sync basemap + optional NASA MUR SST satellite overlay (hide incomplete tile grids to eliminate vertical seams)
   useEffect(() => {
     const map = mapRef.current;
     if (!map) return;
@@ -258,17 +300,32 @@ export function BasinMap({
         : TILE_URLS.oceanBase;
     const refUrl = activeBasemap === 'dark' ? TILE_URLS.darkRef : TILE_URLS.oceanRef;
 
-    let failedCount = 0;
+    let batchErrors = 0;
+    const refOpacity = activeBasemap === 'bathymetry' ? 0.88 : 0.72;
     const baseLayer = L.tileLayer(baseUrl, {
       maxZoom: 13,
+      opacity: 0,
       className: activeBasemap === 'bathymetry' ? 'ocean-tile-bathy' : undefined,
       attribution: activeBasemap === 'dark' ? 'Esri Dark' : 'Esri, GEBCO, NOAA',
     });
-    baseLayer.on('tileload', () => setTileOffline(false));
-    baseLayer.on('tileerror', () => {
-      failedCount += 1;
-      if (failedCount >= 4) setTileOffline(true);
+    const refLayer = L.tileLayer(refUrl, {
+      maxZoom: 13,
+      opacity: 0,
     });
+
+    baseLayer.on('loading', () => { batchErrors = 0; });
+    baseLayer.on('tileerror', () => {
+      batchErrors += 1;
+      baseLayer.setOpacity(0);
+      refLayer.setOpacity(0);
+    });
+    baseLayer.on('load', () => {
+      if (batchErrors === 0) {
+        baseLayer.setOpacity(1);
+        refLayer.setOpacity(refOpacity);
+      }
+    });
+
     baseLayer.addTo(map);
     layerGroupRef.current.base = baseLayer;
 
@@ -281,10 +338,8 @@ export function BasinMap({
       }).addTo(map);
     }
 
-    layerGroupRef.current.ref = L.tileLayer(refUrl, {
-      maxZoom: 13,
-      opacity: activeBasemap === 'bathymetry' ? 0.88 : 0.72,
-    }).addTo(map);
+    refLayer.addTo(map);
+    layerGroupRef.current.ref = refLayer;
   }, [activeBasemap, activeSst, activeSstDate]);
 
   // Sync Active NetCDF raster overlay draped directly on the ocean bathymetry canvas
@@ -306,42 +361,6 @@ export function BasinMap({
       }).addTo(map);
     }
   }, [overlayUrl, overlayBounds, showOverlay, overlayOpacity]);
-
-  // Offline Natural Earth 50m coastline fallback when ocean tiles cannot be loaded
-  useEffect(() => {
-    const map = mapRef.current;
-    if (!map) return;
-    const L = getLeaflet();
-    let cancelled = false;
-
-    if (!tileOffline) {
-      layerGroupRef.current.offlineGeo?.remove();
-      layerGroupRef.current.offlineGeo = undefined;
-      return;
-    }
-
-    void fetch('/api/oceandsh/coastlines')
-      .then(r => r.json())
-      .then(res => {
-        if (cancelled || !res?.ok || !res.data) return;
-        layerGroupRef.current.offlineGeo?.remove();
-        layerGroupRef.current.offlineGeo = L.geoJSON(res.data, {
-          interactive: false,
-          style: {
-            color: '#64748b',
-            weight: 1,
-            fillColor: '#1e293b',
-            fillOpacity: 0.92,
-          },
-        }).addTo(map);
-        layerGroupRef.current.offlineGeo.bringToBack();
-      })
-      .catch(() => {});
-
-    return () => {
-      cancelled = true;
-    };
-  }, [tileOffline]);
 
   // Sync ROI rectangle, dataset footprint, Argo floats, and station marker
   useEffect(() => {
@@ -427,7 +446,7 @@ export function BasinMap({
   return (
     <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
       <div
-        className={`ocean-map-shell ${drawMode ? 'is-drawing' : ''}`}
+        className={`ocean-map-shell ${drawMode ? 'is-drawing' : ''} ${activeBasemap === 'dark' || isDarkTheme ? 'is-dark-map' : ''}`}
         style={{ height }}
         role="region"
         aria-label="Interactive Ocean Bathymetry & Basin Map"
@@ -500,7 +519,6 @@ export function BasinMap({
           </button>
           <span className="ocean-map-chip ocean-mono">{cursorText}</span>
           {drawMode && <span className="ocean-map-chip is-accent">Drag on ocean</span>}
-          {tileOffline && <span className="ocean-map-chip is-warn">Vector Coastlines (Offline)</span>}
         </div>
       </div>
 
@@ -568,13 +586,14 @@ export function BasinMap({
         </div>
       )}
 
-      {/* Basin quick-jump chips */}
-      <div className="ocean-row" style={{ gap: 5 }}>
+      {/* Basin quick-jump chips (fits single row cleanly at companion sidebar widths) */}
+      <div style={{ display: 'flex', flexWrap: 'nowrap', overflowX: 'auto', gap: 4, scrollbarWidth: 'none', paddingBottom: 1 }}>
         {DEFAULT_BASINS.map(basin => (
           <button
             key={basin.id}
             type="button"
             className={`ocean-btn ocean-btn-sm ${basin.id === selectedId ? 'ocean-btn-primary' : ''}`}
+            style={{ flexShrink: 0, padding: '0 7px', fontSize: 11 }}
             onClick={() => {
               setDrawMode(false);
               onSelectBasin(basin);
