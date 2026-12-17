@@ -1,27 +1,34 @@
 import { createElement, type ReactNode } from 'react';
+import { getLocale, type Locale, type MessageKey, t } from '../i18n';
 
-export function formatGeometry(geo?: string | null): string {
+export function formatGeometry(geo?: string | null, locale: Locale = getLocale()): string {
   switch (geo) {
-    case 'rectilinear_1d': return 'Regular Lat–Lon Grid';
-    case 'curvilinear_2d': return 'Curvilinear Grid';
-    case 'profile_collection': return 'Vertical Profiles';
-    case 'timeseries_1d': return '1D Time Series';
-    default: return geo ? geo.replaceAll('_', ' ') : 'Structured Dataset';
+    case 'rectilinear_1d':
+    case 'curvilinear_2d':
+    case 'profile_collection':
+    case 'timeseries_1d':
+      return t(`fmt.geo.${geo}` as MessageKey, undefined, locale);
+    default:
+      return geo ? geo.replaceAll('_', ' ') : t('fmt.geo.default', undefined, locale);
   }
 }
 
-export function formatVerticalKind(kind?: string | null): string {
+export function formatVerticalKind(kind?: string | null, locale: Locale = getLocale()): string {
   switch (kind) {
-    case 'z_depth': return 'Depth (m)';
-    case 'pressure_dbar': return 'Pressure (dbar)';
-    case 'sigma_terrain_following': return 'Sigma (Terrain)';
-    case 'surface_or_unknown': return 'Surface (2D)';
-    default: return kind ? kind.replaceAll('_', ' ') : 'Surface';
+    case 'z_depth':
+    case 'pressure_dbar':
+    case 'sigma_terrain_following':
+    case 'surface_or_unknown':
+      return t(`fmt.vert.${kind}` as MessageKey, undefined, locale);
+    default:
+      return kind ? kind.replaceAll('_', ' ') : t('fmt.vert.default', undefined, locale);
   }
 }
 
-export function formatCalendar(cal?: string | null): string {
-  if (!cal || cal === 'standard' || cal === 'proleptic_gregorian' || cal === 'gregorian') return 'Standard Gregorian';
+export function formatCalendar(cal?: string | null, locale: Locale = getLocale()): string {
+  if (!cal || cal === 'standard' || cal === 'proleptic_gregorian' || cal === 'gregorian') {
+    return t('fmt.cal.gregorian', undefined, locale);
+  }
   return cal.replaceAll('_', ' ');
 }
 
@@ -36,15 +43,17 @@ export function formatUnits(units?: string | null): string {
   return u;
 }
 
-export function formatQartodCheck(key: string): string {
+export function formatQartodCheck(key: string, locale: Locale = getLocale()): string {
   switch (key) {
-    case 'missing': return 'Missing';
-    case 'gross_range': return 'Gross Range';
-    case 'climatology_outlier': return 'Regional Outlier';
-    case 'spike': return 'Spike';
-    case 'flatline': return 'Flatline';
-    case 'density_inversions': return 'Density Inversion';
-    default: return key.replaceAll('_', ' ');
+    case 'missing':
+    case 'gross_range':
+    case 'climatology_outlier':
+    case 'spike':
+    case 'flatline':
+    case 'density_inversions':
+      return t(`fmt.qc.${key}` as MessageKey, undefined, locale);
+    default:
+      return key.replaceAll('_', ' ');
   }
 }
 
@@ -62,39 +71,19 @@ export function getDefaultQartodBounds(varName: string, units?: string | null): 
   return ['-100', '100'];
 }
 
-const TOOL_DISPLAY_TITLES: Record<string, string> = {
-  ocean_health: 'Scientific Environment Check',
-  ocean_catalog: 'Ocean Catalog & Baselines',
-  ocean_sample: 'South China Sea Reference Suite',
-  ocean_download: 'NOAA Satellite Data Download',
-  ocean_erddap_search: 'ERDDAP Catalog Search',
-  ocean_float: 'Argo Float Profile Retrieval',
-  ocean_float_search: 'Argo Basin Float Discovery',
-  ocean_inspect: 'CF Metadata Inspection',
-  ocean_subset: 'Geographic & Time Subset',
-  ocean_summary: 'Area-Weighted Statistics',
-  ocean_quality: 'QARTOD Quality Screening',
-  ocean_plot: 'Oceanographic Visualization',
-  ocean_argo: 'Argo TEOS-10 Hydrography',
-  ocean_events: 'Marine Extremes Detection',
-  ocean_evaluate: 'Forecast Skill & Taylor Diagram',
-  ocean_code: 'Reproducible Code Script',
-  ocean_reproduce: 'Experiment Replication Check',
-  ocean_report: 'Research Brief Compilation',
-  ocean_graph: 'OceanGraph Knowledge & XiHe',
-  ocean_studio_focus: 'Ocean Studio Canvas Sync',
-};
-
-export function formatToolTitle(toolName: string, action?: string, summary?: Record<string, any>): string {
-  const base = TOOL_DISPLAY_TITLES[toolName] || action || toolName.replace(/^ocean_/, '').replaceAll('_', ' ');
+export function formatToolTitle(
+  toolName: string,
+  action?: string,
+  summary?: Record<string, any>,
+  locale: Locale = getLocale(),
+): string {
+  const key = `fmt.tool.${toolName}` as MessageKey;
+  const translated = t(key, undefined, locale);
+  const base = translated !== key ? translated : (action || toolName.replace(/^ocean_/, '').replaceAll('_', ' '));
   if (toolName === 'ocean_plot' && summary) {
-    const kindLabels: Record<string, string> = {
-      map: 'Spatial Ocean Map',
-      currents: 'Surface Currents',
-      section: 'Vertical Cross-Section',
-      timeseries: 'Ocean Time Series',
-    };
-    const kLabel = kindLabels[summary.kind] || base;
+    const kKey = `fmt.plotKind.${summary.kind}` as MessageKey;
+    const kVal = t(kKey, undefined, locale);
+    const kLabel = kVal !== kKey ? kVal : base;
     const subj = summary.kind === 'currents' && summary.bg_var ? `${summary.bg_var} + currents` : summary.variable;
     return subj ? `${kLabel} — ${subj}` : kLabel;
   }
@@ -102,49 +91,53 @@ export function formatToolTitle(toolName: string, action?: string, summary?: Rec
   return base;
 }
 
-export function formatSummaryChips(action: string, s: Record<string, any> = {}): { label: string; value: string }[] {
+export function formatSummaryChips(
+  action: string,
+  s: Record<string, any> = {},
+  locale: Locale = getLocale(),
+): { label: string; value: string }[] {
   const out: { label: string; value: string }[] = [];
   if (action === 'inspect') {
-    if (s.file) out.push({ label: 'Dataset', value: String(s.file) });
-    if (s.grid_geometry) out.push({ label: 'Grid', value: formatGeometry(s.grid_geometry) });
-    if (s.vertical_kind) out.push({ label: 'Vertical', value: formatVerticalKind(s.vertical_kind) });
-    if (s.variable_count !== undefined) out.push({ label: 'Vars', value: String(s.variable_count) });
+    if (s.file) out.push({ label: t('fmt.chip.dataset', undefined, locale), value: String(s.file) });
+    if (s.grid_geometry) out.push({ label: t('fmt.chip.grid', undefined, locale), value: formatGeometry(s.grid_geometry, locale) });
+    if (s.vertical_kind) out.push({ label: t('fmt.chip.vertical', undefined, locale), value: formatVerticalKind(s.vertical_kind, locale) });
+    if (s.variable_count !== undefined) out.push({ label: t('fmt.chip.vars', undefined, locale), value: String(s.variable_count) });
     return out;
   }
   if (action === 'quality') {
-    if (s.variable) out.push({ label: 'Variable', value: String(s.variable) });
-    if (s.pass_pct !== undefined) out.push({ label: 'Pass', value: `${s.pass_pct}%` });
-    if (s.fail_count !== undefined) out.push({ label: 'Fail', value: String(s.fail_count) });
-    if (s.missing_count !== undefined) out.push({ label: 'Missing', value: String(s.missing_count) });
+    if (s.variable) out.push({ label: t('fmt.chip.variable', undefined, locale), value: String(s.variable) });
+    if (s.pass_pct !== undefined) out.push({ label: t('fmt.chip.pass', undefined, locale), value: `${s.pass_pct}%` });
+    if (s.fail_count !== undefined) out.push({ label: t('fmt.chip.fail', undefined, locale), value: String(s.fail_count) });
+    if (s.missing_count !== undefined) out.push({ label: t('fmt.chip.missing', undefined, locale), value: String(s.missing_count) });
     return out;
   }
   if (action === 'summary') {
-    if (s.variable) out.push({ label: 'Variable', value: String(s.variable) });
-    if (s.mean !== undefined) out.push({ label: 'Mean', value: `${Number(s.mean).toFixed(2)} ${formatUnits(s.units)}`.trim() });
-    if (s.weight_mode) out.push({ label: 'Weight', value: String(s.weight_mode) });
-    if (s.missing_cells !== undefined) out.push({ label: 'Missing', value: String(s.missing_cells) });
+    if (s.variable) out.push({ label: t('fmt.chip.variable', undefined, locale), value: String(s.variable) });
+    if (s.mean !== undefined) out.push({ label: t('fmt.chip.mean', undefined, locale), value: `${Number(s.mean).toFixed(2)} ${formatUnits(s.units)}`.trim() });
+    if (s.weight_mode) out.push({ label: t('fmt.chip.weight', undefined, locale), value: String(s.weight_mode) });
+    if (s.missing_cells !== undefined) out.push({ label: t('fmt.chip.missing', undefined, locale), value: String(s.missing_cells) });
     return out;
   }
   if (action === 'argo') {
     if (s.mld_m !== undefined) out.push({ label: 'MLD', value: `${s.mld_m} m` });
     if (s.blt_m !== undefined) out.push({ label: 'BLT', value: `${s.blt_m} m` });
-    if (s.valid_levels !== undefined) out.push({ label: 'Levels', value: String(s.valid_levels) });
+    if (s.valid_levels !== undefined) out.push({ label: t('fmt.chip.levels', undefined, locale), value: String(s.valid_levels) });
     return out;
   }
   if (action === 'events') {
-    if (s.event_count !== undefined) out.push({ label: 'Events', value: String(s.event_count) });
-    if (s.max_intensity_c !== undefined) out.push({ label: 'Peak Anomaly', value: `+${s.max_intensity_c} °C` });
-    if (s.baseline_years !== undefined) out.push({ label: 'Baseline', value: `${s.baseline_years} yr` });
+    if (s.event_count !== undefined) out.push({ label: t('fmt.chip.events', undefined, locale), value: String(s.event_count) });
+    if (s.max_intensity_c !== undefined) out.push({ label: t('fmt.chip.peakAnomaly', undefined, locale), value: `+${s.max_intensity_c} °C` });
+    if (s.baseline_years !== undefined) out.push({ label: t('fmt.chip.baseline', undefined, locale), value: `${s.baseline_years} ${t('fmt.chip.yr', undefined, locale)}` });
     return out;
   }
   if (action === 'evaluate') {
-    if (s.best_rmse_model) out.push({ label: 'Top Model', value: String(s.best_rmse_model) });
-    if (s.n_models !== undefined) out.push({ label: 'Models', value: String(s.n_models) });
+    if (s.best_rmse_model) out.push({ label: t('fmt.chip.topModel', undefined, locale), value: String(s.best_rmse_model) });
+    if (s.n_models !== undefined) out.push({ label: t('fmt.chip.models', undefined, locale), value: String(s.n_models) });
     return out;
   }
   if (action === 'plot') {
-    if (s.variable) out.push({ label: 'Variable', value: String(s.variable) });
-    if (s.kind) out.push({ label: 'View', value: String(s.kind) });
+    if (s.variable) out.push({ label: t('fmt.chip.variable', undefined, locale), value: String(s.variable) });
+    if (s.kind) out.push({ label: t('fmt.chip.view', undefined, locale), value: String(s.kind) });
     return out;
   }
   for (const [k, v] of Object.entries(s)) {

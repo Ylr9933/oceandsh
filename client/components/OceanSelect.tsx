@@ -2,6 +2,7 @@ import { Fragment, useId, useLayoutEffect, useMemo, useRef, useState } from 'rea
 import type { KeyboardEvent } from 'react';
 import { createPortal } from 'react-dom';
 import { Check, ChevronDown, Search } from 'lucide-react';
+import { t, useLocale } from '../i18n';
 
 export interface OceanSelectOption {
   value: string;
@@ -41,14 +42,17 @@ export function OceanSelect({
   value,
   options,
   onValueChange,
-  placeholder = 'Select…',
-  searchPlaceholder = 'Filter options…',
+  placeholder,
+  searchPlaceholder,
   searchable,
   disabled,
   compact,
   title,
   'aria-label': ariaLabel,
 }: OceanSelectProps) {
+  const locale = useLocale();
+  const resolvedPlaceholder = placeholder ?? t('select.placeholder', undefined, locale);
+  const resolvedSearchPlaceholder = searchPlaceholder ?? t('select.searchPlaceholder', undefined, locale);
   const autoId = useId();
   const listId = explicitId ? `${explicitId}-listbox` : `${autoId}-listbox`;
   const triggerRef = useRef<HTMLButtonElement>(null);
@@ -209,12 +213,12 @@ export function OceanSelect({
         aria-controls={open ? listId : undefined}
         aria-activedescendant={enableSearch ? undefined : activeId}
         disabled={disabled || options.length === 0}
-        title={title || selected?.label || placeholder}
+        title={title || selected?.label || resolvedPlaceholder}
         onClick={() => (open ? setOpen(false) : openMenu())}
         onKeyDown={onTriggerKeyDown}
       >
         <span className="oc-select-val">
-          <span className="oc-select-label">{selected?.label || placeholder}</span>
+          <span className="oc-select-label">{selected?.label || resolvedPlaceholder}</span>
           {selected?.badge && (
             <span className={`oc-select-badge tone-${selected.badgeTone || 'muted'}`}>{selected.badge}</span>
           )}
@@ -235,8 +239,8 @@ export function OceanSelect({
                 <input
                   ref={searchRef}
                   type="text"
-                  aria-label={searchPlaceholder}
-                  placeholder={searchPlaceholder}
+                  aria-label={resolvedSearchPlaceholder}
+                  placeholder={resolvedSearchPlaceholder}
                   aria-autocomplete="list"
                   aria-controls={listId}
                   aria-activedescendant={activeId}
@@ -287,7 +291,7 @@ export function OceanSelect({
                 );
               })}
               {visible.length === 0 && (
-                <div className="oc-select-empty" role="status">No matching options</div>
+                <div className="oc-select-empty" role="status">{t('select.empty', undefined, locale)}</div>
               )}
             </div>
           </div>

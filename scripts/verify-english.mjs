@@ -21,7 +21,7 @@ function walk(dir) {
     }
     if (!TEXT_EXT.test(name)) continue;
     const rel = relative(ROOT, full).replace(/\\/g, '/');
-    if (rel === 'client/dist/panel.js') continue;
+    if (rel === 'client/dist/panel.js' || rel === 'client/i18n/zh.ts') continue;
     const text = readFileSync(full, 'utf8');
     const lines = text.split(/\r?\n/);
     for (let i = 0; i < lines.length; i += 1) {

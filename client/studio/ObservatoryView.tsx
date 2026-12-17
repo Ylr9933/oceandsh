@@ -10,8 +10,9 @@ import {
   RefreshCw,
 } from 'lucide-react';
 import { focusAgentChat } from '../api/client';
-import { BasinMap, DEFAULT_BASINS } from '../components/BasinMap';
+import { BasinMap, DEFAULT_BASINS, getBasinDesc, getBasinLabel } from '../components/BasinMap';
 import { RuntimeGate } from '../components/RuntimeGate';
+import { formatHeaderBadge, t, useLocale } from '../i18n';
 import {
   DiscoveredFloat,
   executeStudioAction,
@@ -46,6 +47,7 @@ function bestLensForDataset(ds: WorkspaceDataset): 'plots' | 'argo' | 'evaluate'
 }
 
 export function ObservatoryView({ state, ctx }: ObservatoryViewProps) {
+  const locale = useLocale();
   const [filter, setFilter] = useState<DatasetFilter>('all');
   const ready = state.statusInfo?.ready === true;
   const ogInstalled = state.statusInfo?.health?.oceangraph_installed === true;
@@ -97,7 +99,7 @@ export function ObservatoryView({ state, ctx }: ObservatoryViewProps) {
     if (primary) {
       await selectActiveDataset(primary);
       await executeStudioAction('plot', { path: primary, kind: 'map', variable: 'sst' });
-      showToast('Loaded benchmark suite and rendered SST overlay.');
+      showToast(t('atlas.toastBenchmark', undefined, locale));
     }
   }
 
@@ -113,11 +115,11 @@ export function ObservatoryView({ state, ctx }: ObservatoryViewProps) {
     }
     const res = await focusAgentChat(ctx, state.sessionId);
     if (!res.ok) {
-      showToast(res.error || 'Open or start a chat session to attach this context.');
+      showToast(res.error || t('atlas.toastNeedSession', undefined, locale));
       return;
     }
     const name = (path || state.activePath)?.split(/[\\/]/).pop();
-    showToast(name ? `Synced "${name}" to Agent chat context.` : 'Focused Agent chat.');
+    showToast(name ? t('atlas.toastSynced', { name }, locale) : t('atlas.toastFocused', undefined, locale));
   }
 
   async function handleSelectFloat(fl: DiscoveredFloat) {
@@ -125,12 +127,12 @@ export function ObservatoryView({ state, ctx }: ObservatoryViewProps) {
     if (r?.artifacts?.dataset_nc) {
       await executeStudioAction('argo', { path: r.artifacts.dataset_nc });
       patchStudio({ activeTab: 'analysis', activeSubLab: 'argo' });
-      showToast(`Analyzed Argo WMO ${fl.wmo} cycle ${fl.cycle} with TEOS-10.`);
+      showToast(t('atlas.toastArgoAnalyzed', { wmo: fl.wmo, cycle: fl.cycle }, locale));
     }
   }
 
   const activePreset = DEFAULT_BASINS.find(b => b.id === state.selectedBasinId);
-  const workspaceTitle = (state.cwd && state.cwd.split(/[\\/]/).filter(Boolean).pop()) || 'Active workspace';
+  const workspaceTitle = (state.cwd && state.cwd.split(/[\\/]/).filter(Boolean).pop()) || t('atlas.activeWorkspace', undefined, locale);
 
   return (
     <div style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>
@@ -141,7 +143,7 @@ export function ObservatoryView({ state, ctx }: ObservatoryViewProps) {
       {/* Live Agent Context Strip */}
       <div className="oc-context-bar">
         <div className="oc-context-main">
-          <span className="ocean-muted" style={{ fontSize: 11.5, fontWeight: 600, whiteSpace: 'nowrap' }}>Context</span>
+          <span className="ocean-muted" style={{ fontSize: 11.5, fontWeight: 600, whiteSpace: 'nowrap' }}>{t('atlas.contextLabel', undefined, locale)}</span>
           <div className="oc-params">
             <span className="oc-param">
               <i>roi</i>[{state.bbox.join(',')}]
@@ -169,9 +171,9 @@ export function ObservatoryView({ state, ctx }: ObservatoryViewProps) {
           className="ocean-btn ocean-btn-sm ocean-btn-ghost"
           style={{ flexShrink: 0 }}
           onClick={() => { void refreshStatusAndCatalog(); void refreshWorkspace(); }}
-          title="Rescan workspace NetCDF headers and runtime status"
+          title={t('atlas.refreshTitle', undefined, locale)}
         >
-          <RefreshCw size={12} /> Refresh
+          <RefreshCw size={12} /> {t('atlas.refresh', undefined, locale)}
         </button>
       </div>
 
@@ -179,9 +181,9 @@ export function ObservatoryView({ state, ctx }: ObservatoryViewProps) {
       <div className="oc-card">
         <div className="oc-card-h">
           <span className="ocean-card-title">
-            <Activity size={14} /> Ocean Bathymetry &amp; Study Domain
+            <Activity size={14} /> {t('atlas.mapHeader', undefined, locale)}
           </span>
-          <span className="oc-card-h-sub">{activePreset ? activePreset.name : 'Custom ROI'}</span>
+          <span className="oc-card-h-sub">{activePreset ? getBasinLabel(activePreset.id, locale) : t('atlas.customRoi', undefined, locale)}</span>
         </div>
         <div className="oc-card-b">
           <BasinMap
@@ -209,15 +211,15 @@ export function ObservatoryView({ state, ctx }: ObservatoryViewProps) {
             onSelectFloat={fl => void handleSelectFloat(fl)}
             onSelectBasin={basin => {
               patchStudio({ selectedBasinId: basin.id, bbox: basin.bbox });
-              showToast(`ROI synced to ${basin.name} [${basin.bbox.join(', ')}]`);
+              showToast(t('atlas.toastRoiSynced', { name: getBasinLabel(basin.id, locale), bbox: basin.bbox.join(', ') }, locale));
             }}
             onChangeBbox={nextBbox => {
               patchStudio({ selectedBasinId: 'custom', bbox: nextBbox });
-              showToast(`Custom ROI synced [${nextBbox.join(', ')}]`);
+              showToast(t('atlas.toastCustomRoi', { bbox: nextBbox.join(', ') }, locale));
             }}
           />
           <div className="ocean-muted" style={{ fontSize: 11.5 }}>
-            {activePreset ? `${activePreset.name}: ${activePreset.description}` : 'Custom bounding box synced live with Agent context and Data workflows.'}
+            {activePreset ? `${getBasinLabel(activePreset.id, locale)} · ${getBasinDesc(activePreset.id, locale)}` : t('atlas.customRoiDesc', undefined, locale)}
           </div>
         </div>
       </div>
@@ -226,7 +228,7 @@ export function ObservatoryView({ state, ctx }: ObservatoryViewProps) {
       <div className="oc-card">
         <div className="oc-card-h">
           <span className="ocean-card-title">
-            <FileSpreadsheet size={14} /> Workspace Datasets
+            <FileSpreadsheet size={14} /> {t('atlas.datasetsHeader', undefined, locale)}
           </span>
           <span className="oc-card-h-sub ocean-mono" title={state.cwd || workspaceTitle}>
             {workspaceTitle}
@@ -236,9 +238,9 @@ export function ObservatoryView({ state, ctx }: ObservatoryViewProps) {
         <div className="oc-card-b">
           {state.datasets.length === 0 ? (
             <div className="oc-empty">
-              <h4>No oceanographic datasets found</h4>
+              <h4>{t('atlas.emptyTitle', undefined, locale)}</h4>
               <p>
-                Drop NetCDF or CSV files into this workspace, acquire satellite or Argo data in Data, or load the verification benchmark suite.
+                {t('atlas.emptyDesc', undefined, locale)}
               </p>
               <div className="ocean-row" style={{ marginTop: 4 }}>
                 <button
@@ -247,7 +249,7 @@ export function ObservatoryView({ state, ctx }: ObservatoryViewProps) {
                   disabled={!ready || Boolean(state.busyAction)}
                   onClick={() => void launchSample()}
                 >
-                  <Play size={12} /> Load Reference Benchmark
+                  <Play size={12} /> {t('atlas.loadBenchmark', undefined, locale)}
                 </button>
                 <button
                   type="button"
@@ -255,7 +257,7 @@ export function ObservatoryView({ state, ctx }: ObservatoryViewProps) {
                   disabled={!ready || Boolean(state.busyAction)}
                   onClick={() => patchStudio({ activeTab: 'data' })}
                 >
-                  <Database size={12} /> Acquire NOAA / Argo
+                  <Database size={12} /> {t('atlas.acquireData', undefined, locale)}
                 </button>
               </div>
             </div>
@@ -265,10 +267,10 @@ export function ObservatoryView({ state, ctx }: ObservatoryViewProps) {
                 <div className="oc-fchips">
                   {(
                     [
-                      ['all', `All (${filterCounts.all})`],
-                      ['grids', `Grids (${filterCounts.grids})`],
-                      ['argo', `Argo (${filterCounts.argo})`],
-                      ['series', `Series (${filterCounts.series})`],
+                      ['all', t('atlas.filterAll', { n: filterCounts.all }, locale)],
+                      ['grids', t('atlas.filterGrids', { n: filterCounts.grids }, locale)],
+                      ['argo', t('atlas.filterArgo', { n: filterCounts.argo }, locale)],
+                      ['series', t('atlas.filterSeries', { n: filterCounts.series }, locale)],
                     ] as Array<[DatasetFilter, string]>
                   ).map(([key, label]) => (
                     <button
@@ -288,14 +290,14 @@ export function ObservatoryView({ state, ctx }: ObservatoryViewProps) {
                     disabled={!ready || Boolean(state.busyAction)}
                     onClick={() => patchStudio({ activeTab: 'data' })}
                   >
-                    <Database size={12} /> Acquire
+                    <Database size={12} /> {t('atlas.quickAcquire', undefined, locale)}
                   </button>
                   <button
                     type="button"
                     className="ocean-btn ocean-btn-sm ocean-btn-ghost"
                     onClick={() => patchStudio({ activeTab: 'reports', activeResearchSub: 'oceangraph' })}
                   >
-                    <Compass size={12} /> XiHe &amp; Lit
+                    <Compass size={12} /> {t('atlas.quickXihe', undefined, locale)}
                   </button>
                   <button
                     type="button"
@@ -303,7 +305,7 @@ export function ObservatoryView({ state, ctx }: ObservatoryViewProps) {
                     disabled={!ready || Boolean(state.busyAction)}
                     onClick={() => void launchSample()}
                   >
-                    <Play size={12} /> Benchmark
+                    <Play size={12} /> {t('atlas.quickBenchmark', undefined, locale)}
                   </button>
                 </div>
               </div>
@@ -312,9 +314,9 @@ export function ObservatoryView({ state, ctx }: ObservatoryViewProps) {
                 <table className="ocean-table">
                   <thead>
                     <tr>
-                      <th>Dataset</th>
-                      <th>Variables</th>
-                      <th style={{ textAlign: 'right' }}>Actions</th>
+                      <th>{t('atlas.colDataset', undefined, locale)}</th>
+                      <th>{t('atlas.colVariables', undefined, locale)}</th>
+                      <th style={{ textAlign: 'right' }}>{t('atlas.colActions', undefined, locale)}</th>
                     </tr>
                   </thead>
                   <tbody>
@@ -333,7 +335,7 @@ export function ObservatoryView({ state, ctx }: ObservatoryViewProps) {
                             </div>
                             <div style={{ display: 'flex', alignItems: 'center', gap: 6, marginTop: 3 }}>
                               <span className={`ocean-pill ${ds.header?.kind === 'argo' ? 'ocean-pill-ok' : ds.header?.kind === 'hindcast' ? 'ocean-pill-accent' : ''}`} style={{ height: 18, fontSize: 10 }}>
-                                {ds.header?.summary_badge || ds.kind.toUpperCase()}
+                                {formatHeaderBadge(ds.header, ds.kind, locale)}
                               </span>
                               <span className="ocean-muted ocean-mono" style={{ fontSize: 10.5 }}>
                                 {(ds.bytes / 1024).toFixed(1)} KB
@@ -366,12 +368,12 @@ export function ObservatoryView({ state, ctx }: ObservatoryViewProps) {
                                   void openBestExplore(ds);
                                 }}
                               >
-                                <LineChart size={11} /> Explore
+                                <LineChart size={11} /> {t('atlas.exploreBtn', undefined, locale)}
                               </button>
                               <button
                                 type="button"
                                 className="ocean-btn ocean-btn-sm ocean-btn-ghost"
-                                title="Focus Agent chat with this dataset"
+                                title={t('atlas.chatTitle', undefined, locale)}
                                 onClick={e => {
                                   e.stopPropagation();
                                   void focusWithDataset(ds.path);

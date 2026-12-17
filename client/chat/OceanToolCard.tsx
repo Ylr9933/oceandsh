@@ -2,6 +2,7 @@ import { useSyncExternalStore } from 'react';
 import { ExternalLink, Pin } from 'lucide-react';
 import { openStudioTab } from '../api/client';
 import { OceanWaveIcon } from '../components/Icons';
+import { t, useLocale } from '../i18n';
 import { getStudioState, subscribeStudio, togglePinRun } from '../state/studioStore';
 import { formatSummaryChips, formatToolTitle } from '../utils/formatters';
 
@@ -61,15 +62,16 @@ const SUBLAB_BY_ACTION: Record<string, { tab: string; subLab?: string; researchS
 
 export function OceanToolCard({ ctx, phase, block, toolName = 'ocean_tool' }: ToolCardProps) {
   const studio = useSyncExternalStore(subscribeStudio, getStudioState, getStudioState);
+  const locale = useLocale();
 
   if (phase === 'preparing' || phase === 'start' || (!block?.content && !block?.meta)) {
     return (
       <div className="ocean-tool-card">
         <div className="ocean-tool-head">
           <span style={{ display: 'flex', alignItems: 'center', gap: 6, fontWeight: 600 }}>
-            <OceanWaveIcon size={14} /> {formatToolTitle(toolName)}
+            <OceanWaveIcon size={14} /> {formatToolTitle(toolName, undefined, undefined, locale)}
           </span>
-          <span className="ocean-pill ocean-pill-accent">Analyzing…</span>
+          <span className="ocean-pill ocean-pill-accent">{t('toolcard.analyzing', undefined, locale)}</span>
         </div>
       </div>
     );
@@ -84,10 +86,10 @@ export function OceanToolCard({ ctx, phase, block, toolName = 'ocean_tool' }: To
       <div className="ocean-tool-card" data-oceandsh-tool={toolName}>
         <div className="ocean-tool-head">
           <span style={{ display: 'flex', alignItems: 'center', gap: 6, fontWeight: 600 }}>
-            <OceanWaveIcon size={14} /> {formatToolTitle(toolName)}
+            <OceanWaveIcon size={14} /> {formatToolTitle(toolName, undefined, undefined, locale)}
           </span>
           <span className={`ocean-pill ${block?.isError ? 'ocean-pill-danger' : 'ocean-pill-warn'}`}>
-            {block?.isError ? 'Issue' : 'Done'}
+            {t(block?.isError ? 'toolcard.issue' : 'toolcard.done', undefined, locale)}
           </span>
         </div>
         {rawErr && <div className="ocean-error-box">{rawErr}</div>}
@@ -101,8 +103,8 @@ export function OceanToolCard({ ctx, phase, block, toolName = 'ocean_tool' }: To
   const sb = card.summary?.spatial_bounds;
   const overlayBounds = sb ? [sb.west, sb.south, sb.east, sb.north] : undefined;
   const pinned = Boolean(card.runId && studio.pinnedRunIds.includes(card.runId));
-  const title = card.humanTitle || formatToolTitle(toolName, card.action, card.summary);
-  const chips = formatSummaryChips(card.action, card.summary);
+  const title = card.humanTitle || formatToolTitle(toolName, card.action, card.summary, locale);
+  const chips = formatSummaryChips(card.action, card.summary, locale);
 
   function openInStudio() {
     const dest = SUBLAB_BY_ACTION[card.action] || { tab: 'observatory' };
@@ -131,10 +133,10 @@ export function OceanToolCard({ ctx, phase, block, toolName = 'ocean_tool' }: To
         </span>
         <div className="ocean-row" style={{ gap: 5, flexWrap: 'nowrap', flexShrink: 0 }}>
           <span className={`ocean-pill ${card.status === 'ok' ? 'ocean-pill-ok' : 'ocean-pill-warn'}`}>
-            {card.status === 'ok' ? 'Complete' : card.status}
+            {card.status === 'ok' ? t('toolcard.complete', undefined, locale) : card.status}
           </span>
           <button type="button" className="ocean-btn ocean-btn-sm" onClick={openInStudio}>
-            <ExternalLink size={11} /> Studio
+            <ExternalLink size={11} /> {t('toolcard.studio', undefined, locale)}
           </button>
           {card.runId && (
             <button
@@ -142,7 +144,7 @@ export function OceanToolCard({ ctx, phase, block, toolName = 'ocean_tool' }: To
               className={`ocean-btn ocean-btn-sm ${pinned ? 'ocean-btn-primary' : ''}`}
               onClick={() => void togglePinRun(card.runId, !pinned).catch(() => {})}
             >
-              <Pin size={11} /> {pinned ? 'Saved' : 'Pin'}
+              <Pin size={11} /> {t(pinned ? 'toolcard.saved' : 'toolcard.pin', undefined, locale)}
             </button>
           )}
         </div>

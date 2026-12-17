@@ -1,24 +1,10 @@
 import { useEffect, useRef, useState, useSyncExternalStore } from 'react';
 import { Compass, Database, ExternalLink, FileSpreadsheet, Sparkles } from 'lucide-react';
 import { focusAgentChat, oceanApi, openStudioTab, sendToAgent } from '../api/client';
-import { DEFAULT_BASINS } from '../components/BasinMap';
+import { DEFAULT_BASINS, getBasinLabel } from '../components/BasinMap';
 import { OceanWaveIcon } from '../components/Icons';
+import { formatHeaderBadge, t, useLocale } from '../i18n';
 import { getStudioState, patchStudio, selectActiveDataset, subscribeStudio } from '../state/studioStore';
-
-const NATURAL_EXAMPLES = [
-  {
-    label: 'Download & Map Recent SST',
-    prompt: 'Fetch NOAA OISST sea surface temperature for my active study region and plot the spatial gradients.',
-  },
-  {
-    label: 'Analyze Argo Water Masses',
-    prompt: 'Retrieve a recent Argo float profile in my active study region and compute mixed layer depth, barrier layer thickness, and a T-S diagram.',
-  },
-  {
-    label: 'Warm Pool Literature & Dynamics',
-    prompt: 'Search recent oceanography literature on warm pool dynamics in my active study region and summarize the key physical mechanisms.',
-  },
-];
 
 export function ComposerQuickDock({ ctx, sessionId, useDocumentPortal, useWorkspaces, inputActions }: any) {
   const [open, setOpen] = useState(false);
@@ -29,6 +15,13 @@ export function ComposerQuickDock({ ctx, sessionId, useDocumentPortal, useWorksp
   const Portal = useDocumentPortal?.();
   const wsDir = useWorkspaces?.((w: any) => w.current?.path || w.active?.path) || '';
   const { activePath } = useSyncExternalStore(subscribeStudio, getStudioState, getStudioState);
+  const locale = useLocale();
+
+  const examples = [
+    { label: t('dock.ex1.label', undefined, locale), prompt: t('dock.ex1.prompt', undefined, locale) },
+    { label: t('dock.ex2.label', undefined, locale), prompt: t('dock.ex2.prompt', undefined, locale) },
+    { label: t('dock.ex3.label', undefined, locale), prompt: t('dock.ex3.prompt', undefined, locale) },
+  ];
 
   useEffect(() => {
     if (!open) return;
@@ -37,8 +30,8 @@ export function ComposerQuickDock({ ctx, sessionId, useDocumentPortal, useWorksp
       .catch(() => {});
 
     const onDown = (ev: PointerEvent) => {
-      const t = ev.target as Node;
-      if (!btnRef.current?.contains(t) && !menuRef.current?.contains(t)) {
+      const tNode = ev.target as Node;
+      if (!btnRef.current?.contains(tNode) && !menuRef.current?.contains(tNode)) {
         setOpen(false);
       }
     };
@@ -75,8 +68,8 @@ export function ComposerQuickDock({ ctx, sessionId, useDocumentPortal, useWorksp
         ref={btnRef}
         type="button"
         className="ocean-quick-btn"
-        title="Attach Ocean Context & Studio"
-        aria-label="Attach Ocean Context & Studio"
+        title={t('dock.title', undefined, locale)}
+        aria-label={t('dock.title', undefined, locale)}
         aria-expanded={open}
         onClick={toggleMenu}
       >
@@ -90,11 +83,11 @@ export function ComposerQuickDock({ ctx, sessionId, useDocumentPortal, useWorksp
             className="ocean-portal"
             style={{ left: rect.left, bottom: rect.bottom }}
             role="dialog"
-            aria-label="Ocean Studio Context"
+            aria-label={t('dock.contextHeader', undefined, locale)}
           >
             <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', padding: '2px 4px' }}>
               <strong style={{ fontSize: 12.5, display: 'flex', alignItems: 'center', gap: 5 }}>
-                <Compass size={13} /> Ocean Context
+                <Compass size={13} /> {t('dock.contextHeader', undefined, locale)}
               </strong>
               <button
                 type="button"
@@ -104,14 +97,14 @@ export function ComposerQuickDock({ ctx, sessionId, useDocumentPortal, useWorksp
                   openStudioTab(ctx, { tab: 'observatory' });
                 }}
               >
-                <ExternalLink size={11} /> Open Studio
+                <ExternalLink size={11} /> {t('dock.openStudio', undefined, locale)}
               </button>
             </div>
 
             {datasets.length > 0 && (
               <div>
-                <div className="ocean-muted" style={{ fontSize: 10.5, textTransform: 'uppercase', padding: '2px 4px' }}>
-                  Attach Workspace Dataset
+                <div className="ocean-muted" style={{ fontSize: 10.5, padding: '2px 4px' }}>
+                  {t('dock.attachDataset', undefined, locale)}
                 </div>
                 {datasets.slice(0, 5).map(ds => {
                   const isAttached = activePath === ds.path;
@@ -131,7 +124,7 @@ export function ComposerQuickDock({ ctx, sessionId, useDocumentPortal, useWorksp
                         <span style={{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{ds.name}</span>
                       </span>
                       <span className={`ocean-pill ${isAttached ? 'ocean-pill-accent' : ''}`}>
-                        {isAttached ? 'Attached' : (ds.header?.summary_badge || ds.kind)}
+                        {isAttached ? t('dock.attached', undefined, locale) : formatHeaderBadge(ds.header, ds.kind, locale)}
                       </span>
                     </button>
                   );
@@ -140,8 +133,8 @@ export function ComposerQuickDock({ ctx, sessionId, useDocumentPortal, useWorksp
             )}
 
             <div>
-              <div className="ocean-muted" style={{ fontSize: 10.5, textTransform: 'uppercase', padding: '2px 4px' }}>
-                Set Active Study Basin
+              <div className="ocean-muted" style={{ fontSize: 10.5, padding: '2px 4px' }}>
+                {t('dock.syncBasin', undefined, locale)}
               </div>
               <div style={{ display: 'flex', flexWrap: 'wrap', gap: 4, padding: '2px 4px' }}>
                 {DEFAULT_BASINS.slice(0, 5).map(b => (
@@ -155,17 +148,17 @@ export function ComposerQuickDock({ ctx, sessionId, useDocumentPortal, useWorksp
                       setOpen(false);
                     }}
                   >
-                    <Database size={11} /> {b.name}
+                    <Database size={11} /> {getBasinLabel(b.id, locale)}
                   </button>
                 ))}
               </div>
             </div>
 
             <div>
-              <div className="ocean-muted" style={{ fontSize: 10.5, textTransform: 'uppercase', padding: '2px 4px' }}>
-                Ask Ocean Scientist
+              <div className="ocean-muted" style={{ fontSize: 10.5, padding: '2px 4px' }}>
+                {t('dock.askAgent', undefined, locale)}
               </div>
-              {NATURAL_EXAMPLES.map(wf => (
+              {examples.map(wf => (
                 <button key={wf.label} type="button" className="ocean-portal-item" onClick={() => insertExamplePrompt(wf.prompt)}>
                   <span style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
                     <Sparkles size={12} /> {wf.label}

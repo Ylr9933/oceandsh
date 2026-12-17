@@ -4,6 +4,7 @@ import { sendToAgent } from '../api/client';
 import { FigureStage } from '../components/FigureStage';
 import { MetricStrip } from '../components/MetricStrip';
 import { OceanSelect, OceanSelectOption } from '../components/OceanSelect';
+import { formatHeaderBadge, formatVarCountChip, t, useLocale } from '../i18n';
 import {
   executeStudioAction,
   patchStudio,
@@ -20,16 +21,16 @@ interface AnalysisPlotViewProps {
   ctx: any;
 }
 
-const CMAP_SWATCHES: { id: string; label: string; gradient: string }[] = [
-  { id: '', label: 'Auto', gradient: 'linear-gradient(90deg, #0b5c7a 0%, #2dd4bf 50%, #fbbf24 100%)' },
-  { id: 'thermal', label: 'Thermal', gradient: 'linear-gradient(90deg, #042333, #573b88, #c85258, #f9c74f)' },
-  { id: 'haline', label: 'Haline', gradient: 'linear-gradient(90deg, #2a186c, #1f6f8b, #4ec082, #fdef9a)' },
-  { id: 'dense', label: 'Dense', gradient: 'linear-gradient(90deg, #e7f0fa, #7ea8be, #4357ad, #29173c)' },
-  { id: 'speed', label: 'Speed', gradient: 'linear-gradient(90deg, #f3f7d4, #6ebc5a, #1d745a, #172313)' },
-  { id: 'balance', label: 'Balance', gradient: 'linear-gradient(90deg, #1b2d80, #7fb3d5, #f2f2f2, #d46b57, #611216)' },
-  { id: 'oxy', label: 'Oxygen', gradient: 'linear-gradient(90deg, #400505, #d99124, #f5f5f5, #1f5f8b)' },
-  { id: 'algae', label: 'Algae', gradient: 'linear-gradient(90deg, #d7f9d1, #5ebc79, #1d6f42, #112a1d)' },
-  { id: 'deep', label: 'Deep', gradient: 'linear-gradient(90deg, #fdfdcd, #5ac2a5, #3a6fa1, #28194a)' },
+const CMAP_DEFS: { id: string; key: 'explore.cmap.auto' | 'explore.cmap.thermal' | 'explore.cmap.haline' | 'explore.cmap.dense' | 'explore.cmap.speed' | 'explore.cmap.balance' | 'explore.cmap.oxy' | 'explore.cmap.algae' | 'explore.cmap.deep'; gradient: string }[] = [
+  { id: '', key: 'explore.cmap.auto', gradient: 'linear-gradient(90deg, #0b5c7a 0%, #2dd4bf 50%, #fbbf24 100%)' },
+  { id: 'thermal', key: 'explore.cmap.thermal', gradient: 'linear-gradient(90deg, #042333, #573b88, #c85258, #f9c74f)' },
+  { id: 'haline', key: 'explore.cmap.haline', gradient: 'linear-gradient(90deg, #2a186c, #1f6f8b, #4ec082, #fdef9a)' },
+  { id: 'dense', key: 'explore.cmap.dense', gradient: 'linear-gradient(90deg, #e7f0fa, #7ea8be, #4357ad, #29173c)' },
+  { id: 'speed', key: 'explore.cmap.speed', gradient: 'linear-gradient(90deg, #f3f7d4, #6ebc5a, #1d745a, #172313)' },
+  { id: 'balance', key: 'explore.cmap.balance', gradient: 'linear-gradient(90deg, #1b2d80, #7fb3d5, #f2f2f2, #d46b57, #611216)' },
+  { id: 'oxy', key: 'explore.cmap.oxy', gradient: 'linear-gradient(90deg, #400505, #d99124, #f5f5f5, #1f5f8b)' },
+  { id: 'algae', key: 'explore.cmap.algae', gradient: 'linear-gradient(90deg, #d7f9d1, #5ebc79, #1d6f42, #112a1d)' },
+  { id: 'deep', key: 'explore.cmap.deep', gradient: 'linear-gradient(90deg, #fdfdcd, #5ac2a5, #3a6fa1, #28194a)' },
 ];
 
 function fileNameOnly(p?: string): string {
@@ -48,6 +49,7 @@ function headerVarsFor(ds: WorkspaceDataset | null | undefined, inspectVars: any
 }
 
 export function AnalysisPlotView({ state, ctx }: AnalysisPlotViewProps) {
+  const locale = useLocale();
   const sub = state.activeSubLab;
   const meta = state.inspectMeta?.metadata;
   const vars: any[] = (meta?.variables || []).filter((v: any) => !String(v.name).toUpperCase().endsWith('_QC'));
@@ -244,11 +246,11 @@ export function AnalysisPlotView({ state, ctx }: AnalysisPlotViewProps) {
     state.datasets.map(d => ({
       value: d.path,
       label: d.name,
-      meta: `${d.header?.summary_badge || d.kind.toUpperCase()} · ${(d.bytes / 1024).toFixed(1)} KB`,
-      badge: d.header?.variables?.length ? (d.header.variables.length === 1 ? '1 var' : `${d.header.variables.length} vars`) : undefined,
+      meta: `${formatHeaderBadge(d.header, d.kind, locale)} · ${(d.bytes / 1024).toFixed(1)} KB`,
+      badge: d.header?.variables?.length ? formatVarCountChip(d.header.variables.length, locale) : undefined,
       badgeTone: d.header?.kind === 'argo' ? 'ok' : d.header?.kind === 'hindcast' ? 'accent' : 'muted',
     }))
-  ), [state.datasets]);
+  ), [state.datasets, locale]);
 
   const activeVarOptions: OceanSelectOption[] = useMemo(() => (
     vars.map((v: any) => ({
@@ -264,15 +266,17 @@ export function AnalysisPlotView({ state, ctx }: AnalysisPlotViewProps) {
       return {
         value: d.path,
         label: d.name,
-        group: isArgo ? 'Argo Profiles' : 'Other Datasets',
-        meta: d.header?.summary_badge || d.kind.toUpperCase(),
-        badge: isArgo ? (d.header?.has_argo_adjusted ? 'Adjusted' : 'Real-Time') : 'Grid / Series',
+        group: isArgo ? t('argo.groupProfiles', undefined, locale) : t('argo.groupOther', undefined, locale),
+        meta: formatHeaderBadge(d.header, d.kind, locale),
+        badge: isArgo
+          ? (d.header?.has_argo_adjusted ? t('argo.badgeAdjusted', undefined, locale) : t('argo.badgeRealtime', undefined, locale))
+          : t('argo.badgeOther', undefined, locale),
         badgeTone: isArgo ? (d.header?.has_argo_adjusted ? 'ok' : 'warn') : 'muted',
         disabled: !isArgo,
-        reason: !isArgo ? 'Not an Argo profile dataset' : undefined,
+        reason: !isArgo ? t('argo.notArgoReason', undefined, locale) : undefined,
       };
     })
-  ), [state.datasets]);
+  ), [state.datasets, locale]);
 
   const extremesVarOptions: OceanSelectOption[] = useMemo(() => (
     extremesVars.map(v => ({
@@ -289,14 +293,18 @@ export function AnalysisPlotView({ state, ctx }: AnalysisPlotViewProps) {
       return {
         value: d.path,
         label: d.name,
-        meta: `${d.header?.summary_badge || d.kind.toUpperCase()} · ${nVars} vars`,
-        badge: d.header?.kind === 'hindcast' ? 'Hindcast' : compatible ? 'Multi-var' : 'Single-var',
+        meta: `${formatHeaderBadge(d.header, d.kind, locale)} · ${formatVarCountChip(nVars, locale)}`,
+        badge: d.header?.kind === 'hindcast'
+          ? t('skill.badgeHindcast', undefined, locale)
+          : compatible
+            ? t('skill.badgeMulti', undefined, locale)
+            : t('skill.badgeSingle', undefined, locale),
         badgeTone: d.header?.kind === 'hindcast' ? 'ok' : compatible ? 'accent' : 'muted',
         disabled: !compatible,
-        reason: !compatible ? 'Needs ≥ 2 numeric variables (obs + model)' : undefined,
+        reason: !compatible ? t('skill.needTwoVars', undefined, locale) : undefined,
       };
     })
-  ), [state.datasets]);
+  ), [state.datasets, locale]);
 
   const plotRes = state.lastResults.plot;
   const qcRes = state.lastResults.quality;
@@ -340,18 +348,20 @@ export function AnalysisPlotView({ state, ctx }: AnalysisPlotViewProps) {
 
   const currentCaption = (() => {
     if (sub === 'plots') return plotRes?.summary?.kind === 'currents'
-      ? `Surface Currents · ${plotRes.summary.bg_var || 'speed'}`
-      : `Spatial Plot · ${plotRes?.summary?.variable || activeVar}`;
-    if (sub === 'quality') return `QARTOD Spatial Anomaly Map — ${qcRes?.summary?.variable || qcVar}`;
-    if (sub === 'argo') return showTsFigure ? 'TEOS-10 T-S Isopycnal Diagram' : 'Argo TEOS-10 4-Panel Profile';
-    if (sub === 'extremes') return `Ocean Extremes — ${eventsRes?.summary?.variable || eventVar}`;
-    if (sub === 'evaluate') return `Taylor Skill Evaluation${evalRes?.summary?.best_rmse_model ? ` · Best: ${evalRes.summary.best_rmse_model}` : ''}`;
+      ? t('explore.captionCurrents', { subj: plotRes.summary.bg_var || 'speed' }, locale)
+      : t('explore.captionPlot', { subj: plotRes?.summary?.variable || activeVar }, locale);
+    if (sub === 'quality') return t('explore.captionQartod', { subj: qcRes?.summary?.variable || qcVar }, locale);
+    if (sub === 'argo') return showTsFigure ? t('explore.captionArgoTs', undefined, locale) : t('explore.captionArgo4Panel', undefined, locale);
+    if (sub === 'extremes') return t('explore.captionExtremes', { subj: eventsRes?.summary?.variable || eventVar }, locale);
+    if (sub === 'evaluate') return evalRes?.summary?.best_rmse_model
+      ? t('explore.captionSkillBest', { best: evalRes.summary.best_rmse_model }, locale)
+      : t('explore.captionSkill', undefined, locale);
     return '';
   })();
 
   async function askAgent(prompt: string) {
     const res = await sendToAgent(ctx, state.sessionId, prompt, { autoSend: true });
-    showToast(res.sent ? 'Asked Ocean Scientist in chat.' : res.ok ? 'Staged prompt in chat.' : (res.error || 'No active session.'));
+    showToast(res.sent ? t('toast.askedAgent', undefined, locale) : res.ok ? t('toast.stagedPrompt', undefined, locale) : (res.error || t('toast.noSession', undefined, locale)));
   }
 
   function handleSelectQcVar(nextVar: string) {
@@ -371,7 +381,7 @@ export function AnalysisPlotView({ state, ctx }: AnalysisPlotViewProps) {
     const primary = res?.summary?.primary_path;
     if (primary) {
       await selectActiveDataset(primary);
-      showToast('Loaded benchmark dataset suite.');
+      showToast(t('toast.loadedBenchSuite', undefined, locale));
     }
   }
 
@@ -380,21 +390,21 @@ export function AnalysisPlotView({ state, ctx }: AnalysisPlotViewProps) {
   return (
     <div style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>
       {/* 5-Lens Segmented Science Switcher — stays anchored at top regardless of figure */}
-      <div className="ocean-segmented" role="group" aria-label="Explore lenses" style={{ overflowX: 'auto' }}>
+      <div className="ocean-segmented" role="group" aria-label={t('explore.lensesAria', undefined, locale)} style={{ overflowX: 'auto' }}>
         <button type="button" aria-pressed={sub === 'plots'} onClick={() => patchStudio({ activeSubLab: 'plots' })}>
-          <LineChart size={12} /> Fields &amp; 4D
+          <LineChart size={12} /> {t('explore.lensPlots', undefined, locale)}
         </button>
         <button type="button" aria-pressed={sub === 'quality'} onClick={() => patchStudio({ activeSubLab: 'quality' })}>
-          <ShieldCheck size={12} /> Quality
+          <ShieldCheck size={12} /> {t('explore.lensQuality', undefined, locale)}
         </button>
         <button type="button" aria-pressed={sub === 'argo'} onClick={() => patchStudio({ activeSubLab: 'argo' })}>
-          <Waves size={12} /> Argo
+          <Waves size={12} /> {t('explore.lensArgo', undefined, locale)}
         </button>
         <button type="button" aria-pressed={sub === 'extremes'} onClick={() => patchStudio({ activeSubLab: 'extremes' })}>
-          <Flame size={12} /> Extremes
+          <Flame size={12} /> {t('explore.lensExtremes', undefined, locale)}
         </button>
         <button type="button" aria-pressed={sub === 'evaluate'} onClick={() => patchStudio({ activeSubLab: 'evaluate' })}>
-          <Radar size={12} /> Skill
+          <Radar size={12} /> {t('explore.lensSkill', undefined, locale)}
         </button>
       </div>
 
@@ -407,7 +417,10 @@ export function AnalysisPlotView({ state, ctx }: AnalysisPlotViewProps) {
           pinned={Boolean(currentRunId && state.pinnedRunIds.includes(currentRunId))}
           onPin={currentRunId ? () => void togglePinRun(currentRunId) : undefined}
           onDiscuss={() => void askAgent(
-            `Review this ${currentCaption || sub} figure from ${fileNameOnly(state.activePath)}. Interpret the physical patterns, lateral/vertical gradients, and methodological caveats.`,
+            t('prompt.exploreFigure', {
+              caption: currentCaption || sub,
+              file: fileNameOnly(state.activePath),
+            }, locale),
           )}
         />
       )}
@@ -416,20 +429,20 @@ export function AnalysisPlotView({ state, ctx }: AnalysisPlotViewProps) {
       {sub === 'plots' && (
         <div className="oc-card">
           <div className="oc-card-h">
-            <span className="ocean-card-title"><Layers size={14} /> 4D Oceanographic Graphics</span>
+            <span className="ocean-card-title"><Layers size={14} /> {t('explore.plotsTitle', undefined, locale)}</span>
             {state.activePath && <span className="oc-card-h-sub ocean-mono">{fileNameOnly(state.activePath)}</span>}
           </div>
           <div className="oc-card-b">
             {state.datasets.length === 0 ? (
               <div className="oc-empty">
-                <h4>No dataset selected</h4>
-                <p>Acquire ocean datasets in Data or load the verification benchmark to render 4D plots.</p>
+                <h4>{t('explore.noDatasetTitle', undefined, locale)}</h4>
+                <p>{t('explore.noDatasetDesc', undefined, locale)}</p>
                 <div className="ocean-row">
                   <button type="button" className="ocean-btn ocean-btn-primary" onClick={() => patchStudio({ activeTab: 'data' })}>
-                    Open Data Tab
+                    {t('explore.openDataTab', undefined, locale)}
                   </button>
                   <button type="button" className="ocean-btn" onClick={() => void loadBenchmarkFromEmpty()}>
-                    <Play size={12} /> Load Benchmark
+                    <Play size={12} /> {t('explore.loadBenchmark', undefined, locale)}
                   </button>
                 </div>
               </div>
@@ -437,26 +450,26 @@ export function AnalysisPlotView({ state, ctx }: AnalysisPlotViewProps) {
               <>
                 <div className="ocean-row">
                   <div className="ocean-field">
-                    <label>Dataset</label>
+                    <label>{t('explore.dataset', undefined, locale)}</label>
                     <OceanSelect
                       value={state.activePath}
                       options={datasetOptions}
-                      placeholder="Choose dataset…"
-                      aria-label="Plot Dataset"
+                      placeholder={t('explore.chooseDataset', undefined, locale)}
+                      aria-label={t('explore.dataset', undefined, locale)}
                       onValueChange={p => void selectActiveDataset(p)}
                     />
                   </div>
                   <div className="ocean-field">
-                    <label>Plot Kind</label>
+                    <label>{t('explore.plotKind', undefined, locale)}</label>
                     <OceanSelect
                       searchable={false}
                       value={plotKind}
-                      aria-label="Plot Kind"
+                      aria-label={t('explore.plotKind', undefined, locale)}
                       options={[
-                        { value: 'map', label: 'Spatial Scalar Map', meta: '2D lat/lon contoured field' },
-                        { value: 'currents', label: 'Surface Currents (Vectors)', meta: 'Quiver overlay on scalar backdrop' },
-                        { value: 'section', label: 'Vertical Cross-Section', meta: 'Depth × transect slice' },
-                        { value: 'timeseries', label: 'Area-Weighted Time Series', meta: 'cos(lat)-weighted temporal curve' },
+                        { value: 'map', label: t('explore.kindMap', undefined, locale), meta: t('explore.kindMapMeta', undefined, locale) },
+                        { value: 'currents', label: t('explore.kindCurrents', undefined, locale), meta: t('explore.kindCurrentsMeta', undefined, locale) },
+                        { value: 'section', label: t('explore.kindSection', undefined, locale), meta: t('explore.kindSectionMeta', undefined, locale) },
+                        { value: 'timeseries', label: t('explore.kindSeries', undefined, locale), meta: t('explore.kindSeriesMeta', undefined, locale) },
                       ]}
                       onValueChange={val => setPlotKind(val as any)}
                     />
@@ -465,12 +478,12 @@ export function AnalysisPlotView({ state, ctx }: AnalysisPlotViewProps) {
 
                 {plotKind !== 'currents' ? (
                   <div className="ocean-field">
-                    <label>Variable</label>
+                    <label>{t('data.variable', undefined, locale)}</label>
                     <OceanSelect
                       value={activeVar}
                       options={activeVarOptions}
-                      placeholder="Select numeric variable…"
-                      aria-label="Plot Variable"
+                      placeholder={t('explore.selectNumericVar', undefined, locale)}
+                      aria-label={t('data.variable', undefined, locale)}
                       onValueChange={v => setPlotVar(v)}
                     />
                   </div>
@@ -478,41 +491,41 @@ export function AnalysisPlotView({ state, ctx }: AnalysisPlotViewProps) {
                   <>
                     <div className="ocean-row">
                       <div className="ocean-field">
-                        <label>Zonal Velocity (u)</label>
+                        <label>{t('explore.uVar', undefined, locale)}</label>
                         <OceanSelect
                           value={uVar}
                           options={activeVarOptions}
-                          placeholder="Select u variable…"
-                          aria-label="Zonal Velocity Variable"
+                          placeholder={t('explore.selectU', undefined, locale)}
+                          aria-label={t('explore.uVar', undefined, locale)}
                           onValueChange={v => setUVar(v)}
                         />
                       </div>
                       <div className="ocean-field">
-                        <label>Meridional Velocity (v)</label>
+                        <label>{t('explore.vVar', undefined, locale)}</label>
                         <OceanSelect
                           value={vVar}
                           options={activeVarOptions}
-                          placeholder="Select v variable…"
-                          aria-label="Meridional Velocity Variable"
+                          placeholder={t('explore.selectV', undefined, locale)}
+                          aria-label={t('explore.vVar', undefined, locale)}
                           onValueChange={v => setVVar(v)}
                         />
                       </div>
                       <div className="ocean-field">
-                        <label>Scalar Backdrop</label>
+                        <label>{t('explore.bgVar', undefined, locale)}</label>
                         <OceanSelect
                           value={bgVar}
                           options={[
-                            { value: '__none__', label: 'Current Speed (Auto)', meta: '√(u² + v²)' },
+                            { value: '__none__', label: t('explore.bgAuto', undefined, locale), meta: t('explore.bgAutoMeta', undefined, locale) },
                             ...activeVarOptions,
                           ]}
-                          aria-label="Scalar Backdrop Variable"
+                          aria-label={t('explore.bgVar', undefined, locale)}
                           onValueChange={v => setBgVar(v)}
                         />
                       </div>
                     </div>
                     {(!uVar || !vVar) && vars.length > 0 && (
                       <div className="ocean-warning-box">
-                        Select explicit u and v velocity components, or switch Plot Kind to Spatial Scalar Map if this dataset contains only scalar fields.
+                        {t('explore.warnNeedUV', undefined, locale)}
                       </div>
                     )}
                   </>
@@ -523,7 +536,7 @@ export function AnalysisPlotView({ state, ctx }: AnalysisPlotViewProps) {
                     {timeSteps > 1 && plotKind !== 'timeseries' && (
                       <div className="ocean-field">
                         <label>
-                          Time{coordVals.time?.[state.activeTimeIndex] ? `: ${coordVals.time[state.activeTimeIndex]}` : ''} ({Math.min(state.activeTimeIndex, timeSteps - 1) + 1}/{timeSteps})
+                          {t('explore.timeLabel', undefined, locale)}{coordVals.time?.[state.activeTimeIndex] ? `: ${coordVals.time[state.activeTimeIndex]}` : ''} ({Math.min(state.activeTimeIndex, timeSteps - 1) + 1}/{timeSteps})
                         </label>
                         <input
                           type="range"
@@ -537,7 +550,7 @@ export function AnalysisPlotView({ state, ctx }: AnalysisPlotViewProps) {
                     {showDepthSlider && (
                       <div className="ocean-field">
                         <label>
-                          Depth{coordVals.vertical?.[state.activeDepthIndex] !== undefined ? `: ${coordVals.vertical[state.activeDepthIndex]} m` : ''} ({Math.min(state.activeDepthIndex, depthLevels - 1) + 1}/{depthLevels})
+                          {t('explore.depthLabel', undefined, locale)}{coordVals.vertical?.[state.activeDepthIndex] !== undefined ? `: ${coordVals.vertical[state.activeDepthIndex]} m` : ''} ({Math.min(state.activeDepthIndex, depthLevels - 1) + 1}/{depthLevels})
                         </label>
                         <input
                           type="range"
@@ -551,25 +564,25 @@ export function AnalysisPlotView({ state, ctx }: AnalysisPlotViewProps) {
                     {plotKind === 'section' && (
                       <>
                         <div className="ocean-field">
-                          <label>Transect Axis</label>
+                          <label>{t('explore.transectAxis', undefined, locale)}</label>
                           <OceanSelect
                             searchable={false}
                             value={sectionAxis}
-                            aria-label="Transect Axis"
+                            aria-label={t('explore.transectAxis', undefined, locale)}
                             options={[
-                              { value: 'lon', label: 'Zonal (along Longitude)' },
-                              { value: 'lat', label: 'Meridional (along Latitude)' },
+                              { value: 'lon', label: t('explore.axisLon', undefined, locale) },
+                              { value: 'lat', label: t('explore.axisLat', undefined, locale) },
                             ]}
                             onValueChange={v => setSectionAxis(v as 'lon' | 'lat')}
                           />
                         </div>
                         <div className="ocean-field">
                           <label>
-                            {sectionAxis === 'lon' ? 'Transect Latitude' : 'Transect Longitude'}
+                            {sectionAxis === 'lon' ? t('explore.transectLat', undefined, locale) : t('explore.transectLon', undefined, locale)}
                             {(() => {
                               const arr = sectionAxis === 'lon' ? coordVals.lat : coordVals.lon;
                               const val = Array.isArray(arr) ? arr[Math.min(safeSliceIndex, Math.max(0, arr.length - 1))] : undefined;
-                              if (val === undefined) return ` (slice ${safeSliceIndex})`;
+                              if (val === undefined) return ` (${t('explore.sliceWord', undefined, locale)} ${safeSliceIndex})`;
                               const unit = sectionAxis === 'lon' ? (val >= 0 ? '°N' : '°S') : (val >= 0 ? '°E' : '°W');
                               return `: ${Math.abs(val).toFixed(2)}${unit}`;
                             })()}
@@ -589,34 +602,37 @@ export function AnalysisPlotView({ state, ctx }: AnalysisPlotViewProps) {
 
                 {plotKind === 'section' && !varWithDepth && vars.length > 0 && (
                   <div className="ocean-warning-box">
-                    The active dataset lacks a 3D vertical dimension. Select a 3D/4D file or switch Plot Kind to Spatial Scalar Map.
+                    {t('explore.warnNoDepth', undefined, locale)}
                   </div>
                 )}
 
                 <div>
                   <div className="ocean-muted" style={{ fontSize: 11, fontWeight: 500, marginBottom: 5 }}>
-                    cmocean Perceptual Colormap
+                    {t('explore.cmapTitle', undefined, locale)}
                   </div>
-                  <div className="ocean-cmap-grid" role="radiogroup" aria-label="cmocean Colormap">
-                    {CMAP_SWATCHES.map(sw => (
-                      <button
-                        key={sw.id || 'auto'}
-                        type="button"
-                        className={`ocean-cmap-btn ${cmap === sw.id ? 'is-selected' : ''}`}
-                        onClick={() => setCmap(sw.id)}
-                        title={sw.label}
-                      >
-                        <span className="ocean-cmap-ramp" style={{ background: sw.gradient }} />
-                        <span>{sw.label}</span>
-                      </button>
-                    ))}
+                  <div className="ocean-cmap-grid" role="radiogroup" aria-label={t('explore.cmapTitle', undefined, locale)}>
+                    {CMAP_DEFS.map(sw => {
+                      const label = t(sw.key, undefined, locale);
+                      return (
+                        <button
+                          key={sw.id || 'auto'}
+                          type="button"
+                          className={`ocean-cmap-btn ${cmap === sw.id ? 'is-selected' : ''}`}
+                          onClick={() => setCmap(sw.id)}
+                          title={label}
+                        >
+                          <span className="ocean-cmap-ramp" style={{ background: sw.gradient }} />
+                          <span>{label}</span>
+                        </button>
+                      );
+                    })}
                   </div>
                 </div>
 
                 <div className="ocean-row" style={{ justifyContent: 'space-between' }}>
                   <label style={{ display: 'inline-flex', alignItems: 'center', gap: 6, fontSize: 12, cursor: 'pointer' }}>
                     <input type="checkbox" checked={contours} onChange={e => setContours(e.target.checked)} />
-                    Draw isolines
+                    {t('explore.drawIsolines', undefined, locale)}
                   </label>
                   <button
                     type="button"
@@ -637,7 +653,7 @@ export function AnalysisPlotView({ state, ctx }: AnalysisPlotViewProps) {
                       ...(cmap ? { cmap } : {}),
                     })}
                   >
-                    Render Figure (PNG &amp; PDF)
+                    {t('explore.renderFigure', undefined, locale)}
                   </button>
                 </div>
               </>
@@ -650,35 +666,35 @@ export function AnalysisPlotView({ state, ctx }: AnalysisPlotViewProps) {
       {sub === 'quality' && (
         <div className="oc-card">
           <div className="oc-card-h">
-            <span className="ocean-card-title"><ShieldCheck size={14} /> IOOS QARTOD Quality Screening</span>
-            <span className="ocean-pill ocean-pill-ok">Original File Preserved</span>
+            <span className="ocean-card-title"><ShieldCheck size={14} /> {t('qc.title', undefined, locale)}</span>
+            <span className="ocean-pill ocean-pill-ok">{t('qc.preserved', undefined, locale)}</span>
           </div>
           <div className="oc-card-b">
             {state.datasets.length === 0 ? (
               <div className="oc-empty">
-                <h4>No dataset selected for QARTOD screening</h4>
-                <p>Select or acquire a NetCDF dataset in Data to check gross range, spikes, and missingness.</p>
+                <h4>{t('qc.emptyTitle', undefined, locale)}</h4>
+                <p>{t('qc.emptyDesc', undefined, locale)}</p>
               </div>
             ) : (
               <>
                 <div className="ocean-row">
                   <div className="ocean-field">
-                    <label>Dataset</label>
+                    <label>{t('explore.dataset', undefined, locale)}</label>
                     <OceanSelect
                       value={state.activePath}
                       options={datasetOptions}
-                      placeholder="Select dataset…"
-                      aria-label="QARTOD Dataset"
+                      placeholder={t('explore.selectDataset', undefined, locale)}
+                      aria-label={t('explore.dataset', undefined, locale)}
                       onValueChange={p => void selectActiveDataset(p)}
                     />
                   </div>
                   <div className="ocean-field">
-                    <label>Variable</label>
+                    <label>{t('data.variable', undefined, locale)}</label>
                     <OceanSelect
                       value={qcVar || vars[0]?.name || ''}
                       options={activeVarOptions}
-                      placeholder="Select variable…"
-                      aria-label="QARTOD Variable"
+                      placeholder={t('explore.selectVariable', undefined, locale)}
+                      aria-label={t('data.variable', undefined, locale)}
                       onValueChange={handleSelectQcVar}
                     />
                   </div>
@@ -688,7 +704,7 @@ export function AnalysisPlotView({ state, ctx }: AnalysisPlotViewProps) {
                     {timeSteps > 1 && (
                       <div className="ocean-field">
                         <label>
-                          Time Slice{coordVals.time?.[state.activeTimeIndex] ? `: ${coordVals.time[state.activeTimeIndex]}` : ''} ({Math.min(state.activeTimeIndex, timeSteps - 1) + 1}/{timeSteps})
+                          {t('explore.timeSliceLabel', undefined, locale)}{coordVals.time?.[state.activeTimeIndex] ? `: ${coordVals.time[state.activeTimeIndex]}` : ''} ({Math.min(state.activeTimeIndex, timeSteps - 1) + 1}/{timeSteps})
                         </label>
                         <input
                           type="range"
@@ -702,7 +718,7 @@ export function AnalysisPlotView({ state, ctx }: AnalysisPlotViewProps) {
                     {vertName && depthLevels > 1 && vars.find((v: any) => v.name === (qcVar || vars[0]?.name))?.dims?.includes(vertName) && (
                       <div className="ocean-field">
                         <label>
-                          Depth Slice{coordVals.vertical?.[state.activeDepthIndex] !== undefined ? `: ${coordVals.vertical[state.activeDepthIndex]} m` : ''} ({Math.min(state.activeDepthIndex, depthLevels - 1) + 1}/{depthLevels})
+                          {t('explore.depthSliceLabel', undefined, locale)}{coordVals.vertical?.[state.activeDepthIndex] !== undefined ? `: ${coordVals.vertical[state.activeDepthIndex]} m` : ''} ({Math.min(state.activeDepthIndex, depthLevels - 1) + 1}/{depthLevels})
                         </label>
                         <input
                           type="range"
@@ -718,7 +734,7 @@ export function AnalysisPlotView({ state, ctx }: AnalysisPlotViewProps) {
                 <div className="ocean-row-end">
                   <div className="ocean-field">
                     <label>
-                      Physical Lower Bound
+                      {t('qc.lowerBound', undefined, locale)}
                       {vars.find((v: any) => v.name === (qcVar || vars[0]?.name))?.units
                         ? ` (${formatUnits(vars.find((v: any) => v.name === (qcVar || vars[0]?.name)).units)})`
                         : ''}
@@ -727,7 +743,7 @@ export function AnalysisPlotView({ state, ctx }: AnalysisPlotViewProps) {
                   </div>
                   <div className="ocean-field">
                     <label>
-                      Physical Upper Bound
+                      {t('qc.upperBound', undefined, locale)}
                       {vars.find((v: any) => v.name === (qcVar || vars[0]?.name))?.units
                         ? ` (${formatUnits(vars.find((v: any) => v.name === (qcVar || vars[0]?.name)).units)})`
                         : ''}
@@ -746,10 +762,10 @@ export function AnalysisPlotView({ state, ctx }: AnalysisPlotViewProps) {
                       time_index: state.activeTimeIndex,
                       depth_index: state.activeDepthIndex,
                     }).then(r => {
-                      if (r) showToast('Completed QARTOD quality screening.');
+                      if (r) showToast(t('qc.toastDone', undefined, locale));
                     })}
                   >
-                    Run QARTOD QC
+                    {t('qc.runBtn', undefined, locale)}
                   </button>
                 </div>
 
@@ -757,30 +773,30 @@ export function AnalysisPlotView({ state, ctx }: AnalysisPlotViewProps) {
                   <div style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
                     <MetricStrip
                       items={[
-                        { label: 'Valid Pass Rate', value: `${qcRes.summary.pass_pct}%` },
-                        { label: 'Pass Cells', value: qcRes.summary.pass_count },
-                        { label: 'Suspect', value: qcRes.summary.suspect_count },
-                        { label: 'Fail', value: qcRes.summary.fail_count },
-                        { label: 'Masked / Land', value: qcRes.summary.missing_count },
-                        { label: 'Valid Bounds', value: `${qcRes.summary.bounds?.[0]} .. ${qcRes.summary.bounds?.[1]}` },
+                        { label: t('qc.kpi.passRate', undefined, locale), value: `${qcRes.summary.pass_pct}%` },
+                        { label: t('qc.kpi.passCells', undefined, locale), value: qcRes.summary.pass_count },
+                        { label: t('qc.kpi.suspect', undefined, locale), value: qcRes.summary.suspect_count },
+                        { label: t('qc.kpi.fail', undefined, locale), value: qcRes.summary.fail_count },
+                        { label: t('qc.kpi.masked', undefined, locale), value: qcRes.summary.missing_count },
+                        { label: t('qc.kpi.bounds', undefined, locale), value: `${qcRes.summary.bounds?.[0]} .. ${qcRes.summary.bounds?.[1]}` },
                       ]}
                     />
                     <div>
                       <div className="ocean-muted" style={{ fontSize: 11, marginBottom: 4 }}>
-                        Cell Disposition Breakdown (100% of {qcRes.summary.total} grid cells):
+                        {t('qc.breakdown', { total: qcRes.summary.total }, locale)}
                       </div>
-                      <div className="ocean-qartod-bar" aria-label="QARTOD cell disposition">
+                      <div className="ocean-qartod-bar" aria-label={t('qc.title', undefined, locale)}>
                         <div style={{ width: `${(100 * qcRes.summary.pass_count) / Math.max(1, qcRes.summary.total)}%`, background: 'var(--oc-teal)' }} />
                         <div style={{ width: `${(100 * qcRes.summary.suspect_count) / Math.max(1, qcRes.summary.total)}%`, background: 'var(--oc-amber)' }} />
                         <div style={{ width: `${(100 * qcRes.summary.fail_count) / Math.max(1, qcRes.summary.total)}%`, background: 'var(--oc-danger)' }} />
                         <div style={{ width: `${(100 * qcRes.summary.missing_count) / Math.max(1, qcRes.summary.total)}%`, background: '#94A3B8' }} />
                       </div>
                       <div className="ocean-muted" style={{ fontSize: 11, marginTop: 8, marginBottom: 4 }}>
-                        Individual Test Triggers (cells can trigger multiple checks):
+                        {t('qc.triggers', undefined, locale)}
                       </div>
                       <div className="ocean-row" style={{ gap: 6 }}>
                         {Object.entries(qcRes.summary.checks || {}).map(([k, val]) => (
-                          <span key={k} className="ocean-pill">{formatQartodCheck(k)}: <strong>{String(val)}</strong></span>
+                          <span key={k} className="ocean-pill">{formatQartodCheck(k, locale)}: <strong>{String(val)}</strong></span>
                         ))}
                       </div>
                     </div>
@@ -789,10 +805,17 @@ export function AnalysisPlotView({ state, ctx }: AnalysisPlotViewProps) {
                         type="button"
                         className="ocean-btn ocean-btn-sm"
                         onClick={() => void askAgent(
-                          `QARTOD screening of ${qcRes.summary.variable} in ${fileNameOnly(state.activePath)} flagged ${qcRes.summary.fail_count} fail, ${qcRes.summary.suspect_count} suspect, and ${qcRes.summary.missing_count} missing cells (${Object.entries(qcRes.summary.checks || {}).map(([k, v]) => `${formatQartodCheck(k)}=${v}`).join(', ')}). Diagnose likely physical fronts vs sensor spikes.`,
+                          t('prompt.qcDiagnose', {
+                            file: fileNameOnly(state.activePath),
+                            variable: qcRes.summary.variable,
+                            fail: qcRes.summary.fail_count,
+                            suspect: qcRes.summary.suspect_count,
+                            missing: qcRes.summary.missing_count,
+                            checks: Object.entries(qcRes.summary.checks || {}).map(([k, v]) => `${formatQartodCheck(k, locale)}=${v}`).join(', '),
+                          }, locale),
                         )}
                       >
-                        <MessageSquare size={12} /> Diagnose Anomalies with Agent
+                        <MessageSquare size={12} /> {t('qc.diagnoseBtn', undefined, locale)}
                       </button>
                     </div>
                   </div>
@@ -807,27 +830,25 @@ export function AnalysisPlotView({ state, ctx }: AnalysisPlotViewProps) {
       {sub === 'argo' && (
         <div className="oc-card">
           <div className="oc-card-h">
-            <span className="ocean-card-title">TEOS-10 Argo Hydrography</span>
+            <span className="ocean-card-title">{t('argo.title', undefined, locale)}</span>
             {argoDatasets.length > 0 && (
               <span className={`ocean-pill ${argoRawOnly ? 'ocean-pill-warn' : 'ocean-pill-ok'}`}>
-                {argoRawOnly ? 'Real-Time Only' : 'Adjusted + QC 1/2'}
+                {argoRawOnly ? t('argo.realtimeOnly', undefined, locale) : t('argo.adjustedReady', undefined, locale)}
               </span>
             )}
           </div>
           <div className="oc-card-b">
             {argoDatasets.length === 0 ? (
               <div className="oc-empty">
-                <h4>No Argo profile files in this workspace</h4>
-                <p>
-                  This workspace currently contains gridded or time-series NetCDF files. Discover live Argo floats in your active basin or load the verification benchmark.
-                </p>
+                <h4>{t('argo.emptyTitle', undefined, locale)}</h4>
+                <p>{t('argo.emptyDesc', undefined, locale)}</p>
                 <div className="ocean-row" style={{ marginTop: 4 }}>
                   <button
                     type="button"
                     className="ocean-btn ocean-btn-primary"
                     onClick={() => patchStudio({ activeTab: 'data' })}
                   >
-                    <Compass size={12} /> Discover Real Argo Floats in Active ROI
+                    <Compass size={12} /> {t('argo.discoverBtn', undefined, locale)}
                   </button>
                   <button
                     type="button"
@@ -835,19 +856,19 @@ export function AnalysisPlotView({ state, ctx }: AnalysisPlotViewProps) {
                     disabled={Boolean(state.busyAction)}
                     onClick={() => void loadBenchmarkFromEmpty()}
                   >
-                    <Play size={12} /> Load Benchmark Suite
+                    <Play size={12} /> {t('argo.loadBenchSuite', undefined, locale)}
                   </button>
                 </div>
               </div>
             ) : (
               <>
                 <div className="ocean-field">
-                  <label>Argo Profile Dataset</label>
+                  <label>{t('argo.profileDataset', undefined, locale)}</label>
                   <OceanSelect
                     value={argoTargetDs?.path || ''}
                     options={argoDatasetOptions}
-                    placeholder="Select Argo profile…"
-                    aria-label="Argo Profile Dataset"
+                    placeholder={t('argo.selectPlaceholder', undefined, locale)}
+                    aria-label={t('argo.profileDataset', undefined, locale)}
                     onValueChange={p => setArgoPath(p)}
                   />
                 </div>
@@ -855,19 +876,19 @@ export function AnalysisPlotView({ state, ctx }: AnalysisPlotViewProps) {
                 {argoRawOnly && (
                   <div className="ocean-warning-box">
                     <div>
-                      <strong>Real-time telemetry detected:</strong> {argoTargetDs?.name} lacks delayed-mode <code>PRES_ADJUSTED</code> / <code>TEMP_ADJUSTED</code> arrays.
+                      <strong>{t('argo.realtimeWarn', undefined, locale)}</strong> {t('argo.realtimeWarnBody', { name: argoTargetDs?.name || '' }, locale)}
                     </div>
                     <label style={{ display: 'inline-flex', alignItems: 'center', gap: 6, fontSize: 12, cursor: 'pointer', marginTop: 2 }}>
                       <input type="checkbox" checked={allowRawArgo} onChange={e => setAllowRawArgo(e.target.checked)} />
-                      Include unadjusted real-time variables (PRES / TEMP / PSAL)
+                      {t('argo.allowRawLabel', undefined, locale)}
                     </label>
                   </div>
                 )}
 
                 <div className="ocean-row-end">
-                  <div className="ocean-field"><label>Profile Index</label><input className="ocean-input" value={argoIdx} onChange={e => setArgoIdx(e.target.value)} /></div>
-                  <div className="ocean-field"><label>Ref Pressure (dbar)</label><input className="ocean-input" value={argoRefP} onChange={e => setArgoRefP(e.target.value)} /></div>
-                  <div className="ocean-field"><label>Δσ₀ (kg m⁻³)</label><input className="ocean-input" value={argoDelta} onChange={e => setArgoDelta(e.target.value)} /></div>
+                  <div className="ocean-field"><label>{t('argo.profileIdx', undefined, locale)}</label><input className="ocean-input" value={argoIdx} onChange={e => setArgoIdx(e.target.value)} /></div>
+                  <div className="ocean-field"><label>{t('argo.refPressure', undefined, locale)}</label><input className="ocean-input" value={argoRefP} onChange={e => setArgoRefP(e.target.value)} /></div>
+                  <div className="ocean-field"><label>{t('argo.deltaSigma', undefined, locale)}</label><input className="ocean-input" value={argoDelta} onChange={e => setArgoDelta(e.target.value)} /></div>
                   <button
                     type="button"
                     className="ocean-btn ocean-btn-primary"
@@ -880,7 +901,7 @@ export function AnalysisPlotView({ state, ctx }: AnalysisPlotViewProps) {
                       ...(allowRawArgo ? { allow_raw: true } : {}),
                     })}
                   >
-                    Compute TEOS-10
+                    {t('argo.computeBtn', undefined, locale)}
                   </button>
                 </div>
 
@@ -888,27 +909,36 @@ export function AnalysisPlotView({ state, ctx }: AnalysisPlotViewProps) {
                   <>
                     <div className="ocean-row" style={{ justifyContent: 'space-between' }}>
                       <div className="ocean-segmented">
-                        <button type="button" aria-pressed={!showTsFigure} onClick={() => setShowTsFigure(false)}>4-Panel Profile</button>
-                        <button type="button" aria-pressed={showTsFigure} onClick={() => setShowTsFigure(true)}>T-S Isopycnal Diagram</button>
+                        <button type="button" aria-pressed={!showTsFigure} onClick={() => setShowTsFigure(false)}>{t('argo.panel4', undefined, locale)}</button>
+                        <button type="button" aria-pressed={showTsFigure} onClick={() => setShowTsFigure(true)}>{t('argo.tsDiagram', undefined, locale)}</button>
                       </div>
                       <button
                         type="button"
                         className="ocean-btn ocean-btn-sm"
                         onClick={() => void askAgent(
-                          `Interpret water masses and thermocline structure for Argo profile ${fileNameOnly(argoTargetDs?.path)} at (${argoRes.summary.lat}, ${argoRes.summary.lon}): MLD=${argoRes.summary.mld_m} m, ILD=${argoRes.summary.ild_m} m, BLT=${argoRes.summary.blt_m} m, thermocline=${argoRes.summary.thermocline_m} m, OHC_300m=${argoRes.summary.ohc_0_300m_gj_m2} GJ/m².`,
+                          t('prompt.argoInterpret', {
+                            file: fileNameOnly(argoTargetDs?.path),
+                            lat: argoRes.summary.lat,
+                            lon: argoRes.summary.lon,
+                            mld: argoRes.summary.mld_m,
+                            ild: argoRes.summary.ild_m,
+                            blt: argoRes.summary.blt_m,
+                            thermocline: argoRes.summary.thermocline_m,
+                            ohc: argoRes.summary.ohc_0_300m_gj_m2 ?? '—',
+                          }, locale),
                         )}
                       >
-                        <MessageSquare size={12} /> Interpret Water Masses
+                        <MessageSquare size={12} /> {t('argo.interpretBtn', undefined, locale)}
                       </button>
                     </div>
                     <MetricStrip
                       items={[
-                        { label: 'MLD', value: argoRes.summary.mld_m, unit: 'm' },
-                        { label: 'ILD', value: argoRes.summary.ild_m, unit: 'm' },
-                        { label: 'BLT', value: argoRes.summary.blt_m, unit: 'm' },
-                        { label: 'Thermocline', value: argoRes.summary.thermocline_m, unit: 'm' },
-                        { label: 'OHC (0–300m)', value: argoRes.summary.ohc_0_300m_gj_m2 ?? 'Too shallow', unit: argoRes.summary.ohc_0_300m_gj_m2 !== null ? 'GJ m⁻²' : '' },
-                        { label: 'Valid Levels', value: argoRes.summary.valid_levels },
+                        { label: t('argo.kpi.mld', undefined, locale), value: argoRes.summary.mld_m, unit: 'm' },
+                        { label: t('argo.kpi.ild', undefined, locale), value: argoRes.summary.ild_m, unit: 'm' },
+                        { label: t('argo.kpi.blt', undefined, locale), value: argoRes.summary.blt_m, unit: 'm' },
+                        { label: t('argo.kpi.thermocline', undefined, locale), value: argoRes.summary.thermocline_m, unit: 'm' },
+                        { label: t('argo.kpi.ohc', undefined, locale), value: argoRes.summary.ohc_0_300m_gj_m2 ?? t('argo.kpi.tooShallow', undefined, locale), unit: argoRes.summary.ohc_0_300m_gj_m2 !== null ? 'GJ m⁻²' : '' },
+                        { label: t('argo.kpi.validLevels', undefined, locale), value: argoRes.summary.valid_levels },
                       ]}
                     />
                   </>
@@ -923,55 +953,55 @@ export function AnalysisPlotView({ state, ctx }: AnalysisPlotViewProps) {
       {sub === 'extremes' && (
         <div className="oc-card">
           <div className="oc-card-h">
-            <span className="ocean-card-title">Ocean Extremes (Hobday MHW &amp; Hypoxia)</span>
+            <span className="ocean-card-title">{t('ext.title', undefined, locale)}</span>
           </div>
           <div className="oc-card-b">
             {state.datasets.length === 0 ? (
               <div className="oc-empty">
-                <h4>No dataset selected for extremes detection</h4>
-                <p>Select a gridded time-series or moored record to run Hobday percentile MHW/MCS or hypoxia screening.</p>
+                <h4>{t('ext.emptyTitle', undefined, locale)}</h4>
+                <p>{t('ext.emptyDesc', undefined, locale)}</p>
               </div>
             ) : (
               <>
                 <div className="ocean-field">
-                  <label>Time-Series or Gridded Dataset</label>
+                  <label>{t('ext.datasetLabel', undefined, locale)}</label>
                   <OceanSelect
                     value={extremesTargetDs?.path || ''}
                     options={datasetOptions}
-                    placeholder="Select dataset…"
-                    aria-label="Extremes Dataset"
+                    placeholder={t('explore.selectDataset', undefined, locale)}
+                    aria-label={t('ext.datasetLabel', undefined, locale)}
                     onValueChange={p => setExtremesPath(p)}
                   />
                 </div>
                 <div className="ocean-row-end">
                   <div className="ocean-field">
-                    <label>Event Mode</label>
+                    <label>{t('ext.modeLabel', undefined, locale)}</label>
                     <OceanSelect
                       searchable={false}
                       value={eventMode}
-                      aria-label="Event Mode"
+                      aria-label={t('ext.modeLabel', undefined, locale)}
                       options={[
-                        { value: 'mhw', label: 'Marine Heatwave (Hobday P90)', meta: '≥5 days above 90th percentile' },
-                        { value: 'mcs', label: 'Marine Cold Spell (Hobday P10)', meta: '≥5 days below 10th percentile' },
-                        { value: 'hypoxia', label: 'Dissolved Oxygen Hypoxia', meta: 'Sub-threshold O₂ duration' },
-                        { value: 'threshold', label: 'Fixed Threshold Exceedance', meta: 'Custom variable threshold' },
+                        { value: 'mhw', label: t('ext.modeMhw', undefined, locale), meta: t('ext.modeMhwMeta', undefined, locale) },
+                        { value: 'mcs', label: t('ext.modeMcs', undefined, locale), meta: t('ext.modeMcsMeta', undefined, locale) },
+                        { value: 'hypoxia', label: t('ext.modeHypoxia', undefined, locale), meta: t('ext.modeHypoxiaMeta', undefined, locale) },
+                        { value: 'threshold', label: t('ext.modeThresh', undefined, locale), meta: t('ext.modeThreshMeta', undefined, locale) },
                       ]}
                       onValueChange={v => setEventMode(v as any)}
                     />
                   </div>
                   <div className="ocean-field">
-                    <label>Variable</label>
+                    <label>{t('data.variable', undefined, locale)}</label>
                     <OceanSelect
                       value={eventVar}
                       options={extremesVarOptions}
-                      placeholder="Select variable…"
-                      aria-label="Extremes Variable"
+                      placeholder={t('explore.selectVariable', undefined, locale)}
+                      aria-label={t('data.variable', undefined, locale)}
                       onValueChange={v => setEventVar(v)}
                     />
                   </div>
                   {(eventMode === 'hypoxia' || eventMode === 'threshold') && (
                     <div className="ocean-field" style={{ maxWidth: 110 }}>
-                      <label>Threshold</label>
+                      <label>{t('ext.threshold', undefined, locale)}</label>
                       <input className="ocean-input" value={hypoxiaThresh} onChange={e => setHypoxiaThresh(e.target.value)} />
                     </div>
                   )}
@@ -986,7 +1016,7 @@ export function AnalysisPlotView({ state, ctx }: AnalysisPlotViewProps) {
                       ...(eventMode === 'hypoxia' || eventMode === 'threshold' ? { threshold: Number(hypoxiaThresh) } : {}),
                     })}
                   >
-                    Detect Events
+                    {t('ext.detectBtn', undefined, locale)}
                   </button>
                 </div>
 
@@ -1000,17 +1030,17 @@ export function AnalysisPlotView({ state, ctx }: AnalysisPlotViewProps) {
                   <>
                     <MetricStrip
                       items={[
-                        { label: 'Events', value: eventsRes.summary.event_count },
-                        { label: 'Event Days', value: eventsRes.summary.total_event_days },
-                        ...(eventsRes.summary.baseline_years !== undefined ? [{ label: 'Baseline', value: eventsRes.summary.baseline_years, unit: 'yr' }] : []),
-                        ...(eventsRes.summary.max_intensity_c !== undefined ? [{ label: 'Peak Intensity', value: eventsRes.summary.max_intensity_c, unit: '°C' }] : []),
+                        { label: t('ext.kpi.events', undefined, locale), value: eventsRes.summary.event_count },
+                        { label: t('ext.kpi.days', undefined, locale), value: eventsRes.summary.total_event_days },
+                        ...(eventsRes.summary.baseline_years !== undefined ? [{ label: t('ext.kpi.baseline', undefined, locale), value: eventsRes.summary.baseline_years, unit: 'yr' }] : []),
+                        ...(eventsRes.summary.max_intensity_c !== undefined ? [{ label: t('ext.kpi.peak', undefined, locale), value: eventsRes.summary.max_intensity_c, unit: '°C' }] : []),
                       ]}
                     />
                     {eventsRes.summary.events?.length > 0 && (
                       <div style={{ overflowX: 'auto', margin: '0 -14px -12px' }}>
                         <table className="ocean-table">
                         <thead>
-                          <tr><th>Start</th><th>End</th><th>Days</th><th>Severity / Peak</th></tr>
+                          <tr><th>{t('ext.colStart', undefined, locale)}</th><th>{t('ext.colEnd', undefined, locale)}</th><th>{t('ext.colDays', undefined, locale)}</th><th>{t('ext.colSeverity', undefined, locale)}</th></tr>
                         </thead>
                         <tbody>
                           {eventsRes.summary.events.slice(0, 6).map((ev: any, idx: number) => (
@@ -1033,10 +1063,16 @@ export function AnalysisPlotView({ state, ctx }: AnalysisPlotViewProps) {
                         type="button"
                         className="ocean-btn ocean-btn-sm"
                         onClick={() => void askAgent(
-                          `Analyze the detected ${eventMode.toUpperCase()} events in ${fileNameOnly(extremesTargetDs?.path)}: ${eventsRes.summary.event_count} events over ${eventsRes.summary.baseline_years || ''} yr, peak intensity +${eventsRes.summary.max_intensity_c || ''} °C. Discuss physical drivers and onset/decline asymmetry.`,
+                          t('prompt.extDrivers', {
+                            file: fileNameOnly(extremesTargetDs?.path),
+                            mode: eventMode.toUpperCase(),
+                            years: eventsRes.summary.baseline_years || '—',
+                            count: eventsRes.summary.event_count,
+                            peak: eventsRes.summary.max_intensity_c || '0',
+                          }, locale),
                         )}
                       >
-                        <MessageSquare size={12} /> Discuss Drivers with Agent
+                        <MessageSquare size={12} /> {t('ext.discussBtn', undefined, locale)}
                       </button>
                     </div>
                   </>
@@ -1051,47 +1087,45 @@ export function AnalysisPlotView({ state, ctx }: AnalysisPlotViewProps) {
       {sub === 'evaluate' && (
         <div className="oc-card">
           <div className="oc-card-h">
-            <span className="ocean-card-title">Multi-Model Forecast Skill &amp; Taylor Diagram</span>
+            <span className="ocean-card-title">{t('skill.title', undefined, locale)}</span>
             {evalTargetDs && evalVars.length >= 2 && (
-              <span className="ocean-pill ocean-pill-ok">Common-Mask + Area Weighted</span>
+              <span className="ocean-pill ocean-pill-ok">{t('skill.badge', undefined, locale)}</span>
             )}
           </div>
           <div className="oc-card-b">
             {!evalTargetDs || evalVars.length < 2 ? (
               <div className="oc-empty">
-                <h4>No aligned multi-model hindcast dataset found</h4>
-                <p>
-                  Forecast skill verification compares aligned observation and model fields within the same NetCDF file (at least 2 spatial numeric variables).
-                </p>
+                <h4>{t('skill.emptyTitle', undefined, locale)}</h4>
+                <p>{t('skill.emptyDesc', undefined, locale)}</p>
                 <div className="ocean-row" style={{ marginTop: 4 }}>
                   <button type="button" className="ocean-btn ocean-btn-primary" disabled={Boolean(state.busyAction)} onClick={() => void loadBenchmarkFromEmpty()}>
-                    <Play size={12} /> Load Benchmark Hindcast
+                    <Play size={12} /> {t('skill.loadBenchHindcast', undefined, locale)}
                   </button>
                   <button type="button" className="ocean-btn" onClick={() => patchStudio({ activeTab: 'data' })}>
-                    Open Data Tab
+                    {t('explore.openDataTab', undefined, locale)}
                   </button>
                 </div>
               </div>
             ) : (
               <>
                 <div className="ocean-field">
-                  <label>Aligned Hindcast Dataset</label>
+                  <label>{t('skill.datasetLabel', undefined, locale)}</label>
                   <OceanSelect
                     value={evalTargetDs.path}
                     options={evalDatasetOptions}
-                    placeholder="Select aligned hindcast…"
-                    aria-label="Aligned Hindcast Dataset"
+                    placeholder={t('explore.selectHindcast', undefined, locale)}
+                    aria-label={t('skill.datasetLabel', undefined, locale)}
                     onValueChange={p => setEvalPath(p)}
                   />
                 </div>
 
                 <div className="ocean-grid-2">
                   <div className="ocean-field">
-                    <label>Observation Variable</label>
+                    <label>{t('skill.obsVar', undefined, locale)}</label>
                     <OceanSelect
                       value={obsVar}
                       options={evalVars.map(v => ({ value: v.name, label: v.name, meta: v.units || (v.dims || []).join(' × ') }))}
-                      aria-label="Observation Variable"
+                      aria-label={t('skill.obsVar', undefined, locale)}
                       onValueChange={v => {
                         setObsVar(v);
                         setModelVars(prev => prev.filter(m => m !== v));
@@ -1099,21 +1133,21 @@ export function AnalysisPlotView({ state, ctx }: AnalysisPlotViewProps) {
                     />
                   </div>
                   <div className="ocean-field">
-                    <label>Climatology Baseline</label>
+                    <label>{t('skill.climVar', undefined, locale)}</label>
                     <OceanSelect
                       value={climVar}
                       options={[
-                        { value: '__none__', label: 'None (raw field comparison)' },
-                        ...evalVars.map(v => ({ value: v.name, label: v.name, meta: 'Climatology reference' })),
+                        { value: '__none__', label: t('skill.climNone', undefined, locale) },
+                        ...evalVars.map(v => ({ value: v.name, label: v.name, meta: t('skill.climMeta', undefined, locale) })),
                       ]}
-                      aria-label="Climatology Variable"
+                      aria-label={t('skill.climVar', undefined, locale)}
                       onValueChange={v => setClimVar(v)}
                     />
                   </div>
                 </div>
 
                 <div className="ocean-field">
-                  <label>Model Variables ({modelVars.length} selected)</label>
+                  <label>{t('skill.modelsSelected', { n: modelVars.length }, locale)}</label>
                   <div className="oc-fchips">
                     {evalSelectableModels.map(v => {
                       const on = modelVars.includes(v.name);
@@ -1132,14 +1166,14 @@ export function AnalysisPlotView({ state, ctx }: AnalysisPlotViewProps) {
                 </div>
 
                 <div className="ocean-field">
-                  <label>Spatial Weighting</label>
+                  <label>{t('skill.weightingLabel', undefined, locale)}</label>
                   <OceanSelect
                     value={weightVar}
                     options={[
-                      { value: '__auto__', label: 'Auto cos(lat) latitude weighting' },
-                      ...evalVars.map(v => ({ value: v.name, label: v.name, meta: 'Explicit cell-area weights' })),
+                      { value: '__auto__', label: t('skill.weightAuto', undefined, locale) },
+                      ...evalVars.map(v => ({ value: v.name, label: v.name, meta: t('skill.weightMeta', undefined, locale) })),
                     ]}
-                    aria-label="Cell Area Weight"
+                    aria-label={t('skill.weightingLabel', undefined, locale)}
                     onValueChange={v => setWeightVar(v)}
                   />
                 </div>
@@ -1158,17 +1192,20 @@ export function AnalysisPlotView({ state, ctx }: AnalysisPlotViewProps) {
                       common_mask: true,
                     })}
                   >
-                    Evaluate &amp; Plot Taylor Diagram
+                    {t('skill.evaluateBtn', undefined, locale)}
                   </button>
                   {evalRes?.summary?.models && (
                     <button
                       type="button"
                       className="ocean-btn ocean-btn-sm"
                       onClick={() => void askAgent(
-                        `Interpret the multi-model Taylor evaluation for ${fileNameOnly(evalTargetDs.path)} (lowest RMSE: ${evalRes.summary.best_rmse_model}). Compare Bias, cRMSE, correlation, and Murphy Skill Score across models.`,
+                        t('prompt.skillCompare', {
+                          file: fileNameOnly(evalTargetDs.path),
+                          best: evalRes.summary.best_rmse_model || '—',
+                        }, locale),
                       )}
                     >
-                      <MessageSquare size={12} /> Compare Models with Agent
+                      <MessageSquare size={12} /> {t('skill.compareBtn', undefined, locale)}
                     </button>
                   )}
                 </div>
@@ -1177,7 +1214,7 @@ export function AnalysisPlotView({ state, ctx }: AnalysisPlotViewProps) {
                   <div style={{ overflowX: 'auto', margin: '0 -14px -12px' }}>
                     <table className="ocean-table">
                       <thead>
-                        <tr><th>Model</th><th>N</th><th>Bias</th><th>RMSE</th><th>cRMSE</th><th>r</th><th>ACC</th><th>SD Ratio</th><th>Skill</th></tr>
+                        <tr><th>{t('skill.colModel', undefined, locale)}</th><th>N</th><th>Bias</th><th>RMSE</th><th>cRMSE</th><th>r</th><th>ACC</th><th>{t('skill.colSD', undefined, locale)}</th><th>{t('skill.colSkill', undefined, locale)}</th></tr>
                       </thead>
                       <tbody>
                         {Object.entries(evalRes.summary.models).map(([name, m]: [string, any]) => (

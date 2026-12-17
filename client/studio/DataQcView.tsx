@@ -3,6 +3,7 @@ import { BarChart3, Compass, Download, Filter, Globe, MessageSquare, Search } fr
 import { sendToAgent } from '../api/client';
 import { MetricStrip } from '../components/MetricStrip';
 import { OceanSelect, OceanSelectOption } from '../components/OceanSelect';
+import { formatHeaderBadge, formatVarCountChip, t, useLocale } from '../i18n';
 import { executeStudioAction, patchStudio, selectActiveDataset, showToast, StudioState } from '../state/studioStore';
 import {
   formatCalendar,
@@ -17,6 +18,7 @@ interface DataQcViewProps {
 }
 
 export function DataQcView({ state, ctx }: DataQcViewProps) {
+  const locale = useLocale();
   const [subMode, setSubMode] = useState<'inspect' | 'acquire'>('inspect');
 
   // Acquisition state — clean placeholders instead of hardcoded demo values
@@ -58,12 +60,12 @@ export function DataQcView({ state, ctx }: DataQcViewProps) {
       return {
         value: d.path,
         label: d.name,
-        meta: `${d.header?.summary_badge || d.kind.toUpperCase()} · ${(d.bytes / 1024).toFixed(1)} KB`,
-        badge: varCount > 0 ? (varCount === 1 ? '1 var' : `${varCount} vars`) : undefined,
+        meta: `${formatHeaderBadge(d.header, d.kind, locale)} · ${(d.bytes / 1024).toFixed(1)} KB`,
+        badge: varCount > 0 ? formatVarCountChip(varCount, locale) : undefined,
         badgeTone: d.header?.kind === 'argo' ? 'ok' : d.header?.kind === 'hindcast' ? 'accent' : 'muted',
       };
     })
-  ), [state.datasets]);
+  ), [state.datasets, locale]);
 
   const summaryVarOptions: OceanSelectOption[] = useMemo(() => (
     numericVars.map(v => ({
@@ -76,21 +78,21 @@ export function DataQcView({ state, ctx }: DataQcViewProps) {
   const erddapVarOptions: OceanSelectOption[] = useMemo(() => {
     const varsForDs = erddapDataset === 'noaa_oisst_v21'
       ? [
-          { value: 'sst', label: 'sst', meta: 'Daily Sea Surface Temperature (°C)' },
-          { value: 'anom', label: 'anom', meta: 'SST Anomaly (°C)' },
-          { value: 'err', label: 'err', meta: 'Estimated Error (°C)' },
-          { value: 'ice', label: 'ice', meta: 'Sea Ice Concentration' },
+          { value: 'sst', label: 'sst', meta: t('data.var.sstDaily', undefined, locale) },
+          { value: 'anom', label: 'anom', meta: t('data.var.anom', undefined, locale) },
+          { value: 'err', label: 'err', meta: t('data.var.err', undefined, locale) },
+          { value: 'ice', label: 'ice', meta: t('data.var.ice', undefined, locale) },
         ]
       : [
-          { value: 'sst', label: 'sst', meta: 'Monthly Sea Surface Temperature (°C)' },
-          { value: 'ssta', label: 'ssta', meta: 'Monthly SST Anomaly (°C)' },
+          { value: 'sst', label: 'sst', meta: t('data.var.sstMonthly', undefined, locale) },
+          { value: 'ssta', label: 'ssta', meta: t('data.var.ssta', undefined, locale) },
         ];
     return varsForDs;
-  }, [erddapDataset]);
+  }, [erddapDataset, locale]);
 
   async function askAgent(prompt: string) {
     const res = await sendToAgent(ctx, state.sessionId, prompt, { autoSend: true });
-    showToast(res.sent ? 'Asked Ocean Scientist in chat.' : res.ok ? 'Staged prompt in chat.' : (res.error || 'No active session.'));
+    showToast(res.sent ? t('toast.askedAgent', undefined, locale) : res.ok ? t('toast.stagedPrompt', undefined, locale) : (res.error || t('toast.noSession', undefined, locale)));
   }
 
   function handleErddapSearch(ev: FormEvent) {
@@ -98,7 +100,7 @@ export function DataQcView({ state, ctx }: DataQcViewProps) {
     if (state.busyAction) return;
     const q = erddapQuery.trim();
     if (!q) {
-      showToast('Enter keywords such as sea surface temperature, chlorophyll, or salinity.');
+      showToast(t('data.toastNeedErddap', undefined, locale));
       return;
     }
     void executeStudioAction('erddap_search', { query: q, limit: 8 });
@@ -107,7 +109,7 @@ export function DataQcView({ state, ctx }: DataQcViewProps) {
   function handleManualFloatFetch() {
     const wmo = argoWmo.trim();
     if (!wmo) {
-      showToast('Enter an Argo WMO ID or click Discover Floats in Active ROI above.');
+      showToast(t('data.toastNeedWmo', undefined, locale));
       return;
     }
     void executeStudioAction('float', {
@@ -120,7 +122,7 @@ export function DataQcView({ state, ctx }: DataQcViewProps) {
       .then(a => {
         if (!a) return;
         patchStudio({ activeTab: 'analysis', activeSubLab: 'argo' });
-        showToast('Fetched Argo profile & computed TEOS-10 diagnostics.');
+        showToast(t('data.toastArgoFetched', undefined, locale));
       });
   }
 
@@ -128,12 +130,12 @@ export function DataQcView({ state, ctx }: DataQcViewProps) {
 
   return (
     <div style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>
-      <div className="ocean-segmented" role="group" aria-label="Data workspace mode">
+      <div className="ocean-segmented" role="group" aria-label={t('data.modeAria', undefined, locale)}>
         <button type="button" aria-pressed={subMode === 'inspect'} onClick={() => setSubMode('inspect')}>
-          Schema &amp; Stats
+          {t('data.tabSchema', undefined, locale)}
         </button>
         <button type="button" aria-pressed={subMode === 'acquire'} onClick={() => setSubMode('acquire')}>
-          Acquire Data
+          {t('data.tabAcquire', undefined, locale)}
         </button>
       </div>
 
@@ -141,29 +143,27 @@ export function DataQcView({ state, ctx }: DataQcViewProps) {
         <>
           {state.datasets.length === 0 ? (
             <div className="oc-empty">
-              <h4>No workspace datasets indexed</h4>
-              <p>
-                Add NetCDF or CSV files to this workspace or switch to Acquire Data to fetch NOAA OISST, ERSST, or Argo GDAC profiles.
-              </p>
+              <h4>{t('data.emptyTitle', undefined, locale)}</h4>
+              <p>{t('data.emptyDesc', undefined, locale)}</p>
               <button
                 type="button"
                 className="ocean-btn ocean-btn-primary"
                 onClick={() => setSubMode('acquire')}
               >
-                <Globe size={12} /> Open Data Acquisition
+                <Globe size={12} /> {t('data.openAcquire', undefined, locale)}
               </button>
             </div>
           ) : (
             <>
               <div className="ocean-row">
                 <div className="ocean-field">
-                  <label htmlFor="oceandsh-active-ds">Active Dataset</label>
+                  <label htmlFor="oceandsh-active-ds">{t('data.activeDataset', undefined, locale)}</label>
                   <OceanSelect
                     id="oceandsh-active-ds"
                     value={state.activePath}
                     options={datasetOptions}
-                    placeholder="Select a workspace dataset…"
-                    aria-label="Active Dataset"
+                    placeholder={t('data.selectPlaceholder', undefined, locale)}
+                    aria-label={t('data.activeDataset', undefined, locale)}
                     onValueChange={p => void selectActiveDataset(p)}
                   />
                 </div>
@@ -171,66 +171,66 @@ export function DataQcView({ state, ctx }: DataQcViewProps) {
 
               {!meta ? (
                 <div className="oc-empty">
-                  <h4>Select a dataset to view CF coordinates and statistics</h4>
-                  <p>Headers are scanned automatically without creating extra run artifacts.</p>
+                  <h4>{t('data.selectHintTitle', undefined, locale)}</h4>
+                  <p>{t('data.selectHintDesc', undefined, locale)}</p>
                 </div>
               ) : (
                 <>
                   <MetricStrip
                     items={[
-                      { label: 'Grid Type', value: formatGeometry(meta.grid_geometry) },
-                      { label: 'Vertical Axis', value: formatVerticalKind(meta.vertical_coordinate?.kind) },
-                      { label: 'Calendar', value: formatCalendar(meta.calendar) },
-                      { label: 'Variables', value: vars.length },
+                      { label: t('data.kpi.gridType', undefined, locale), value: formatGeometry(meta.grid_geometry, locale) },
+                      { label: t('data.kpi.verticalAxis', undefined, locale), value: formatVerticalKind(meta.vertical_coordinate?.kind, locale) },
+                      { label: t('data.kpi.calendar', undefined, locale), value: formatCalendar(meta.calendar, locale) },
+                      { label: t('data.kpi.variables', undefined, locale), value: vars.length },
                     ]}
                   />
 
                   <div className="oc-card">
                     <div className="oc-card-h">
-                      <span>CF Metadata Schema</span>
-                      <span className="oc-card-h-sub ocean-mono">{Object.keys(meta.dimensions || {}).length} dims</span>
+                      <span>{t('data.schemaTitle', undefined, locale)}</span>
+                      <span className="oc-card-h-sub ocean-mono">{t('data.dimsCount', { n: Object.keys(meta.dimensions || {}).length }, locale)}</span>
                     </div>
                     <div className="oc-card-b">
                       <dl className="oc-kv">
-                        <dt>Dimensions</dt>
+                        <dt>{t('data.dimLabel', undefined, locale)}</dt>
                         <dd className="ocean-mono">
                           {Object.entries(meta.dimensions || {}).map(([k, v]) => `${k}=${v}`).join(' · ') || '—'}
                         </dd>
-                        <dt>Spatial Domain</dt>
+                        <dt>{t('data.domainLabel', undefined, locale)}</dt>
                         <dd className="ocean-mono">
                           {sb ? `[${sb.west.toFixed(2)}, ${sb.south.toFixed(2)}, ${sb.east.toFixed(2)}, ${sb.north.toFixed(2)}]` : '—'}
                         </dd>
-                        <dt>Vertical Coordinate</dt>
+                        <dt>{t('data.vertLabel', undefined, locale)}</dt>
                         <dd>
-                          {formatVerticalKind(meta.vertical_coordinate?.kind)}
+                          {formatVerticalKind(meta.vertical_coordinate?.kind, locale)}
                           {meta.vertical_coordinate?.name ? ` (${meta.vertical_coordinate.name})` : ''}
                         </dd>
-                        <dt>Calendar</dt>
-                        <dd>{formatCalendar(meta.calendar)}</dd>
+                        <dt>{t('data.calLabel', undefined, locale)}</dt>
+                        <dd>{formatCalendar(meta.calendar, locale)}</dd>
                       </dl>
                     </div>
                   </div>
 
                   {state.inspectMeta?.warnings?.length > 0 && (
                     <div className="ocean-warning-box">
-                      {state.inspectMeta.warnings.map((w: string) => <div key={w}>Advisory: {w}</div>)}
+                      {state.inspectMeta.warnings.map((w: string) => <div key={w}>{t('data.advisoryPrefix', { msg: w }, locale)}</div>)}
                     </div>
                   )}
 
                   <div className="oc-card">
                     <div className="oc-card-h">
-                      <span>CF Variable Inventory</span>
-                      <span className="oc-card-h-sub ocean-mono">{vars.length} variables</span>
+                      <span>{t('data.varInventoryTitle', undefined, locale)}</span>
+                      <span className="oc-card-h-sub ocean-mono">{t('data.varCountLabel', { n: vars.length }, locale)}</span>
                     </div>
                     <div style={{ overflowX: 'auto' }}>
                       <table className="ocean-table">
                         <thead>
                           <tr>
-                            <th>Variable</th>
-                            <th>Dims</th>
-                            <th>Units</th>
-                            <th>Range</th>
-                            <th>Missing</th>
+                            <th>{t('data.colVariable', undefined, locale)}</th>
+                            <th>{t('data.colDims', undefined, locale)}</th>
+                            <th>{t('data.colUnits', undefined, locale)}</th>
+                            <th>{t('data.colRange', undefined, locale)}</th>
+                            <th>{t('data.colMissing', undefined, locale)}</th>
                           </tr>
                         </thead>
                         <tbody>
@@ -242,7 +242,7 @@ export function DataQcView({ state, ctx }: DataQcViewProps) {
                               </td>
                               <td className="ocean-mono">{(v.dims || []).join(', ')}</td>
                               <td>
-                                {v.units ? <span className="ocean-pill">{formatUnits(v.units)}</span> : <span className="ocean-pill ocean-pill-warn">unspecified</span>}
+                                {v.units ? <span className="ocean-pill">{formatUnits(v.units)}</span> : <span className="ocean-pill ocean-pill-warn">{t('data.unspecified', undefined, locale)}</span>}
                               </td>
                               <td className="ocean-mono">
                                 {v.min !== null && v.max !== null ? `${Number(v.min).toFixed(2)} .. ${Number(v.max).toFixed(2)}` : '—'}
@@ -261,7 +261,7 @@ export function DataQcView({ state, ctx }: DataQcViewProps) {
 
                   <div className="oc-card">
                     <div className="oc-card-h">
-                      <span className="ocean-card-title"><BarChart3 size={14} /> Area-Weighted Summary &amp; Trend</span>
+                      <span className="ocean-card-title"><BarChart3 size={14} /> {t('data.summaryTitle', undefined, locale)}</span>
                       <div className="ocean-row" style={{ gap: 6, flexWrap: 'nowrap' }}>
                         <div style={{ minWidth: 140 }}>
                           <OceanSelect
@@ -269,8 +269,8 @@ export function DataQcView({ state, ctx }: DataQcViewProps) {
                             searchable={false}
                             value={selectedSummaryVar}
                             options={summaryVarOptions}
-                            placeholder="Variable…"
-                            aria-label="Summary Variable"
+                            placeholder={t('data.varPlaceholder', undefined, locale)}
+                            aria-label={t('data.variable', undefined, locale)}
                             onValueChange={v => setSummaryVar(v)}
                           />
                         </div>
@@ -280,7 +280,7 @@ export function DataQcView({ state, ctx }: DataQcViewProps) {
                           disabled={!state.activePath || !selectedSummaryVar || Boolean(state.busyAction)}
                           onClick={() => void executeStudioAction('summary', { path: state.activePath, variable: selectedSummaryVar })}
                         >
-                          Compute cos(lat) Stats
+                          {t('data.computeStats', undefined, locale)}
                         </button>
                       </div>
                     </div>
@@ -289,17 +289,17 @@ export function DataQcView({ state, ctx }: DataQcViewProps) {
                         <>
                           <MetricStrip
                             items={[
-                              { label: 'Weighted Mean', value: Number(sumRes.summary.mean).toFixed(3), unit: formatUnits(sumRes.summary.units) },
-                              { label: 'Std Dev', value: Number(sumRes.summary.std).toFixed(3), unit: formatUnits(sumRes.summary.units) },
-                              { label: 'Median (P50)', value: Number(sumRes.summary.median).toFixed(3), unit: formatUnits(sumRes.summary.units) },
-                              { label: 'P5 – P95', value: `${Number(sumRes.summary.p05).toFixed(2)} .. ${Number(sumRes.summary.p95).toFixed(2)}` },
-                              { label: 'Weighting', value: sumRes.summary.weight_mode || 'cos(lat)' },
-                              { label: 'Missing Cells', value: `${sumRes.summary.missing_cells} (${sumRes.summary.missing_pct}%)` },
+                              { label: t('data.kpi.weightedMean', undefined, locale), value: Number(sumRes.summary.mean).toFixed(3), unit: formatUnits(sumRes.summary.units) },
+                              { label: t('data.kpi.stdDev', undefined, locale), value: Number(sumRes.summary.std).toFixed(3), unit: formatUnits(sumRes.summary.units) },
+                              { label: t('data.kpi.median', undefined, locale), value: Number(sumRes.summary.median).toFixed(3), unit: formatUnits(sumRes.summary.units) },
+                              { label: t('data.kpi.p5p95', undefined, locale), value: `${Number(sumRes.summary.p05).toFixed(2)} .. ${Number(sumRes.summary.p95).toFixed(2)}` },
+                              { label: t('data.kpi.weighting', undefined, locale), value: sumRes.summary.weight_mode || 'cos(lat)' },
+                              { label: t('data.kpi.missingCells', undefined, locale), value: `${sumRes.summary.missing_cells} (${sumRes.summary.missing_pct}%)` },
                             ]}
                           />
                           {sumRes.summary.trend && (
                             <div className="ocean-muted" style={{ fontSize: 12 }}>
-                              Linear trend: <strong>{sumRes.summary.trend.slope_per_step}</strong> /step (p = {sumRes.summary.trend.p_value}, R² = {sumRes.summary.trend.r_squared})
+                              {t('data.linearTrend', undefined, locale)} <strong>{sumRes.summary.trend.slope_per_step}</strong> {t('data.perStep', undefined, locale)} (p = {sumRes.summary.trend.p_value}, R² = {sumRes.summary.trend.r_squared})
                             </div>
                           )}
                           <div className="ocean-row">
@@ -307,15 +307,23 @@ export function DataQcView({ state, ctx }: DataQcViewProps) {
                               type="button"
                               className="ocean-btn ocean-btn-sm"
                               onClick={() => void askAgent(
-                                `Explain the physical significance of these cos(lat)-weighted statistics for ${sumRes.summary.variable} in ${activeFileName}: mean=${sumRes.summary.mean}, std=${sumRes.summary.std}, P5–P95=[${sumRes.summary.p05}, ${sumRes.summary.p95}], missing=${sumRes.summary.missing_cells}.`,
+                                t('prompt.dataSummary', {
+                                  file: activeFileName,
+                                  variable: sumRes.summary.variable,
+                                  mean: sumRes.summary.mean,
+                                  std: sumRes.summary.std,
+                                  p05: sumRes.summary.p05,
+                                  p95: sumRes.summary.p95,
+                                  missing: sumRes.summary.missing_cells,
+                                }, locale),
                               )}
                             >
-                              <MessageSquare size={12} /> Discuss with Agent
+                              <MessageSquare size={12} /> {t('data.discussAgent', undefined, locale)}
                             </button>
                           </div>
                         </>
                       ) : (
-                        <div className="ocean-muted">Compute latitude-area-weighted mean, quantiles, and 1D trends for any variable.</div>
+                        <div className="ocean-muted">{t('data.summaryEmpty', undefined, locale)}</div>
                       )}
                     </div>
                   </div>
@@ -323,17 +331,17 @@ export function DataQcView({ state, ctx }: DataQcViewProps) {
                   {meta.grid_geometry === 'rectilinear_1d' && (
                     <div className="oc-card">
                       <div className="oc-card-h">
-                        <span className="ocean-card-title"><Filter size={14} /> Spatio-Temporal Domain Subset</span>
+                        <span className="ocean-card-title"><Filter size={14} /> {t('data.subsetTitle', undefined, locale)}</span>
                         <span className="ocean-pill ocean-mono">ROI [{state.bbox.join(', ')}]</span>
                       </div>
                       <div className="oc-card-b">
                         <div className="ocean-row-end">
                           <div className="ocean-field">
-                            <label>Start Date (optional)</label>
+                            <label>{t('data.startDateOpt', undefined, locale)}</label>
                             <input type="text" className="ocean-input ocean-mono" value={subsetStart} onChange={e => setSubsetStart(e.target.value)} placeholder="YYYY-MM-DD" />
                           </div>
                           <div className="ocean-field">
-                            <label>End Date (optional)</label>
+                            <label>{t('data.endDateOpt', undefined, locale)}</label>
                             <input type="text" className="ocean-input ocean-mono" value={subsetEnd} onChange={e => setSubsetEnd(e.target.value)} placeholder="YYYY-MM-DD" />
                           </div>
                           <button
@@ -344,9 +352,9 @@ export function DataQcView({ state, ctx }: DataQcViewProps) {
                               path: state.activePath,
                               bbox: state.bbox,
                               ...(subsetStart && subsetEnd ? { start: subsetStart, end: subsetEnd } : {}),
-                            }).then(r => { if (r) showToast('Saved subset NetCDF to workspace.'); })}
+                            }).then(r => { if (r) showToast(t('data.toastSubsetSaved', undefined, locale)); })}
                           >
-                            Save Subset NetCDF
+                            {t('data.saveSubset', undefined, locale)}
                           </button>
                         </div>
                       </div>
@@ -363,20 +371,20 @@ export function DataQcView({ state, ctx }: DataQcViewProps) {
         <>
           <div className="oc-card">
             <div className="oc-card-h">
-              <span className="ocean-card-title"><Globe size={14} /> NOAA Satellite Gridded Products</span>
+              <span className="ocean-card-title"><Globe size={14} /> {t('data.noaaTitle', undefined, locale)}</span>
               <span className="ocean-pill ocean-mono">ROI [{state.bbox.join(', ')}]</span>
             </div>
             <div className="oc-card-b">
               <div className="ocean-row">
                 <div className="ocean-field">
-                  <label>Product</label>
+                  <label>{t('data.product', undefined, locale)}</label>
                   <OceanSelect
                     searchable={false}
                     value={erddapDataset}
-                    aria-label="NOAA Gridded Product"
+                    aria-label={t('data.product', undefined, locale)}
                     options={[
-                      { value: 'noaa_oisst_v21', label: 'NOAA OISST v2.1', meta: 'Daily 0.25° global grid' },
-                      { value: 'noaa_ersst_v5', label: 'NOAA ERSST v5', meta: 'Monthly 2.0° reconstruction' },
+                      { value: 'noaa_oisst_v21', label: 'NOAA OISST v2.1', meta: t('data.oisstMeta', undefined, locale) },
+                      { value: 'noaa_ersst_v5', label: 'NOAA ERSST v5', meta: t('data.ersstMeta', undefined, locale) },
                     ]}
                     onValueChange={val => {
                       const ds = val as 'noaa_oisst_v21' | 'noaa_ersst_v5';
@@ -386,11 +394,11 @@ export function DataQcView({ state, ctx }: DataQcViewProps) {
                   />
                 </div>
                 <div className="ocean-field">
-                  <label>Variable</label>
+                  <label>{t('data.variable', undefined, locale)}</label>
                   <OceanSelect
                     searchable={false}
                     value={erddapVar}
-                    aria-label="NOAA Gridded Variable"
+                    aria-label={t('data.variable', undefined, locale)}
                     options={erddapVarOptions}
                     onValueChange={v => setErddapVar(v)}
                   />
@@ -398,11 +406,11 @@ export function DataQcView({ state, ctx }: DataQcViewProps) {
               </div>
               <div className="ocean-row-end">
                 <div className="ocean-field">
-                  <label>Start Date</label>
+                  <label>{t('data.startDate', undefined, locale)}</label>
                   <input type="text" className="ocean-input ocean-mono" value={startDate} onChange={e => setStartDate(e.target.value)} placeholder="YYYY-MM-DD" />
                 </div>
                 <div className="ocean-field">
-                  <label>End Date</label>
+                  <label>{t('data.endDate', undefined, locale)}</label>
                   <input type="text" className="ocean-input ocean-mono" value={endDate} onChange={e => setEndDate(e.target.value)} placeholder="YYYY-MM-DD" />
                 </div>
                 <button
@@ -411,7 +419,7 @@ export function DataQcView({ state, ctx }: DataQcViewProps) {
                   disabled={Boolean(state.busyAction)}
                   onClick={() => {
                     if (!startDate || !endDate) {
-                      showToast('Select Start Date and End Date before downloading.');
+                      showToast(t('data.toastNeedDates', undefined, locale));
                       return;
                     }
                     void executeStudioAction('download', {
@@ -422,10 +430,10 @@ export function DataQcView({ state, ctx }: DataQcViewProps) {
                       end: endDate,
                     })
                       .then(r => (r?.artifacts?.dataset_nc ? selectActiveDataset(r.artifacts.dataset_nc) : null))
-                      .then(ins => { if (ins) showToast('Downloaded & indexed NOAA NetCDF.'); });
+                      .then(ins => { if (ins) showToast(t('data.toastDownloaded', undefined, locale)); });
                   }}
                 >
-                  <Download size={13} /> Download
+                  <Download size={13} /> {t('data.download', undefined, locale)}
                 </button>
               </div>
             </div>
@@ -433,16 +441,16 @@ export function DataQcView({ state, ctx }: DataQcViewProps) {
 
           <div className="oc-card">
             <div className="oc-card-h">
-              <span className="ocean-card-title"><Compass size={14} /> Argo GDAC Fleet Discovery &amp; Retrieval</span>
+              <span className="ocean-card-title"><Compass size={14} /> {t('data.argoTitle', undefined, locale)}</span>
               <button
                 type="button"
                 className="ocean-btn ocean-btn-sm"
                 disabled={Boolean(state.busyAction)}
                 onClick={() => void executeStudioAction('float_search', { bbox: state.bbox, limit: 8 }).then(r => {
-                  if (r) showToast(`Found ${r.floats?.length || 0} Argo floats (plotted on Atlas map).`);
+                  if (r) showToast(t('data.toastFloatsFound', { n: r.floats?.length || 0 }, locale));
                 })}
               >
-                Discover Floats in Active ROI
+                {t('data.discoverFloats', undefined, locale)}
               </button>
             </div>
             <div className="oc-card-b">
@@ -456,7 +464,7 @@ export function DataQcView({ state, ctx }: DataQcViewProps) {
                       <div style={{ minWidth: 0 }}>
                         <strong className="ocean-mono" style={{ fontSize: 12 }}>WMO {fl.wmo}</strong>{' '}
                         <span className="ocean-muted" style={{ fontSize: 11.5 }}>
-                          ({fl.dac}, cycle {fl.cycle}) · {fl.lat.toFixed(2)}°, {fl.lon.toFixed(2)}°
+                          ({fl.dac}, #{fl.cycle}) · {fl.lat.toFixed(2)}°, {fl.lon.toFixed(2)}°
                         </span>
                       </div>
                       <button
@@ -468,10 +476,10 @@ export function DataQcView({ state, ctx }: DataQcViewProps) {
                           .then(a => {
                             if (!a) return;
                             patchStudio({ activeTab: 'analysis', activeSubLab: 'argo' });
-                            showToast(`Analyzed Argo WMO ${fl.wmo} with TEOS-10.`);
+                            showToast(t('atlas.toastArgoAnalyzed', { wmo: fl.wmo, cycle: fl.cycle }, locale));
                           })}
                       >
-                        Analyze Profile
+                        {t('data.analyzeProfile', undefined, locale)}
                       </button>
                     </div>
                   ))}
@@ -480,27 +488,27 @@ export function DataQcView({ state, ctx }: DataQcViewProps) {
 
               <div className="ocean-row-end">
                 <div className="ocean-field">
-                  <label>DAC</label>
-                  <input className="ocean-input" value={argoDac} onChange={e => setArgoDac(e.target.value)} placeholder="e.g. coriolis" />
+                  <label>{t('data.dac', undefined, locale)}</label>
+                  <input className="ocean-input" value={argoDac} onChange={e => setArgoDac(e.target.value)} placeholder="coriolis" />
                 </div>
                 <div className="ocean-field">
-                  <label>WMO ID</label>
-                  <input className="ocean-input" value={argoWmo} onChange={e => setArgoWmo(e.target.value)} placeholder="e.g. 6902746" />
+                  <label>{t('data.wmoId', undefined, locale)}</label>
+                  <input className="ocean-input" value={argoWmo} onChange={e => setArgoWmo(e.target.value)} placeholder="6902746" />
                 </div>
                 <div className="ocean-field">
-                  <label>Cycle</label>
-                  <input className="ocean-input" value={argoCycle} onChange={e => setArgoCycle(e.target.value)} placeholder="e.g. 1" />
+                  <label>{t('data.cycle', undefined, locale)}</label>
+                  <input className="ocean-input" value={argoCycle} onChange={e => setArgoCycle(e.target.value)} placeholder="1" />
                 </div>
                 <div className="ocean-field">
-                  <label>Mode</label>
+                  <label>{t('data.mode', undefined, locale)}</label>
                   <OceanSelect
                     searchable={false}
                     value={argoMode}
-                    aria-label="Argo Mode"
+                    aria-label={t('data.mode', undefined, locale)}
                     options={[
-                      { value: 'D', label: 'Delayed (D)', meta: 'QC adjusted archive' },
-                      { value: 'R', label: 'Real-time (R)', meta: 'Operational telemetry' },
-                      { value: 'A', label: 'Adjusted (A)', meta: 'Real-time adjusted' },
+                      { value: 'D', label: t('data.modeDelayed', undefined, locale), meta: t('data.modeDelayedMeta', undefined, locale) },
+                      { value: 'R', label: t('data.modeRealtime', undefined, locale), meta: t('data.modeRealtimeMeta', undefined, locale) },
+                      { value: 'A', label: t('data.modeAdjusted', undefined, locale), meta: t('data.modeAdjustedMeta', undefined, locale) },
                     ]}
                     onValueChange={v => setArgoMode(v as 'D' | 'R' | 'A')}
                   />
@@ -511,7 +519,7 @@ export function DataQcView({ state, ctx }: DataQcViewProps) {
                   disabled={Boolean(state.busyAction)}
                   onClick={handleManualFloatFetch}
                 >
-                  <Download size={13} /> Fetch &amp; Analyze
+                  <Download size={13} /> {t('data.fetchAnalyze', undefined, locale)}
                 </button>
               </div>
             </div>
@@ -519,7 +527,7 @@ export function DataQcView({ state, ctx }: DataQcViewProps) {
 
           <div className="oc-card">
             <div className="oc-card-h">
-              <span className="ocean-card-title"><Search size={14} /> ERDDAP Catalog Discovery</span>
+              <span className="ocean-card-title"><Search size={14} /> {t('data.erddapTitle', undefined, locale)}</span>
             </div>
             <div className="oc-card-b">
               <form className="ocean-row" onSubmit={handleErddapSearch}>
@@ -528,11 +536,11 @@ export function DataQcView({ state, ctx }: DataQcViewProps) {
                     className="ocean-input"
                     value={erddapQuery}
                     onChange={e => setErddapQuery(e.target.value)}
-                    placeholder="Search chlorophyll, sea surface temperature, currents, salinity…"
+                    placeholder={t('data.erddapPlaceholder', undefined, locale)}
                   />
                 </div>
                 <button type="submit" className="ocean-btn ocean-btn-primary" disabled={Boolean(state.busyAction)}>
-                  Search Catalog
+                  {t('data.searchCatalog', undefined, locale)}
                 </button>
               </form>
               {Array.isArray(erddapSearchRes?.results) && (
@@ -549,9 +557,15 @@ export function DataQcView({ state, ctx }: DataQcViewProps) {
                       <button
                         type="button"
                         className="ocean-btn ocean-btn-sm"
-                        onClick={() => void askAgent(`Check NOAA ERDDAP dataset ${item.dataset_id} (${item.title}) for our active ROI [${state.bbox.join(', ')}] and fetch a clean subset.`)}
+                        onClick={() => void askAgent(
+                          t('prompt.erddapUse', {
+                            datasetId: item.dataset_id,
+                            title: item.title,
+                            bbox: state.bbox.join(', '),
+                          }, locale),
+                        )}
                       >
-                        <MessageSquare size={11} /> Use with Agent
+                        <MessageSquare size={11} /> {t('data.useWithAgent', undefined, locale)}
                       </button>
                     </div>
                   ))}
