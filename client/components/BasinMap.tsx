@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from 'react';
 import { Crosshair, Flame, Layers, Maximize2, Minus, Plus } from 'lucide-react';
 import type * as LeafletNS from 'leaflet';
 import type { DiscoveredFloat } from '../state/studioStore';
+import { getLocale, Locale, MessageKey, t, useLocale } from '../i18n';
 
 declare function require(id: string): any;
 
@@ -26,6 +27,20 @@ export const DEFAULT_BASINS: BasinPreset[] = [
   { id: 'arctic', name: 'Arctic', bbox: [-180, 66, 180, 84], description: 'Sea-ice marginal zone & halocline' },
   { id: 'global', name: 'Global', bbox: [-180, -75, 180, 75], description: 'Full global domain' },
 ];
+
+export function getBasinLabel(id: string, locale: Locale = getLocale()): string {
+  const key = `basin.${id}.name` as MessageKey;
+  const localized = t(key, undefined, locale);
+  if (localized !== key) return localized;
+  return DEFAULT_BASINS.find(b => b.id === id)?.name || id;
+}
+
+export function getBasinDesc(id: string, locale: Locale = getLocale()): string {
+  const key = `basin.${id}.desc` as MessageKey;
+  const localized = t(key, undefined, locale);
+  if (localized !== key) return localized;
+  return DEFAULT_BASINS.find(b => b.id === id)?.description || '';
+}
 
 type BasemapId = 'bathymetry' | 'satellite' | 'dark';
 
@@ -138,11 +153,12 @@ export function BasinMap({
   onChangeBboxRef.current = onChangeBbox;
   onSelectFloatRef.current = onSelectFloat;
 
+  const locale = useLocale();
   const [localBasemap, setLocalBasemap] = useState<BasemapId>(basemap);
   const [localSst, setLocalSst] = useState(nasaSstEnabled);
   const [localDate, setLocalDate] = useState(nasaSstDate);
   const [drawMode, setDrawMode] = useState(false);
-  const [cursorText, setCursorText] = useState<string>('Hover ocean for coordinates');
+  const [cursorText, setCursorText] = useState<string>('');
   const [isDarkTheme, setIsDarkTheme] = useState(() => (
     typeof document !== 'undefined' && document.body.hasAttribute('data-ds-dark-theme')
   ));
@@ -400,7 +416,7 @@ export function BasinMap({
         iconAnchor: [7, 7],
       });
       layerGroupRef.current.station = L.marker([clampLat(argoStation.lat), clampLon(argoStation.lon)], { icon })
-        .bindTooltip(argoStation.label || `Station ${argoStation.lat.toFixed(2)}, ${argoStation.lon.toFixed(2)}`, { direction: 'top' })
+        .bindTooltip(argoStation.label || `${t('map.argoStation')} ${argoStation.lat.toFixed(2)}, ${argoStation.lon.toFixed(2)}`, { direction: 'top' })
         .addTo(map);
     }
 
@@ -416,7 +432,7 @@ export function BasinMap({
           fillColor: '#f97316',
           fillOpacity: 0.95,
         });
-        m.bindTooltip(`Argo WMO ${fl.wmo} (Cycle ${fl.cycle}) · Click to analyze TEOS-10`, { direction: 'top' });
+        m.bindTooltip(`Argo WMO ${fl.wmo} (#${fl.cycle}) · ${t('map.clickAnalyze')}`, { direction: 'top' });
         m.on('click', () => onSelectFloatRef.current?.(fl));
         m.addTo(flLayer);
       }
@@ -449,36 +465,36 @@ export function BasinMap({
         className={`ocean-map-shell ${drawMode ? 'is-drawing' : ''} ${activeBasemap === 'dark' || isDarkTheme ? 'is-dark-map' : ''}`}
         style={{ height }}
         role="region"
-        aria-label="Interactive Ocean Bathymetry & Basin Map"
+        aria-label={t('map.aria', undefined, locale)}
       >
         <div ref={hostRef} className="ocean-map-canvas" />
 
         {/* Top-left basemap switcher & layers */}
         <div className="ocean-map-hud-tl" style={{ pointerEvents: 'auto' }}>
-          <div className="ocean-map-seg" role="group" aria-label="Ocean Basemap">
+          <div className="ocean-map-seg" role="group" aria-label={t('map.basemapAria', undefined, locale)}>
             <button
               type="button"
               className={activeBasemap === 'bathymetry' ? 'is-active' : ''}
               onClick={() => (onChangeBasemap ? onChangeBasemap('bathymetry') : setLocalBasemap('bathymetry'))}
-              title="Esri / GEBCO / NOAA Ocean Bathymetry"
+              title={t('map.bathymetryTitle', undefined, locale)}
             >
-              <Layers size={11} /> Bathymetry
+              <Layers size={11} /> {t('map.bathymetry', undefined, locale)}
             </button>
             <button
               type="button"
               className={activeBasemap === 'satellite' ? 'is-active' : ''}
               onClick={() => (onChangeBasemap ? onChangeBasemap('satellite') : setLocalBasemap('satellite'))}
-              title="World Satellite Imagery"
+              title={t('map.satelliteTitle', undefined, locale)}
             >
-              Satellite
+              {t('map.satellite', undefined, locale)}
             </button>
             <button
               type="button"
               className={activeBasemap === 'dark' ? 'is-active' : ''}
               onClick={() => (onChangeBasemap ? onChangeBasemap('dark') : setLocalBasemap('dark'))}
-              title="Dark Ocean Canvas"
+              title={t('map.darkTitle', undefined, locale)}
             >
-              Dark
+              {t('map.dark', undefined, locale)}
             </button>
           </div>
         </div>
@@ -489,9 +505,9 @@ export function BasinMap({
             type="button"
             className={`ocean-map-chip-btn ${activeSst ? 'is-sst' : ''}`}
             onClick={() => (onToggleNasaSst ? onToggleNasaSst(!activeSst) : setLocalSst(v => !v))}
-            title="Toggle NASA GIBS GHRSST MUR Satellite SST layer"
+            title={t('map.nasaSstTitle', undefined, locale)}
           >
-            <Flame size={11} /> NASA SST
+            <Flame size={11} /> {t('map.nasaSst', undefined, locale)}
           </button>
 
           {onChangeBbox && (
@@ -499,26 +515,26 @@ export function BasinMap({
               type="button"
               className={`ocean-map-chip-btn ${drawMode ? 'is-active' : ''}`}
               onClick={() => setDrawMode(v => !v)}
-              title="Drag on ocean to draw a custom study ROI"
+              title={t('map.drawTitle', undefined, locale)}
             >
-              <Crosshair size={11} /> {drawMode ? 'Cancel' : 'Draw ROI'}
+              <Crosshair size={11} /> {drawMode ? t('map.cancelDraw', undefined, locale) : t('map.drawRoi', undefined, locale)}
             </button>
           )}
         </div>
 
         {/* Bottom-left zoom + live coordinate pill */}
         <div className="ocean-map-hud-bl">
-          <button type="button" className="ocean-map-icon-btn" onClick={() => mapRef.current?.zoomIn()} title="Zoom in" aria-label="Zoom in">
+          <button type="button" className="ocean-map-icon-btn" onClick={() => mapRef.current?.zoomIn()} title={t('map.zoomIn', undefined, locale)} aria-label={t('map.zoomIn', undefined, locale)}>
             <Plus size={13} />
           </button>
-          <button type="button" className="ocean-map-icon-btn" onClick={() => mapRef.current?.zoomOut()} title="Zoom out" aria-label="Zoom out">
+          <button type="button" className="ocean-map-icon-btn" onClick={() => mapRef.current?.zoomOut()} title={t('map.zoomOut', undefined, locale)} aria-label={t('map.zoomOut', undefined, locale)}>
             <Minus size={13} />
           </button>
-          <button type="button" className="ocean-map-icon-btn" onClick={fitActiveRoi} title="Fit active ROI" aria-label="Fit active ROI">
+          <button type="button" className="ocean-map-icon-btn" onClick={fitActiveRoi} title={t('map.fitRoi', undefined, locale)} aria-label={t('map.fitRoi', undefined, locale)}>
             <Maximize2 size={12} />
           </button>
-          <span className="ocean-map-chip ocean-mono">{cursorText}</span>
-          {drawMode && <span className="ocean-map-chip is-accent">Drag on ocean</span>}
+          <span className="ocean-map-chip ocean-mono">{cursorText || t('map.hoverHint', undefined, locale)}</span>
+          {drawMode && <span className="ocean-map-chip is-accent">{t('map.dragHint', undefined, locale)}</span>}
         </div>
       </div>
 
@@ -526,7 +542,7 @@ export function BasinMap({
       {activeSst && (
         <div className="ocean-map-legend-bar">
           <div className="ocean-row" style={{ gap: 6, flexWrap: 'nowrap' }}>
-            <span className="ocean-muted" style={{ fontSize: 11, whiteSpace: 'nowrap' }}>NASA MUR SST:</span>
+            <span className="ocean-muted" style={{ fontSize: 11, whiteSpace: 'nowrap' }}>{t('map.murLabel', undefined, locale)}</span>
             <input
               type="date"
               className="ocean-input ocean-input-compact"
@@ -553,7 +569,7 @@ export function BasinMap({
               checked={showOverlay}
               onChange={e => onToggleOverlay?.(e.target.checked)}
             />
-            Drape Active Field{overlayMeta?.variable ? ` (${overlayMeta.variable})` : ''}
+            {t('map.drapeField', undefined, locale)}{overlayMeta?.variable ? ` (${overlayMeta.variable})` : ''}
           </label>
           {showOverlay && (
             <div className="ocean-row" style={{ gap: 10, flexWrap: 'wrap' }}>
@@ -570,7 +586,7 @@ export function BasinMap({
                 </div>
               )}
               <div className="ocean-row" style={{ gap: 6, flexWrap: 'nowrap' }}>
-                <span className="ocean-muted" style={{ fontSize: 11 }}>Opacity</span>
+                <span className="ocean-muted" style={{ fontSize: 11 }}>{t('map.opacity', undefined, locale)}</span>
                 <input
                   type="range"
                   min={0.15}
@@ -598,9 +614,9 @@ export function BasinMap({
               setDrawMode(false);
               onSelectBasin(basin);
             }}
-            title={basin.description}
+            title={getBasinDesc(basin.id, locale)}
           >
-            {basin.name}
+            {getBasinLabel(basin.id, locale)}
           </button>
         ))}
       </div>

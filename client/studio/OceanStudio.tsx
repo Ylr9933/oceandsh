@@ -3,6 +3,7 @@ import { Compass, Database, FileText, LineChart, MessageSquare, Search } from 'l
 import { focusAgentChat } from '../api/client';
 import { OceanWaveIcon } from '../components/Icons';
 import { OceanPalette } from '../components/OceanPalette';
+import { t, toggleLocale, useLocale } from '../i18n';
 import {
   getStudioState,
   normalizeStudioTab,
@@ -19,22 +20,9 @@ import { ObservatoryView } from './ObservatoryView';
 import { ReportsView } from './ReportsView';
 import { ResearchLabView } from './ResearchLabView';
 
-const TABS: { id: 'atlas' | 'explore' | 'data' | 'brief'; targetTab: StudioTabId; label: string; icon: any }[] = [
-  { id: 'atlas', targetTab: 'observatory', label: 'Atlas', icon: Compass },
-  { id: 'explore', targetTab: 'analysis', label: 'Explore', icon: LineChart },
-  { id: 'data', targetTab: 'data', label: 'Data', icon: Database },
-  { id: 'brief', targetTab: 'reports', label: 'Brief', icon: FileText },
-];
-
-const BRIEF_LENSES: { id: 'dossier' | 'code' | 'oceangraph' | 'reproduce'; label: string }[] = [
-  { id: 'dossier', label: 'Research Brief' },
-  { id: 'code', label: 'Python / MATLAB' },
-  { id: 'oceangraph', label: 'Literature & XiHe' },
-  { id: 'reproduce', label: 'Replication' },
-];
-
 export function OceanStudio({ ctx, useTabInfo, useSessions, useWorkspaces, sessionId }: any) {
   const state = useSyncExternalStore(subscribeStudio, getStudioState, getStudioState);
+  const locale = useLocale();
   const [paletteOpen, setPaletteOpen] = useState(false);
   const tabInfo = useTabInfo?.();
   const currentSessionId = sessionId || useSessions?.((s: any) => s.current) || undefined;
@@ -105,13 +93,27 @@ export function OceanStudio({ ctx, useTabInfo, useSessions, useWorkspaces, sessi
   const isMac = typeof navigator !== 'undefined' && /Mac|iPhone|iPad/i.test(navigator.platform || '');
   const kbdShortcut = isMac ? '⌘K' : 'Ctrl+K';
 
+  const tabs: { id: 'atlas' | 'explore' | 'data' | 'brief'; targetTab: StudioTabId; label: string; icon: any }[] = [
+    { id: 'atlas', targetTab: 'observatory', label: t('tab.atlas', undefined, locale), icon: Compass },
+    { id: 'explore', targetTab: 'analysis', label: t('tab.explore', undefined, locale), icon: LineChart },
+    { id: 'data', targetTab: 'data', label: t('tab.data', undefined, locale), icon: Database },
+    { id: 'brief', targetTab: 'reports', label: t('tab.brief', undefined, locale), icon: FileText },
+  ];
+
+  const briefLenses: { id: 'dossier' | 'code' | 'oceangraph' | 'reproduce'; label: string }[] = [
+    { id: 'dossier', label: t('brief.dossier', undefined, locale) },
+    { id: 'code', label: t('brief.code', undefined, locale) },
+    { id: 'oceangraph', label: t('brief.oceangraph', undefined, locale) },
+    { id: 'reproduce', label: t('brief.reproduce', undefined, locale) },
+  ];
+
   return (
     <div className="ocean-studio" data-oceandsh-studio="true">
       <header className="ocean-studio-topbar">
         <div className="ocean-brand">
           <span className="ocean-brand-mark"><OceanWaveIcon size={15} /></span>
           <div className="ocean-crumbs">
-            <span className="ocean-crumbs-root">Ocean Studio</span>
+            <span className="ocean-crumbs-root">{t('brand.studio', undefined, locale)}</span>
             {activeFileName && (
               <>
                 <span className="ocean-crumbs-sep">/</span>
@@ -120,13 +122,23 @@ export function OceanStudio({ ctx, useTabInfo, useSessions, useWorkspaces, sessi
             )}
           </div>
         </div>
-        <div className="ocean-row" style={{ gap: 6, flexWrap: 'nowrap' }}>
+        <div className="ocean-row" style={{ gap: 5, flexWrap: 'nowrap' }}>
+          <button
+            type="button"
+            className="ocean-btn ocean-btn-sm ocean-btn-ghost"
+            onClick={() => toggleLocale()}
+            title={t('lang.switchTitle', undefined, locale)}
+            aria-label="Switch language"
+            style={{ padding: '0 7px', fontWeight: 600 }}
+          >
+            {t('lang.switchBtn', undefined, locale)}
+          </button>
           <button
             type="button"
             className="ocean-btn ocean-btn-sm ocean-btn-ghost"
             onClick={() => setPaletteOpen(true)}
-            title="Quick jump to datasets, basins, and analysis lenses (Ctrl+K)"
-            aria-label="Open Ocean Studio command palette"
+            title={t('topbar.paletteTitle', { key: kbdShortcut }, locale)}
+            aria-label={t('topbar.paletteAria', undefined, locale)}
           >
             <Search size={12} />
             <kbd className="ocean-kbd">{kbdShortcut}</kbd>
@@ -135,27 +147,27 @@ export function OceanStudio({ ctx, useTabInfo, useSessions, useWorkspaces, sessi
             type="button"
             className="ocean-btn ocean-btn-sm"
             onClick={() => focusAgentChat(ctx, state.sessionId)}
-            title="Focus AI chat composer with active Ocean Studio context"
+            title={t('topbar.chatTitle', undefined, locale)}
           >
             <MessageSquare size={12} />
-            <span>Chat</span>
+            <span>{t('topbar.chat', undefined, locale)}</span>
           </button>
           {state.busyAction ? (
-            <span className="ocean-pill ocean-pill-accent">Analyzing…</span>
+            <span className="ocean-pill ocean-pill-accent">{t('topbar.analyzing', undefined, locale)}</span>
           ) : (
             <span
               className={`ocean-pill ${state.statusInfo?.ready ? 'ocean-pill-ok' : 'ocean-pill-warn'}`}
-              title={state.liveConnected ? 'Live bidirectional Agent sync active' : 'Scientific runtime status'}
+              title={state.liveConnected ? t('topbar.liveTitle', undefined, locale) : t('topbar.runtimeTitle', undefined, locale)}
             >
               <span className={`ocean-telemetry-dot ${state.statusInfo?.ready ? 'is-ok' : 'is-warn'}`} />
-              {state.statusInfo?.ready ? 'TEOS-10 Ready' : 'Connecting…'}
+              {state.statusInfo?.ready ? t('topbar.ready', undefined, locale) : t('topbar.connecting', undefined, locale)}
             </span>
           )}
         </div>
       </header>
 
-      <nav className="ocean-tabs" role="tablist" aria-label="Ocean Studio Sections">
-        {TABS.map(tab => {
+      <nav className="ocean-tabs" role="tablist" aria-label={t('brand.studio', undefined, locale)}>
+        {tabs.map(tab => {
           const Icon = tab.icon;
           const selected = currentTab === tab.id;
           return (
@@ -183,7 +195,7 @@ export function OceanStudio({ ctx, useTabInfo, useSessions, useWorkspaces, sessi
       <div className="ocean-scroll">
         {state.error && (
           <div className="ocean-error-box" style={{ marginBottom: 4 }}>
-            <strong>Note:</strong> {state.error}
+            <strong>{t('topbar.notePrefix', undefined, locale)}</strong> {state.error}
           </div>
         )}
 
@@ -192,8 +204,8 @@ export function OceanStudio({ ctx, useTabInfo, useSessions, useWorkspaces, sessi
         {currentTab === 'data' && <DataQcView state={state} ctx={ctx} />}
         {currentTab === 'brief' && (
           <div style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>
-            <div className="ocean-segmented" role="group" aria-label="Research Brief & Code Lenses">
-              {BRIEF_LENSES.map(lens => (
+            <div className="ocean-segmented" role="group" aria-label={t('tab.brief', undefined, locale)}>
+              {briefLenses.map(lens => (
                 <button
                   key={lens.id}
                   type="button"

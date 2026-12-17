@@ -1,3 +1,5 @@
+import { t } from '../i18n';
+
 export interface ApiEnvelope<T = any> {
   ok: boolean;
   data: T | null;
@@ -80,7 +82,7 @@ export async function sendToAgent(
           whenDraftExists: 'ignore',
         });
         if (result !== 'applied') {
-          return { ok: false, error: 'Composer already has an active draft — clear or send it first.' };
+          return { ok: false, error: t('toast.draftExists') };
         }
         ctx.uiWorkspace?.openSession?.(sessionId);
         return { ok: true, sent: false };
@@ -95,7 +97,7 @@ export async function sendToAgent(
     options.inputActions.setDraft(!autoSend && existing ? `${existing}\n${prompt}` : prompt);
     return { ok: true, sent: false };
   }
-  return { ok: false, error: 'Open an active conversation session to collaborate with the Agent.' };
+  return { ok: false, error: t('toast.needSessionChat') };
 }
 
 export const stagePromptInSession = (
@@ -140,5 +142,5 @@ export function focusAgentChat(
       return { ok: true };
     }
   }
-  return { ok: false, error: 'Open or start a chat session first.' };
+  return { ok: false, error: t('atlas.toastNeedSession') };
 }

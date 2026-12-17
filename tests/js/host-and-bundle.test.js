@@ -323,6 +323,16 @@ test('client TSX contains zero native <select> elements and zero canned prompt t
   const bundle = readFileSync(join(ROOT, 'client', 'dist', 'panel.js'), 'utf8');
   assert.equal(bundle.includes('Use ocean-scientist:'), false, 'Canned Use ocean-scientist prompt forbidden');
   assert.equal(bundle.includes('with ocean_inspect'), false, 'Canned Inspect prompt forbidden');
+  assert.ok(bundle.includes('\u6d77\u6d0b\u5de5\u4f5c\u53f0') && bundle.includes('Ocean Studio'), 'Bundle must ship both zh and en UI dictionaries');
+
+  // Verify en.ts and zh.ts share 100% identical translation keys
+  const enSrc = readFileSync(join(ROOT, 'client', 'i18n', 'en.ts'), 'utf8');
+  const zhSrc = readFileSync(join(ROOT, 'client', 'i18n', 'zh.ts'), 'utf8');
+  const extractKeys = txt => [...txt.matchAll(/^\s*'([^']+)'\s*:/gm)].map(m => m[1]);
+  const enKeys = new Set(extractKeys(enSrc));
+  const zhKeys = new Set(extractKeys(zhSrc));
+  for (const k of enKeys) assert.ok(zhKeys.has(k), `Missing zh translation for key: ${k}`);
+  for (const k of zhKeys) assert.ok(enKeys.has(k), `Extra zh translation key not in en.ts: ${k}`);
 });
 
 test('repository passes English-only gate and npm pack dry-run includes required bundle files', () => {

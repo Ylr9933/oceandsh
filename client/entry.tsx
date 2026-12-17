@@ -4,6 +4,7 @@ import { HeroStarter } from './chat/HeroStarter';
 import { OceanToolCard } from './chat/OceanToolCard';
 import { SessionOceanSection } from './chat/SessionOceanSection';
 import { OceanWaveIcon } from './components/Icons';
+import { getLocale, t, useLocale } from './i18n';
 import { OceanStudio } from './studio/OceanStudio';
 import oceanCss from 'oceandsh:styles';
 
@@ -34,8 +35,10 @@ const STUDIO_TAB_ID = 'oceandsh/studio';
 const STUDIO_TAB_KIND = 'ocean-studio';
 
 function StudioTabTitle({ useTabInfo }: any) {
+  const locale = useLocale();
   const info = useTabInfo?.();
-  const title = info?.tab?.title || 'Ocean';
+  const rawTitle = info?.tab?.title;
+  const title = !rawTitle || rawTitle === 'Ocean' ? t('brand.tab', undefined, locale) : rawTitle;
   return (
     <span style={{ display: 'inline-flex', alignItems: 'center', gap: 5 }}>
       <OceanWaveIcon size={13} />
@@ -86,12 +89,12 @@ export function apply(ctx: any) {
       kind: STUDIO_TAB_KIND,
       priority: 'extension',
       keepMounted: true,
-      title: () => 'Ocean',
+      title: () => t('brand.tab', undefined, getLocale()),
       guide: [{
         id: 'studio',
         order: 12,
-        title: () => 'Ocean Studio',
-        description: () => 'Interactive ocean bathymetry map, CF/NetCDF diagnostics, cmocean graphics, TEOS-10 Argo, QARTOD QC & OceanGraph',
+        title: () => t('brand.studio', undefined, getLocale()),
+        description: () => t('entry.guideDesc', undefined, getLocale()),
         icon: OceanWaveIcon,
       }],
     }));

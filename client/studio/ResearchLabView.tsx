@@ -3,6 +3,7 @@ import { CheckCircle2, Code2, Copy, FlaskConical, FolderDown, MessageSquare, Spa
 import { oceanApi, sendToAgent } from '../api/client';
 import { MetricStrip } from '../components/MetricStrip';
 import { OceanSelect, OceanSelectOption } from '../components/OceanSelect';
+import { t, useLocale } from '../i18n';
 import { executeStudioAction, patchStudio, showToast, StudioState } from '../state/studioStore';
 import { highlightCodeLines } from '../utils/formatters';
 
@@ -11,31 +12,32 @@ interface ResearchLabViewProps {
   ctx: any;
 }
 
-const REPRO_METRIC_OPTIONS: OceanSelectOption[] = [
-  { value: 'mld_m', label: 'Mixed Layer Depth', meta: 'm (TEOS-10)' },
-  { value: 'blt_m', label: 'Barrier Layer Thickness', meta: 'm' },
-  { value: 'ohc_0_300m_gj_m2', label: 'Upper OHC (0–300m)', meta: 'GJ m⁻²' },
-  { value: 'mean', label: 'Area-Weighted Mean', meta: 'cos(lat) weighted' },
-  { value: 'event_count', label: 'Extreme Event Count', meta: 'events' },
-  { value: 'max_intensity_c', label: 'Peak MHW Intensity', meta: '°C' },
-];
-
-const CODE_TEMPLATE_OPTIONS: OceanSelectOption[] = [
-  { value: 'inspect', label: 'CF-1.10 Dataset Inspection', meta: 'Coordinates, dimensions & units' },
-  { value: 'plot_sst', label: 'Area-Weighted SST & cmocean Map', meta: 'Cartopy + Natural Earth coastlines' },
-  { value: 'plot_currents', label: 'Geostrophic Current Quiver Map', meta: 'Velocity vectors + speed backdrop' },
-  { value: 'argo_mld_ts', label: 'Argo TEOS-10 MLD & QC Filter', meta: 'gsw Conservative T / Absolute S' },
-  { value: 'mhw_hobday', label: 'Seasonal Hobday MHW Detection', meta: 'Baseline climatology & P90 spells' },
-  { value: 'forecast_eval', label: 'Area-Weighted Forecast Skill', meta: 'Bias, cRMSE, correlation & Taylor' },
-];
-
 function fileNameOnly(p?: string): string {
-  if (!p) return 'the active dataset';
+  if (!p) return 'active_dataset.nc';
   return p.split(/[\\/]/).pop() || p;
 }
 
 export function ResearchLabView({ state, ctx }: ResearchLabViewProps) {
+  const locale = useLocale();
   const sub = state.activeResearchSub;
+
+  const reproMetricOptions: OceanSelectOption[] = useMemo(() => ([
+    { value: 'mld_m', label: t('metric.mld', undefined, locale), meta: 'm (TEOS-10)' },
+    { value: 'blt_m', label: t('metric.blt', undefined, locale), meta: 'm' },
+    { value: 'ohc_0_300m_gj_m2', label: t('metric.ohc', undefined, locale), meta: 'GJ m⁻²' },
+    { value: 'mean', label: t('metric.mean', undefined, locale), meta: 'cos(lat)' },
+    { value: 'event_count', label: t('metric.events', undefined, locale), meta: '' },
+    { value: 'max_intensity_c', label: t('metric.mhwPeak', undefined, locale), meta: '°C' },
+  ]), [locale]);
+
+  const codeTemplateOptions: OceanSelectOption[] = useMemo(() => ([
+    { value: 'inspect', label: t('tmpl.inspect', undefined, locale), meta: t('tmpl.inspectMeta', undefined, locale) },
+    { value: 'plot_sst', label: t('tmpl.plotSst', undefined, locale), meta: t('tmpl.plotSstMeta', undefined, locale) },
+    { value: 'plot_currents', label: t('tmpl.plotCurrents', undefined, locale), meta: t('tmpl.plotCurrentsMeta', undefined, locale) },
+    { value: 'argo_mld_ts', label: t('tmpl.argoMld', undefined, locale), meta: t('tmpl.argoMldMeta', undefined, locale) },
+    { value: 'mhw_hobday', label: t('tmpl.mhw', undefined, locale), meta: t('tmpl.mhwMeta', undefined, locale) },
+    { value: 'forecast_eval', label: t('tmpl.eval', undefined, locale), meta: t('tmpl.evalMeta', undefined, locale) },
+  ]), [locale]);
 
   // Empty defaults with descriptive placeholders (zero hardcoded project strings)
   const [ogQuery, setOgQuery] = useState('');
@@ -67,7 +69,7 @@ export function ResearchLabView({ state, ctx }: ResearchLabViewProps) {
 
   async function askAgent(prompt: string) {
     const res = await sendToAgent(ctx, state.sessionId, prompt, { autoSend: true });
-    showToast(res.sent ? 'Asked Ocean Scientist in chat.' : res.ok ? 'Staged prompt in chat.' : (res.error || 'No active session.'));
+    showToast(res.sent ? t('toast.askedAgent', undefined, locale) : res.ok ? t('toast.stagedPrompt', undefined, locale) : (res.error || t('toast.noSession', undefined, locale)));
   }
 
   function handleSearchOceanGraph(ev: FormEvent) {
@@ -75,7 +77,7 @@ export function ResearchLabView({ state, ctx }: ResearchLabViewProps) {
     if (state.busyAction) return;
     const q = ogQuery.trim();
     if (!q) {
-      showToast('Enter a scientific topic, basin, or ocean phenomenon to search.');
+      showToast(t('lab.toastNeedTopic', undefined, locale));
       return;
     }
     void executeStudioAction('oceangraph', { mode: ogMode, query: q, top_k: 6 });
@@ -86,7 +88,7 @@ export function ResearchLabView({ state, ctx }: ResearchLabViewProps) {
     const text = codeLang === 'python' ? codeRes.code.python : codeRes.code.matlab;
     const filename = `${codeTask}.${codeLang === 'python' ? 'py' : 'm'}`;
     const saved = await oceanApi('save_script', { body: { filename, content: text, cwd: state.cwd || undefined } });
-    showToast(`Saved script to ${saved.relativePath}`);
+    showToast(t('lab.toastSavedScript', { path: saved.relativePath }, locale));
   }
 
   const activeName = fileNameOnly(state.activePath);
@@ -96,32 +98,32 @@ export function ResearchLabView({ state, ctx }: ResearchLabViewProps) {
       {sub === 'oceangraph' && (
         <div className="oc-card">
           <div className="oc-card-h">
-            <span className="ocean-card-title">OceanGraph Knowledge &amp; XiHe Forecast</span>
+            <span className="ocean-card-title">{t('lab.ogTitle', undefined, locale)}</span>
             <span className={`ocean-pill ${state.statusInfo?.health?.oceangraph_installed ? 'ocean-pill-ok' : 'ocean-pill-muted'}`}>
-              {state.statusInfo?.health?.oceangraph_installed ? 'Local Archive + XiHe' : 'Local Archive'}
+              {state.statusInfo?.health?.oceangraph_installed ? t('lab.ogLinked', undefined, locale) : t('lab.ogLocal', undefined, locale)}
             </span>
           </div>
           <div className="oc-card-b">
             <form onSubmit={handleSearchOceanGraph} className="ocean-row">
               <div className="ocean-field" style={{ flex: 2 }}>
-                <label>Scientific Query</label>
+                <label>{t('lab.queryLabel', undefined, locale)}</label>
                 <input
                   className="ocean-input"
                   value={ogQuery}
                   onChange={e => setOgQuery(e.target.value)}
-                  placeholder="Search eddy transport, thermocline dynamics, marine heatwaves…"
+                  placeholder={t('lab.queryPlaceholder', undefined, locale)}
                 />
               </div>
               <div className="ocean-field" style={{ flex: 1 }}>
-                <label>Scope</label>
+                <label>{t('lab.scopeLabel', undefined, locale)}</label>
                 <OceanSelect
                   searchable={false}
                   value={ogMode}
-                  aria-label="OceanGraph Search Scope"
+                  aria-label={t('lab.scopeLabel', undefined, locale)}
                   options={[
-                    { value: 'search_papers', label: 'Papers & Sections' },
-                    { value: 'search_events', label: 'Maritime & Ocean News' },
-                    { value: 'search_evidence', label: 'Combined Evidence' },
+                    { value: 'search_papers', label: t('lab.scopePapers', undefined, locale) },
+                    { value: 'search_events', label: t('lab.scopeEvents', undefined, locale) },
+                    { value: 'search_evidence', label: t('lab.scopeEvidence', undefined, locale) },
                   ]}
                   onValueChange={v => setOgMode(v as any)}
                 />
@@ -135,25 +137,29 @@ export function ResearchLabView({ state, ctx }: ResearchLabViewProps) {
                 onClick={() => {
                   const q = ogQuery.trim();
                   if (!q) {
-                    showToast('Enter a scientific topic to search.');
+                    showToast(t('lab.toastNeedTopic', undefined, locale));
                     return;
                   }
                   void executeStudioAction('oceangraph', { mode: ogMode, query: q, top_k: 6 });
                 }}
               >
-                Search Ocean Literature
+                {t('lab.searchLit', undefined, locale)}
               </button>
               <button
                 type="button"
                 className="ocean-btn"
                 onClick={() => {
-                  const topic = ogQuery.trim() || 'physical oceanography of our active basin';
+                  const topic = ogQuery.trim() || t('prompt.labDefaultTopic', undefined, locale);
                   void askAgent(
-                    `Review peer-reviewed literature on ${topic} and compare key physical mechanisms against ${activeName} in ROI [${state.bbox.join(', ')}].`,
+                    t('prompt.labLiterature', {
+                      topic,
+                      file: activeName,
+                      bbox: state.bbox.join(', '),
+                    }, locale),
                   );
                 }}
               >
-                <Sparkles size={12} /> Ground Claims with Agent
+                <Sparkles size={12} /> {t('lab.groundClaims', undefined, locale)}
               </button>
               {state.activePath && (
                 <button
@@ -161,10 +167,10 @@ export function ResearchLabView({ state, ctx }: ResearchLabViewProps) {
                   className="ocean-btn"
                   disabled={Boolean(state.busyAction)}
                   onClick={() => void executeStudioAction('oceangraph', { mode: 'xihe_forecast_inspect', path: state.activePath }).then(r => {
-                    if (r) showToast('Checked XiHe forecast compatibility.');
+                    if (r) showToast(t('lab.toastXihe', undefined, locale));
                   })}
                 >
-                  Check XiHe Compatibility
+                  {t('lab.checkXihe', undefined, locale)}
                 </button>
               )}
             </div>
@@ -178,17 +184,17 @@ export function ResearchLabView({ state, ctx }: ResearchLabViewProps) {
             {ogRes?.summary?.mode === 'xihe_forecast_inspect' && (
               <div className="oc-sub-divider">
                 <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 8 }}>
-                  <strong style={{ fontSize: 12.5 }}>XiHe Forecast Compatibility</strong>
+                  <strong style={{ fontSize: 12.5 }}>{t('lab.xiheTitle', undefined, locale)}</strong>
                   <span className={`ocean-pill ${ogRes.summary.xihe_compatible ? 'ocean-pill-ok' : 'ocean-pill-warn'}`}>
-                    {ogRes.summary.xihe_compatible ? 'XiHe Fields Detected' : 'Check Variables'}
+                    {ogRes.summary.xihe_compatible ? t('lab.xiheDetected', undefined, locale) : t('lab.xiheCheckVars', undefined, locale)}
                   </span>
                 </div>
                 <MetricStrip
                   items={[
-                    { label: 'SSH Field', value: ogRes.summary.detected_fields?.ssh || '—' },
-                    { label: 'SST Field', value: ogRes.summary.detected_fields?.sst || '—' },
-                    { label: 'Zonal (u)', value: ogRes.summary.detected_fields?.u || '—' },
-                    { label: 'Meridional (v)', value: ogRes.summary.detected_fields?.v || '—' },
+                    { label: t('lab.metric.ssh', undefined, locale), value: ogRes.summary.detected_fields?.ssh || '—' },
+                    { label: t('lab.metric.sst', undefined, locale), value: ogRes.summary.detected_fields?.sst || '—' },
+                    { label: t('lab.metric.u', undefined, locale), value: ogRes.summary.detected_fields?.u || '—' },
+                    { label: t('lab.metric.v', undefined, locale), value: ogRes.summary.detected_fields?.v || '—' },
                   ]}
                 />
                 <div className="ocean-row">
@@ -208,14 +214,14 @@ export function ResearchLabView({ state, ctx }: ResearchLabViewProps) {
                       });
                     }}
                   >
-                    Visualize Forecast Field
+                    {t('lab.xiheVisualize', undefined, locale)}
                   </button>
                   <button
                     type="button"
                     className="ocean-btn ocean-btn-sm"
                     onClick={() => patchStudio({ activeTab: 'analysis', activeSubLab: 'evaluate' })}
                   >
-                    Open Skill Lens
+                    {t('lab.xiheOpenSkill', undefined, locale)}
                   </button>
                 </div>
               </div>
@@ -239,17 +245,17 @@ export function ResearchLabView({ state, ctx }: ResearchLabViewProps) {
       {sub === 'reproduce' && (
         <div className="oc-card">
           <div className="oc-card-h">
-            <span className="ocean-card-title"><FlaskConical size={14} /> Paper-to-Experiment Replication</span>
+            <span className="ocean-card-title"><FlaskConical size={14} /> {t('lab.reproTitle', undefined, locale)}</span>
           </div>
           <div className="oc-card-b">
             <div className="ocean-row-end">
               <div className="ocean-field">
-                <label>Paper / Method Reference</label>
+                <label>{t('lab.paperLabel', undefined, locale)}</label>
                 <input
                   className="ocean-input"
                   value={paperTitle}
                   onChange={e => setPaperTitle(e.target.value)}
-                  placeholder="Paper citation, DOI, or diagnostic method…"
+                  placeholder={t('lab.paperPlaceholder', undefined, locale)}
                 />
               </div>
               <button
@@ -259,7 +265,7 @@ export function ResearchLabView({ state, ctx }: ResearchLabViewProps) {
                 onClick={() => {
                   const ref = paperTitle.trim();
                   if (!ref) {
-                    showToast('Enter a paper title, DOI, or diagnostic method to structure.');
+                    showToast(t('lab.toastNeedPaper', undefined, locale));
                     return;
                   }
                   void executeStudioAction('reproduce', {
@@ -269,42 +275,47 @@ export function ResearchLabView({ state, ctx }: ResearchLabViewProps) {
                     metric: reproMetric,
                     ...(reproExpected.trim() ? { expected: Number(reproExpected) } : {}),
                     tolerance: Number(reproTol) || 3.0,
-                  }).then(r => { if (r) showToast('Structured replication protocol ready.'); });
+                  }).then(r => { if (r) showToast(t('lab.toastProtocolReady', undefined, locale)); });
                 }}
               >
-                Structure Protocol
+                {t('lab.structureBtn', undefined, locale)}
               </button>
             </div>
 
             {reproRes?.plan && (
               <div className="oc-sub-divider">
                 <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 8 }}>
-                  <strong style={{ fontSize: 12.5 }}>Replication Protocol: {reproRes.plan.confirmed_specs?.paper || paperTitle}</strong>
+                  <strong style={{ fontSize: 12.5 }}>{t('lab.protocolTitle', { paper: reproRes.plan.confirmed_specs?.paper || paperTitle }, locale)}</strong>
                   <button
                     type="button"
                     className="ocean-btn ocean-btn-sm ocean-btn-primary"
                     onClick={() => void askAgent(
-                      `Execute this replication protocol for "${reproRes.plan.confirmed_specs?.paper || paperTitle}" over ROI [${state.bbox.join(', ')}] and compare ${reproMetric}${reproExpected.trim() ? ` against ${reproExpected} +/- ${reproTol}` : ''}.`,
+                      t('prompt.labProtocol', {
+                        paper: reproRes.plan.confirmed_specs?.paper || paperTitle,
+                        bbox: state.bbox.join(', '),
+                        metric: reproMetric,
+                        expectedClause: reproExpected.trim() ? ` (${reproExpected} +/- ${reproTol})` : '',
+                      }, locale),
                     )}
                   >
-                    Run Protocol with Agent
+                    {t('lab.runProtocolBtn', undefined, locale)}
                   </button>
                 </div>
                 <div className="ocean-grid-2">
                   <div>
-                    <div className="ocean-kpi-label">Confirmed From Paper</div>
+                    <div className="ocean-kpi-label">{t('lab.confirmedSpec', undefined, locale)}</div>
                     <div className="ocean-muted" style={{ fontSize: 11.5 }}>
-                      ROI: [{(reproRes.plan.confirmed_specs?.region_bbox || state.bbox).join(', ')}] · Metric: {reproRes.plan.confirmed_specs?.target_metric || reproMetric}
+                      ROI: [{(reproRes.plan.confirmed_specs?.region_bbox || state.bbox).join(', ')}] · {reproRes.plan.confirmed_specs?.target_metric || reproMetric}
                     </div>
                   </div>
                   <div>
-                    <div className="ocean-kpi-label">Inferred Physical Defaults</div>
+                    <div className="ocean-kpi-label">{t('lab.inferredDefaults', undefined, locale)}</div>
                     <div className="ocean-muted" style={{ fontSize: 11.5 }}>
                       {Array.isArray(reproRes.plan.inferred_defaults)
                         ? reproRes.plan.inferred_defaults.slice(0, 2).join('; ')
                         : reproRes.plan.inferred_defaults && typeof reproRes.plan.inferred_defaults === 'object'
                           ? Object.values(reproRes.plan.inferred_defaults).slice(0, 2).join(' · ')
-                          : 'IOOS QARTOD · cos(latitude) weighting'}
+                          : 'IOOS QARTOD · cos(latitude)'}
                     </div>
                   </div>
                 </div>
@@ -313,23 +324,23 @@ export function ResearchLabView({ state, ctx }: ResearchLabViewProps) {
 
             <div className="ocean-row">
               <div className="ocean-field" style={{ flex: 2 }}>
-                <label>Recorded Finding to Verify</label>
+                <label>{t('lab.findingLabel', undefined, locale)}</label>
                 <OceanSelect
                   value={targetManifest}
                   options={manifestOptions}
-                  placeholder="Run an analysis first…"
-                  aria-label="Recorded Finding to Verify"
+                  placeholder={t('lab.findingPlaceholder', undefined, locale)}
+                  aria-label={t('lab.findingLabel', undefined, locale)}
                   disabled={manifestOptions.length === 0}
                   onValueChange={v => setSelectedManifest(v)}
                 />
               </div>
               <div className="ocean-field">
-                <label>Target Metric</label>
+                <label>{t('lab.metricLabel', undefined, locale)}</label>
                 <OceanSelect
                   searchable={false}
                   value={reproMetric}
-                  options={REPRO_METRIC_OPTIONS}
-                  aria-label="Replication Target Metric"
+                  options={reproMetricOptions}
+                  aria-label={t('lab.metricLabel', undefined, locale)}
                   onValueChange={v => setReproMetric(v)}
                 />
               </div>
@@ -337,16 +348,16 @@ export function ResearchLabView({ state, ctx }: ResearchLabViewProps) {
 
             <div className="ocean-row">
               <div className="ocean-field">
-                <label>Expected Value</label>
+                <label>{t('lab.expectedLabel', undefined, locale)}</label>
                 <input
                   className="ocean-input"
                   value={reproExpected}
                   onChange={e => setReproExpected(e.target.value)}
-                  placeholder="e.g. 35.0"
+                  placeholder="35.0"
                 />
               </div>
               <div className="ocean-field">
-                <label>Tolerance</label>
+                <label>{t('lab.toleranceLabel', undefined, locale)}</label>
                 <input
                   className="ocean-input"
                   value={reproTol}
@@ -369,27 +380,32 @@ export function ResearchLabView({ state, ctx }: ResearchLabViewProps) {
                   tolerance: Number(reproTol) || 3.0,
                 })}
               >
-                Verify Against Reference
+                {t('lab.verifyBtn', undefined, locale)}
               </button>
               <button
                 type="button"
                 className="ocean-btn"
                 onClick={() => void askAgent(
-                  `Audit the reproducibility of ${paperTitle.trim() || 'our target metric'} (${reproMetric}${reproExpected.trim() ? ` vs reference ${reproExpected} +/- ${reproTol}` : ''}) on ${activeName} and explain physical discrepancies.`,
+                  t('prompt.labAudit', {
+                    paper: paperTitle.trim() || reproMetric,
+                    metric: reproMetric,
+                    expectedClause: reproExpected.trim() ? ` (${reproExpected} +/- ${reproTol})` : '',
+                    file: activeName,
+                  }, locale),
                 )}
               >
-                <MessageSquare size={12} /> Audit with Agent
+                <MessageSquare size={12} /> {t('lab.auditBtn', undefined, locale)}
               </button>
             </div>
 
             {reproRes?.summary?.mode === 'replay' && (
               <MetricStrip
                 items={[
-                  { label: 'Outcome', value: reproRes.summary.passed ? 'MATCHED' : 'DEVIATION' },
-                  { label: 'Reference', value: reproRes.summary.expected },
-                  { label: 'Computed', value: reproRes.summary.actual },
-                  { label: 'Diff', value: reproRes.summary.abs_diff },
-                  { label: 'Input Files', value: reproRes.summary.input_hashes_verified ? 'Unchanged' : 'Modified' },
+                  { label: t('lab.metric.outcome', undefined, locale), value: reproRes.summary.passed ? t('lab.outcomeMatched', undefined, locale) : t('lab.outcomeDeviation', undefined, locale) },
+                  { label: t('lab.metric.reference', undefined, locale), value: reproRes.summary.expected },
+                  { label: t('lab.metric.computed', undefined, locale), value: reproRes.summary.actual },
+                  { label: t('lab.metric.diff', undefined, locale), value: reproRes.summary.abs_diff },
+                  { label: t('lab.metric.inputFiles', undefined, locale), value: reproRes.summary.input_hashes_verified ? t('lab.unchanged', undefined, locale) : t('lab.modified', undefined, locale) },
                 ]}
               />
             )}
@@ -400,22 +416,22 @@ export function ResearchLabView({ state, ctx }: ResearchLabViewProps) {
       {sub === 'code' && (
         <div className="oc-card">
           <div className="oc-card-h">
-            <span className="ocean-card-title"><Code2 size={14} /> Reproducible Analysis Scripts</span>
+            <span className="ocean-card-title"><Code2 size={14} /> {t('lab.codeTitle', undefined, locale)}</span>
             {codeRes?.code?.audit && (
               <span className={`ocean-pill ${codeRes.code.audit.syntax_valid ? 'ocean-pill-ok' : 'ocean-pill-alert'}`}>
-                <CheckCircle2 size={11} /> {codeRes.code.audit.syntax_valid ? 'Syntax & Physics Checked' : 'Check Syntax'}
+                <CheckCircle2 size={11} /> {codeRes.code.audit.syntax_valid ? t('lab.codeChecked', undefined, locale) : t('lab.codeCheckSyntax', undefined, locale)}
               </span>
             )}
           </div>
           <div className="oc-card-b">
             <div className="ocean-row-end">
               <div className="ocean-field">
-                <label>Scientific Template</label>
+                <label>{t('lab.templateLabel', undefined, locale)}</label>
                 <OceanSelect
                   searchable={false}
                   value={codeTask}
-                  options={CODE_TEMPLATE_OPTIONS}
-                  aria-label="Scientific Code Template"
+                  options={codeTemplateOptions}
+                  aria-label={t('lab.templateLabel', undefined, locale)}
                   onValueChange={v => setCodeTask(v as any)}
                 />
               </div>
@@ -438,7 +454,7 @@ export function ResearchLabView({ state, ctx }: ResearchLabViewProps) {
                   });
                 }}
               >
-                Generate Script
+                {t('lab.generateScript', undefined, locale)}
               </button>
             </div>
 
@@ -454,26 +470,30 @@ export function ResearchLabView({ state, ctx }: ResearchLabViewProps) {
                     onClick={() => {
                       const text = codeLang === 'python' ? codeRes.code.python : codeRes.code.matlab;
                       void navigator.clipboard?.writeText(text);
-                      showToast(`Copied ${codeLang.toUpperCase()} script.`);
+                      showToast(t('lab.toastCopied', { lang: codeLang.toUpperCase() }, locale));
                     }}
                   >
-                    <Copy size={12} /> Copy
+                    <Copy size={12} /> {t('lab.copy', undefined, locale)}
                   </button>
                   <button
                     type="button"
                     className="ocean-btn ocean-btn-sm"
                     onClick={() => void saveScriptToWorkspace()}
                   >
-                    <FolderDown size={12} /> Save to Workspace
+                    <FolderDown size={12} /> {t('lab.saveWorkspace', undefined, locale)}
                   </button>
                   <button
                     type="button"
                     className="ocean-btn ocean-btn-sm ocean-btn-primary"
                     onClick={() => void askAgent(
-                      `Adapt and run this ${codeLang.toUpperCase()} (${codeTask}) workflow on ${activeName}, verifying CF units and cos(lat) weighting.`,
+                      t('prompt.labRefineCode', {
+                        lang: codeLang.toUpperCase(),
+                        task: codeTask,
+                        file: activeName,
+                      }, locale),
                     )}
                   >
-                    <MessageSquare size={12} /> Refine &amp; Run with Agent
+                    <MessageSquare size={12} /> {t('lab.refineAgent', undefined, locale)}
                   </button>
                 </div>
               </>
