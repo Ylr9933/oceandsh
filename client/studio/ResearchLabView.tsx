@@ -2,6 +2,7 @@ import { FormEvent, useEffect, useState } from 'react';
 import { CheckCircle2, Code2, Copy, FlaskConical, FolderDown, MessageSquare, Play, Search, Sparkles, Terminal } from 'lucide-react';
 import { oceanApi, sendToAgent } from '../api/client';
 import { FigureStage } from '../components/FigureStage';
+import { SeagullIcon } from '../components/Icons';
 import { MetricStrip } from '../components/MetricStrip';
 import { t, useLocale } from '../i18n';
 import { executeStudioAction, patchStudio, showToast, StudioState } from '../state/studioStore';
@@ -284,7 +285,7 @@ export function ResearchLabView({ state, ctx }: ResearchLabViewProps) {
       {sub === 'oceangraph' && (
         <div className="oc-card">
           <div className="oc-card-h">
-            <span className="ocean-card-title"><span className="oc-heading-mark">{t('lab.ogTitle', undefined, locale)}</span></span>
+            <span className="ocean-card-title"><SeagullIcon size={14} /> <span className="oc-heading-mark">{t('lab.ogTitle', undefined, locale)}</span></span>
             <span className={`ocean-pill ${state.statusInfo?.health?.oceangraph_installed ? 'ocean-pill-ok' : 'ocean-pill-accent'}`}>
               {state.statusInfo?.health?.oceangraph_installed ? t('lab.ogLinked', undefined, locale) : t('lab.ogLocal', undefined, locale)}
             </span>

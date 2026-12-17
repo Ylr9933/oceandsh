@@ -1,7 +1,8 @@
 import { useEffect, useMemo, useState } from 'react';
-import { Compass, Flame, Layers, LineChart, MessageSquare, Minus, Play, Plus, Radar, ShieldCheck, Waves } from 'lucide-react';
+import { Flame, MessageSquare, Minus, Play, Plus } from 'lucide-react';
 import { sendToAgent } from '../api/client';
 import { FigureStage } from '../components/FigureStage';
+import { BuoyIcon, LighthouseIcon, NauticalCompassIcon, OceanHorizonMotif, OceanWaveIcon } from '../components/Icons';
 import { MetricStrip } from '../components/MetricStrip';
 import { formatHeaderBadge, t, useLocale } from '../i18n';
 import {
@@ -383,19 +384,19 @@ export function AnalysisPlotView({ state, ctx }: AnalysisPlotViewProps) {
       {/* 5-Lens Segmented Science Switcher */}
       <div className="ocean-segmented" role="group" aria-label={t('explore.lensesAria', undefined, locale)}>
         <button type="button" aria-pressed={sub === 'plots'} onClick={() => patchStudio({ activeSubLab: 'plots' })}>
-          <LineChart size={12} /> {t('explore.lensPlots', undefined, locale)}
+          <OceanWaveIcon size={12} /> {t('explore.lensPlots', undefined, locale)}
         </button>
         <button type="button" aria-pressed={sub === 'quality'} onClick={() => patchStudio({ activeSubLab: 'quality' })}>
-          <ShieldCheck size={12} /> {t('explore.lensQuality', undefined, locale)}
+          <LighthouseIcon size={12} /> {t('explore.lensQuality', undefined, locale)}
         </button>
         <button type="button" aria-pressed={sub === 'argo'} onClick={() => patchStudio({ activeSubLab: 'argo' })}>
-          <Waves size={12} /> {t('explore.lensArgo', undefined, locale)}
+          <BuoyIcon size={12} /> {t('explore.lensArgo', undefined, locale)}
         </button>
         <button type="button" aria-pressed={sub === 'extremes'} onClick={() => patchStudio({ activeSubLab: 'extremes' })}>
           <Flame size={12} /> {t('explore.lensExtremes', undefined, locale)}
         </button>
         <button type="button" aria-pressed={sub === 'evaluate'} onClick={() => patchStudio({ activeSubLab: 'evaluate' })}>
-          <Radar size={12} /> {t('explore.lensSkill', undefined, locale)}
+          <NauticalCompassIcon size={12} /> {t('explore.lensSkill', undefined, locale)}
         </button>
       </div>
 
@@ -420,7 +421,7 @@ export function AnalysisPlotView({ state, ctx }: AnalysisPlotViewProps) {
       {sub === 'plots' && (
         <div className="oc-card">
           <div className="oc-card-h">
-            <span className="ocean-card-title"><Layers size={14} /> <span className="oc-heading-mark">{t('explore.plotsTitle', undefined, locale)}</span></span>
+            <span className="ocean-card-title"><OceanWaveIcon size={14} /> <span className="oc-heading-mark">{t('explore.plotsTitle', undefined, locale)}</span></span>
             {state.activePath && <span className="ocean-pill ocean-pill-accent ocean-mono">{fileNameOnly(state.activePath)}</span>}
           </div>
           <div className="oc-card-b">
@@ -682,12 +683,13 @@ export function AnalysisPlotView({ state, ctx }: AnalysisPlotViewProps) {
       {sub === 'quality' && (
         <div className="oc-card">
           <div className="oc-card-h">
-            <span className="ocean-card-title"><ShieldCheck size={14} /> <span className="oc-heading-mark">{t('qc.title', undefined, locale)}</span></span>
+            <span className="ocean-card-title"><LighthouseIcon size={14} /> <span className="oc-heading-mark">{t('qc.title', undefined, locale)}</span></span>
             <span className="ocean-pill ocean-pill-ok">{t('qc.preserved', undefined, locale)}</span>
           </div>
           <div className="oc-card-b">
             {state.datasets.length === 0 ? (
               <div className="oc-empty">
+                <OceanHorizonMotif />
                 <h4>{t('qc.emptyTitle', undefined, locale)}</h4>
                 <p>{t('qc.emptyDesc', undefined, locale)}</p>
               </div>
@@ -864,7 +866,7 @@ export function AnalysisPlotView({ state, ctx }: AnalysisPlotViewProps) {
       {sub === 'argo' && (
         <div className="oc-card">
           <div className="oc-card-h">
-            <span className="ocean-card-title"><Waves size={14} /> <span className="oc-heading-mark">{t('argo.title', undefined, locale)}</span></span>
+            <span className="ocean-card-title"><BuoyIcon size={14} /> <span className="oc-heading-mark">{t('argo.title', undefined, locale)}</span></span>
             {argoDatasets.length > 0 && (
               <span className={`ocean-pill ${argoRawOnly ? 'ocean-pill-warn' : 'ocean-pill-ok'}`}>
                 {argoRawOnly ? t('argo.realtimeOnly', undefined, locale) : t('argo.adjustedReady', undefined, locale)}
@@ -874,11 +876,12 @@ export function AnalysisPlotView({ state, ctx }: AnalysisPlotViewProps) {
           <div className="oc-card-b">
             {argoDatasets.length === 0 ? (
               <div className="oc-empty">
+                <OceanHorizonMotif />
                 <h4>{t('argo.emptyTitle', undefined, locale)}</h4>
                 <p>{t('argo.emptyDesc', undefined, locale)}</p>
                 <div className="ocean-row" style={{ marginTop: 4 }}>
                   <button type="button" className="ocean-btn ocean-btn-primary" onClick={() => patchStudio({ activeTab: 'data' })}>
-                    <Compass size={12} /> {t('argo.discoverBtn', undefined, locale)}
+                    <BuoyIcon size={12} /> {t('argo.discoverBtn', undefined, locale)}
                   </button>
                   <button type="button" className="ocean-btn" disabled={Boolean(state.busyAction)} onClick={() => void loadBenchmarkFromEmpty()}>
                     <Play size={12} /> {t('argo.loadBenchSuite', undefined, locale)}
@@ -1034,6 +1037,7 @@ export function AnalysisPlotView({ state, ctx }: AnalysisPlotViewProps) {
           <div className="oc-card-b">
             {state.datasets.length === 0 ? (
               <div className="oc-empty">
+                <OceanHorizonMotif />
                 <h4>{t('ext.emptyTitle', undefined, locale)}</h4>
                 <p>{t('ext.emptyDesc', undefined, locale)}</p>
               </div>
@@ -1216,7 +1220,7 @@ export function AnalysisPlotView({ state, ctx }: AnalysisPlotViewProps) {
       {sub === 'evaluate' && (
         <div className="oc-card">
           <div className="oc-card-h">
-            <span className="ocean-card-title"><Radar size={14} /> <span className="oc-heading-mark">{t('skill.title', undefined, locale)}</span></span>
+            <span className="ocean-card-title"><NauticalCompassIcon size={14} /> <span className="oc-heading-mark">{t('skill.title', undefined, locale)}</span></span>
             {evalTargetDs && evalVars.length >= 2 && (
               <span className="ocean-pill ocean-pill-ok">{t('skill.badge', undefined, locale)}</span>
             )}
@@ -1224,6 +1228,7 @@ export function AnalysisPlotView({ state, ctx }: AnalysisPlotViewProps) {
           <div className="oc-card-b">
             {!evalTargetDs || evalVars.length < 2 ? (
               <div className="oc-empty">
+                <OceanHorizonMotif />
                 <h4>{t('skill.emptyTitle', undefined, locale)}</h4>
                 <p>{t('skill.emptyDesc', undefined, locale)}</p>
                 <div className="ocean-row" style={{ marginTop: 4 }}>

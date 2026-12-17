@@ -1,4 +1,4 @@
-import { OceanWaveIcon } from '../components/Icons';
+import { DolphinIcon } from '../components/Icons';
 import { openStudioTab } from '../api/client';
 import { t, useLocale } from '../i18n';
 
@@ -12,7 +12,7 @@ export function HeaderToggle({ ctx }: { ctx: any }) {
       aria-label={t('brand.studio', undefined, locale)}
       onClick={() => openStudioTab(ctx, { tab: 'observatory' })}
     >
-      <OceanWaveIcon size={14} />
+      <DolphinIcon size={14} />
       <span>{t('brand.studio', undefined, locale)}</span>
       <span className="ocean-dot" aria-hidden="true" />
     </button>

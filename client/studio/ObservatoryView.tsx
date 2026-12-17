@@ -1,9 +1,5 @@
 import { useMemo, useState } from 'react';
 import {
-  Activity,
-  Compass,
-  Database,
-  FileSpreadsheet,
   LineChart,
   MessageSquare,
   Play,
@@ -11,6 +7,7 @@ import {
 } from 'lucide-react';
 import { focusAgentChat } from '../api/client';
 import { BasinMap, DEFAULT_BASINS, getBasinDesc, getBasinLabel } from '../components/BasinMap';
+import { BuoyIcon, FishIcon, OceanHorizonMotif, OceanWaveIcon, SeagullIcon } from '../components/Icons';
 import { RuntimeGate } from '../components/RuntimeGate';
 import { formatHeaderBadge, t, useLocale } from '../i18n';
 import {
@@ -192,7 +189,7 @@ export function ObservatoryView({ state, ctx }: ObservatoryViewProps) {
       <div className="oc-card">
         <div className="oc-card-h">
           <span className="ocean-card-title">
-            <Activity size={14} /> <span className="oc-heading-mark">{t('atlas.mapHeader', undefined, locale)}</span>
+            <OceanWaveIcon size={14} /> <span className="oc-heading-mark">{t('atlas.mapHeader', undefined, locale)}</span>
           </span>
           <span className="ocean-pill ocean-pill-sun">{activePreset ? getBasinLabel(activePreset.id, locale) : t('atlas.customRoi', undefined, locale)}</span>
         </div>
@@ -239,7 +236,7 @@ export function ObservatoryView({ state, ctx }: ObservatoryViewProps) {
       <div className="oc-card">
         <div className="oc-card-h">
           <span className="ocean-card-title">
-            <FileSpreadsheet size={14} /> <span className="oc-heading-mark">{t('atlas.datasetsHeader', undefined, locale)}</span>
+            <FishIcon size={14} /> <span className="oc-heading-mark">{t('atlas.datasetsHeader', undefined, locale)}</span>
           </span>
           <span className="oc-card-h-sub ocean-mono" title={state.cwd || workspaceTitle}>
             {workspaceTitle}
@@ -249,6 +246,7 @@ export function ObservatoryView({ state, ctx }: ObservatoryViewProps) {
         <div className="oc-card-b">
           {state.datasets.length === 0 ? (
             <div className="oc-empty">
+              <OceanHorizonMotif />
               <h4>{t('atlas.emptyTitle', undefined, locale)}</h4>
               <p>{t('atlas.emptyDesc', undefined, locale)}</p>
               <div className="ocean-row" style={{ marginTop: 4 }}>
@@ -266,7 +264,7 @@ export function ObservatoryView({ state, ctx }: ObservatoryViewProps) {
                   disabled={!ready || Boolean(state.busyAction)}
                   onClick={() => patchStudio({ activeTab: 'data' })}
                 >
-                  <Database size={12} /> {t('atlas.acquireData', undefined, locale)}
+                  <BuoyIcon size={12} /> {t('atlas.acquireData', undefined, locale)}
                 </button>
               </div>
             </div>
@@ -299,14 +297,14 @@ export function ObservatoryView({ state, ctx }: ObservatoryViewProps) {
                     disabled={!ready || Boolean(state.busyAction)}
                     onClick={() => patchStudio({ activeTab: 'data' })}
                   >
-                    <Database size={11} /> {t('atlas.quickAcquire', undefined, locale)}
+                    <BuoyIcon size={12} /> {t('atlas.quickAcquire', undefined, locale)}
                   </button>
                   <button
                     type="button"
                     className="ocean-btn ocean-btn-sm"
                     onClick={() => patchStudio({ activeTab: 'reports', activeResearchSub: 'oceangraph' })}
                   >
-                    <Compass size={11} /> {t('atlas.quickXihe', undefined, locale)}
+                    <SeagullIcon size={12} /> {t('atlas.quickXihe', undefined, locale)}
                   </button>
                   <button
                     type="button"

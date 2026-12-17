@@ -1,6 +1,7 @@
 import { FormEvent, useEffect, useMemo, useState } from 'react';
-import { BarChart3, Compass, Download, Filter, Globe, LineChart, MessageSquare, Search, ShieldCheck } from 'lucide-react';
+import { BarChart3, Download, Filter, Globe, LineChart, MessageSquare, Search, ShieldCheck } from 'lucide-react';
 import { sendToAgent } from '../api/client';
+import { BuoyIcon, FishIcon, OceanHorizonMotif } from '../components/Icons';
 import { MetricStrip } from '../components/MetricStrip';
 import { t, useLocale } from '../i18n';
 import { executeStudioAction, patchStudio, selectActiveDataset, showToast, StudioState } from '../state/studioStore';
@@ -147,6 +148,7 @@ export function DataQcView({ state, ctx }: DataQcViewProps) {
         <>
           {state.datasets.length === 0 ? (
             <div className="oc-empty">
+              <OceanHorizonMotif />
               <h4>{t('data.emptyTitle', undefined, locale)}</h4>
               <p>{t('data.emptyDesc', undefined, locale)}</p>
               <button type="button" className="ocean-btn ocean-btn-primary" onClick={() => setSubMode('acquire')}>
@@ -204,7 +206,7 @@ export function DataQcView({ state, ctx }: DataQcViewProps) {
               {/* Visual Variable Cards with 1-Click Stats / Plot / QC */}
               <div className="oc-card">
                 <div className="oc-card-h">
-                  <span className="oc-heading-mark">{t('data.varInventoryTitle', undefined, locale)}</span>
+                  <span className="ocean-card-title"><FishIcon size={14} /> <span className="oc-heading-mark">{t('data.varInventoryTitle', undefined, locale)}</span></span>
                   <span className="ocean-pill ocean-pill-sun">{t('data.varCountLabel', { n: vars.length }, locale)}</span>
                 </div>
                 <div className="oc-card-b">
@@ -388,7 +390,7 @@ export function DataQcView({ state, ctx }: DataQcViewProps) {
           {/* Source Selector Tile Grid */}
           <div className="oc-card">
             <div className="oc-card-h">
-              <span className="ocean-card-title"><Globe size={14} /> <span className="oc-heading-mark">{t('data.sourcePickLabel', undefined, locale)}</span></span>
+              <span className="ocean-card-title"><BuoyIcon size={14} /> <span className="oc-heading-mark">{t('data.sourcePickLabel', undefined, locale)}</span></span>
               <span className="ocean-pill ocean-pill-sun ocean-mono">ROI [{state.bbox.join(', ')}]</span>
             </div>
             <div className="oc-card-b">
@@ -522,7 +524,7 @@ export function DataQcView({ state, ctx }: DataQcViewProps) {
           {acquireSource === 'argo' && (
             <div className="oc-card">
               <div className="oc-card-h">
-                <span className="ocean-card-title"><Compass size={14} /> {t('data.argoTitle', undefined, locale)}</span>
+                <span className="ocean-card-title"><BuoyIcon size={14} /> {t('data.argoTitle', undefined, locale)}</span>
                 <button
                   type="button"
                   className="ocean-btn ocean-btn-primary ocean-btn-sm"

@@ -3,7 +3,7 @@ import { HeaderToggle } from './chat/HeaderToggle';
 import { HeroStarter } from './chat/HeroStarter';
 import { OceanToolCard } from './chat/OceanToolCard';
 import { SessionOceanSection } from './chat/SessionOceanSection';
-import { OceanWaveIcon } from './components/Icons';
+import { DolphinIcon } from './components/Icons';
 import { getLocale, t, useLocale } from './i18n';
 import { OceanStudio } from './studio/OceanStudio';
 import oceanCss from 'oceandsh:styles';
@@ -42,7 +42,7 @@ function StudioTabTitle({ useTabInfo }: any) {
   const title = !rawTitle || rawTitle === 'Ocean' ? t('brand.tab', undefined, locale) : rawTitle;
   return (
     <span style={{ display: 'inline-flex', alignItems: 'center', gap: 5 }}>
-      <OceanWaveIcon size={13} />
+      <DolphinIcon size={13} />
       <span>{title}</span>
     </span>
   );
@@ -96,7 +96,7 @@ export function apply(ctx: any) {
         order: 12,
         title: () => t('brand.studio', undefined, getLocale()),
         description: () => t('entry.guideDesc', undefined, getLocale()),
-        icon: OceanWaveIcon,
+        icon: DolphinIcon,
       }],
     }));
 
