@@ -227,6 +227,73 @@ def detect_extremes(params: dict[str, Any], cwd: str | Path | None = None) -> di
                 "min_observed": round(float(np.nanmin(vals)), 3),
                 "events": events[:20],
             }
+        elif mode in {"sst_anomaly", "anomaly"}:
+            threshold_sigma = float(params.get("threshold_sigma") or params.get("threshold") or 1.5)
+            finite_vals = vals[np.isfinite(vals)]
+            if finite_vals.size == 0:
+                raise ValueError(f"Variable '{var_name}' contains no finite values.")
+            span_days = (dates.max() - dates.min()).days if len(dates) else 0
+            if span_days >= 365:
+                clim, _thresh, span_years, w = _hobday_climatology(
+                    dates, vals, params.get("baseline_start"), params.get("baseline_end"), 90.0
+                )
+                warnings.extend(w)
+            else:
+                clim = np.full_like(vals, float(np.nanmean(finite_vals)))
+                span_years = round(span_days / 365.25, 2)
+                warnings.append("Baseline shorter than 1 year; computing anomaly relative to record mean.")
+
+            anom = vals - clim
+            finite_anom = anom[np.isfinite(anom)]
+            std_anom = float(np.std(finite_anom)) if finite_anom.size else 0.0
+            if std_anom <= 1e-9:
+                std_anom = 1e-6
+            z_score = anom / std_anom
+            thresh = np.full_like(anom, threshold_sigma * std_anom)
+
+            warm_runs = _extract_contiguous_runs((z_score >= threshold_sigma) & np.isfinite(anom), max(1, min_duration if "min_duration" in params else 3), max_gap)
+            cold_runs = _extract_contiguous_runs((z_score <= -threshold_sigma) & np.isfinite(anom), max(1, min_duration if "min_duration" in params else 3), max_gap)
+            events = []
+            for polarity, polarity_runs in (("warm", warm_runs), ("cold", cold_runs)):
+                for s_idx, e_idx in polarity_runs:
+                    seg_a = anom[s_idx : e_idx + 1]
+                    seg_z = z_score[s_idx : e_idx + 1]
+                    peak_rel = int(np.nanargmax(seg_a) if polarity == "warm" else np.nanargmin(seg_a))
+                    peak_a = float(seg_a[peak_rel])
+                    peak_z = float(seg_z[peak_rel])
+                    sev = (
+                        f"Strong {'Warm' if polarity == 'warm' else 'Cold'} ({peak_z:+.2f}σ)"
+                        if abs(peak_z) >= threshold_sigma + 1.0
+                        else f"Moderate {'Warm' if polarity == 'warm' else 'Cold'} ({peak_z:+.2f}σ)"
+                    )
+                    events.append({
+                        "start": dates[s_idx].strftime("%Y-%m-%d"),
+                        "end": dates[e_idx].strftime("%Y-%m-%d"),
+                        "duration_days": int(e_idx - s_idx + 1),
+                        "polarity": polarity,
+                        "peak_anomaly_c": round(peak_a, 3),
+                        "peak_z": round(peak_z, 2),
+                        "severity": sev,
+                    })
+            events.sort(key=lambda e: e["start"], reverse=True)
+            vals = anom
+            summary = {
+                "mode": "sst_anomaly",
+                "variable": var_name,
+                "units": units_attr,
+                "baseline_years": round(span_years, 2),
+                "threshold_sigma": threshold_sigma,
+                "sigma_c": round(std_anom, 3),
+                "event_count": len(events),
+                "warm_event_count": len(warm_runs),
+                "cold_event_count": len(cold_runs),
+                "total_event_days": sum(e["duration_days"] for e in events),
+                "mean_anomaly_c": round(float(np.mean(finite_anom)), 3) if finite_anom.size else 0.0,
+                "max_intensity_c": round(max((abs(e["peak_anomaly_c"]) for e in events), default=float(np.max(np.abs(finite_anom)))), 3),
+                "max_warm_anomaly_c": round(float(np.max(finite_anom)), 3) if finite_anom.size else 0.0,
+                "max_cold_anomaly_c": round(float(np.min(finite_anom)), 3) if finite_anom.size else 0.0,
+                "events": events[:20],
+            }
         else:
             # Fixed threshold or anomaly index
             thresh_val = float(params.get("threshold") or (float(np.nanmean(vals)) + 1.0))

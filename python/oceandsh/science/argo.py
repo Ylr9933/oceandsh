@@ -151,6 +151,7 @@ def compute_argo_profile(params: dict[str, Any], cwd: str | Path | None = None) 
 
         summary = {
             "profile_index": profile_index,
+            "profile_count": int(p_all.shape[0]) if p_all.ndim == 2 else 1,
             "lat": round(lat, 4),
             "lon": round(lon, 4),
             "station": {"lat": round(lat, 4), "lon": round(lon, 4), "label": f"Argo ({lat:.2f}, {lon:.2f})"},

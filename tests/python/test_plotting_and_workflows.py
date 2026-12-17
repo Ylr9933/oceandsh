@@ -34,6 +34,16 @@ def test_all_publication_figures(tmp_path: Path):
     e_fig = dispatch_action("events", {"path": files["extremes_series"], "mode": "mhw", "variable": "sst", "plot": True}, cwd=tmp_path)
     assert Path(e_fig["artifacts"]["figure_png"]).stat().st_size > 5000
 
+    # 4b. Diverging SST anomaly episodes (warm & cold Z-score departures)
+    anom_fig = dispatch_action(
+        "events",
+        {"path": files["extremes_series"], "mode": "sst_anomaly", "variable": "sst", "threshold_sigma": 1.2, "plot": True},
+        cwd=tmp_path,
+    )
+    assert anom_fig["summary"]["mode"] == "sst_anomaly"
+    assert anom_fig["summary"]["warm_event_count"] >= 1
+    assert Path(anom_fig["artifacts"]["figure_png"]).stat().st_size > 5000
+
     # 5. Polar Taylor diagram
     t_fig = dispatch_action(
         "evaluate",
@@ -47,18 +57,43 @@ def test_codegen_reproduction_and_report(tmp_path: Path):
     sample = dispatch_action("sample", {}, cwd=tmp_path)
     files = sample["summary"]["files"]
 
-    # Codegen Python + MATLAB
+    # Codegen Python + MATLAB + live run/debug execution
     code = dispatch_action("code", {"task": "argo_mld_ts", "path": files["argo_profile"]}, cwd=tmp_path)
     assert code["code"]["audit"]["syntax_valid"] is True
     assert "gsw.SA_from_SP" in code["code"]["python"]
     assert "gsw_SA_from_SP" in code["code"]["matlab"]
 
-    # Reproduction plan + replay
-    plan = dispatch_action("reproduce", {"mode": "plan", "paper": "SCS Argo MLD Benchmark", "metric": "mld_m"}, cwd=tmp_path)
-    assert plan["summary"]["open_question_count"] >= 1
+    run_ok = dispatch_action("run_code", {"code": code["code"]["python"], "task": "argo_mld_ts"}, cwd=tmp_path)
+    assert run_ok["summary"]["passed"] is True
+    assert "MLD:" in run_ok["execution"]["stdout"]
+
+    run_err = dispatch_action("run_code", {"code": "import xarray as xr\nds = xr.open_dataset('missing.nc')\nprint(ds['bad_var'])", "task": "debug_test"}, cwd=tmp_path)
+    assert run_err["summary"]["passed"] is False
+    assert run_err["execution"]["diagnostics"]["error_type"] in {"FileNotFoundError", "KeyError"}
+    assert len(run_err["execution"]["diagnostics"]["fix_hints"]) >= 1
+
+    # Reproduction plan (with runnable script) + live execute + replay
+    plan = dispatch_action("reproduce", {"mode": "plan", "paper": "SCS Argo MLD Benchmark", "dataset": files["argo_profile"], "metric": "mld_m"}, cwd=tmp_path)
+    assert Path(plan["artifacts"]["experiment_script"]).is_file()
+    assert "def " in plan["script_python"] or "xr.open_dataset" in plan["script_python"]
 
     argo_run = dispatch_action("argo", {"path": files["argo_profile"], "plot": True}, cwd=tmp_path)
     expected_mld = argo_run["summary"]["mld_m"]
+    exec_res = dispatch_action(
+        "reproduce",
+        {
+            "mode": "execute",
+            "paper": "SCS Argo MLD Benchmark",
+            "dataset": files["argo_profile"],
+            "metric": "mld_m",
+            "expected": expected_mld,
+            "tolerance": 0.5,
+        },
+        cwd=tmp_path,
+    )
+    assert exec_res["summary"]["passed"] is True
+    assert len(exec_res["steps"]) >= 4
+    assert Path(exec_res["artifacts"]["experiment_script"]).is_file()
     replay_ok = dispatch_action(
         "reproduce",
         {
@@ -73,7 +108,7 @@ def test_codegen_reproduction_and_report(tmp_path: Path):
     assert replay_ok["summary"]["passed"] is True
     assert replay_ok["summary"]["input_hashes_verified"] is True
 
-    # Report dossier
+    # Report dossier with data + figures + code evidence
     rep = dispatch_action(
         "report",
         {
@@ -85,10 +120,15 @@ def test_codegen_reproduction_and_report(tmp_path: Path):
     )
     assert rep["summary"]["all_verified"] is True
     assert rep["summary"]["figure_count"] >= 1
+    assert rep["summary"]["code_evidence_count"] >= 1
     assert Path(rep["artifacts"]["report_md"]).is_file()
+    md_text = Path(rep["artifacts"]["report_md"]).read_text(encoding="utf-8")
+    assert "Reproducible Code Evidence" in md_text
+    assert "```python" in md_text
     html_text = Path(rep["artifacts"]["report_html"]).read_text(encoding="utf-8")
     assert "data:image/png;base64," in html_text
     assert "SCS Warm Pool Study" in html_text
+    assert "Reproducible Code Evidence" in html_text
 
 
 def test_oceangraph_bridge_local_and_xihe(tmp_path: Path):

@@ -1,5 +1,5 @@
 import { useState } from 'react';
-import { BarChart3, CheckCircle2, ExternalLink, FileText, MessageSquare, Pin } from 'lucide-react';
+import { BarChart3, CheckCircle2, Code2, ExternalLink, FileText, MessageSquare, Pin } from 'lucide-react';
 import { sendToAgent } from '../api/client';
 import { t, useLocale } from '../i18n';
 import { executeStudioAction, showToast, StudioState, togglePinRun } from '../state/studioStore';
@@ -10,9 +10,10 @@ export function ReportsView({ state, ctx }: { state: StudioState; ctx: any }) {
   const [title, setTitle] = useState('');
   const [notes, setNotes] = useState('');
 
-  // Show only genuine scientific findings & figures (exclude setup, scripts, and compiled reports)
-  const scientificRuns = state.runs.filter(r => r.action !== 'report' && r.action !== 'code' && r.action !== 'sample');
+  const scientificRuns = state.runs.filter(r => r.action !== 'report' && r.action !== 'sample');
   const pinnedRuns = scientificRuns.filter(r => state.pinnedRunIds.includes(r.runId));
+  const codeRunsCount = scientificRuns.filter(r => r.action === 'code' || r.action === 'run_code' || r.action === 'reproduce').length;
+  const figRunsCount = scientificRuns.filter(r => r.artifactUrls?.figure_png || r.artifactUrls?.ts_figure_png).length;
   const reportRes = state.lastResults.report;
   const effectiveTitle = title.trim() || t('reports.briefPlaceholder', undefined, locale);
 
@@ -48,10 +49,17 @@ export function ReportsView({ state, ctx }: { state: StudioState; ctx: any }) {
     <div style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>
       <div className="oc-card">
         <div className="oc-card-h">
-          <span className="ocean-card-title"><FileText size={14} /> {t('reports.title', undefined, locale)}</span>
-          <span className="ocean-pill ocean-pill-accent">{t('reports.pinnedCount', { n: pinnedRuns.length }, locale)}</span>
+          <span className="ocean-card-title"><FileText size={14} /> <span className="oc-heading-mark">{t('reports.title', undefined, locale)}</span></span>
+          <span className="ocean-pill ocean-pill-sun">
+            {pinnedRuns.length > 0
+              ? t('reports.pinnedCount', { n: pinnedRuns.length }, locale)
+              : t('reports.autoPinned', { n: Math.min(6, scientificRuns.length) }, locale)}
+          </span>
         </div>
         <div className="oc-card-b">
+          <div className="ocean-pill ocean-pill-accent" style={{ alignSelf: 'flex-start' }}>
+            <Code2 size={12} /> {t('reports.evidenceSummary', { data: scientificRuns.length, figs: figRunsCount, code: codeRunsCount }, locale)}
+          </div>
           <div className="ocean-field">
             <label>{t('reports.briefTitle', undefined, locale)}</label>
             <input
@@ -65,7 +73,7 @@ export function ReportsView({ state, ctx }: { state: StudioState; ctx: any }) {
             <label>{t('reports.notesLabel', undefined, locale)}</label>
             <textarea
               className="ocean-input"
-              style={{ height: 68, padding: '7px 9px', resize: 'vertical', lineHeight: 1.45 }}
+              style={{ height: 64, padding: '8px 12px', borderRadius: 14, resize: 'vertical', lineHeight: 1.45 }}
               value={notes}
               onChange={e => setNotes(e.target.value)}
               placeholder={t('reports.notesPlaceholder', undefined, locale)}
@@ -93,12 +101,19 @@ export function ReportsView({ state, ctx }: { state: StudioState; ctx: any }) {
       </div>
 
       {reportRes?.artifact_urls?.report_html && (
-        <div className="oc-card" style={{ borderColor: 'var(--oc-teal)' }}>
+        <div className="oc-card">
           <div className="oc-card-h">
             <span className="ocean-card-title">{t('reports.readyTitle', undefined, locale)}</span>
-            <span className={`ocean-pill ${reportRes.summary?.all_verified ? 'ocean-pill-ok' : 'ocean-pill-warn'}`}>
-              <CheckCircle2 size={11} /> {reportRes.summary?.all_verified ? t('reports.verified', undefined, locale) : t('reports.checkCaveats', undefined, locale)}
-            </span>
+            <div className="ocean-row" style={{ gap: 6 }}>
+              {reportRes.summary?.code_evidence_count > 0 && (
+                <span className="ocean-pill ocean-pill-lilac">
+                  <Code2 size={11} /> {t('reports.codeEvidenceReady', { n: reportRes.summary.code_evidence_count }, locale)}
+                </span>
+              )}
+              <span className={`ocean-pill ${reportRes.summary?.all_verified ? 'ocean-pill-ok' : 'ocean-pill-warn'}`}>
+                <CheckCircle2 size={11} /> {reportRes.summary?.all_verified ? t('reports.verified', undefined, locale) : t('reports.checkCaveats', undefined, locale)}
+              </span>
+            </div>
           </div>
           <div className="oc-card-b">
             <div className="ocean-muted">
@@ -120,8 +135,8 @@ export function ReportsView({ state, ctx }: { state: StudioState; ctx: any }) {
 
       <div className="oc-card">
         <div className="oc-card-h">
-          <span className="ocean-card-title">{t('reports.findingsTitle', undefined, locale)}</span>
-          <span className="oc-card-h-sub ocean-mono">{t('reports.recordedCount', { n: scientificRuns.length }, locale)}</span>
+          <span className="ocean-card-title"><span className="oc-heading-mark">{t('reports.findingsTitle', undefined, locale)}</span></span>
+          <span className="ocean-pill ocean-pill-accent ocean-mono">{t('reports.recordedCount', { n: scientificRuns.length }, locale)}</span>
         </div>
         <div className="oc-card-b">
           {scientificRuns.length === 0 ? (
@@ -137,28 +152,19 @@ export function ReportsView({ state, ctx }: { state: StudioState; ctx: any }) {
                 return (
                   <div
                     key={run.runId}
-                    style={{
-                      display: 'flex',
-                      alignItems: 'center',
-                      justifyContent: 'space-between',
-                      gap: 8,
-                      padding: '7px 9px',
-                      borderRadius: 6,
-                      borderBottom: '1px solid var(--oc-border)',
-                      background: pinned ? 'var(--oc-selected)' : 'transparent',
-                      borderLeft: pinned ? '2.5px solid var(--oc-accent)' : '2.5px solid transparent',
-                    }}
+                    className={`oc-ds-card ${pinned ? 'is-on' : ''}`}
+                    style={{ flexDirection: 'row', alignItems: 'center', padding: '8px 10px' }}
                   >
                     <div style={{ display: 'flex', alignItems: 'center', gap: 8, minWidth: 0 }}>
                       {thumb ? (
-                        <img src={thumb} alt="" style={{ width: 42, height: 30, objectFit: 'cover', borderRadius: 4, border: '1px solid var(--oc-border)', flexShrink: 0 }} />
+                        <img src={thumb} alt="" style={{ width: 44, height: 32, objectFit: 'cover', borderRadius: 6, border: '1.2px solid var(--oc-border)', flexShrink: 0 }} />
                       ) : (
                         <span
                           style={{
-                            width: 42,
-                            height: 30,
-                            borderRadius: 4,
-                            border: '1px solid var(--oc-border)',
+                            width: 44,
+                            height: 32,
+                            borderRadius: 6,
+                            border: '1.2px solid var(--oc-border-soft)',
                             background: 'var(--oc-surface)',
                             color: 'var(--oc-ink-3)',
                             display: 'inline-flex',
@@ -168,16 +174,16 @@ export function ReportsView({ state, ctx }: { state: StudioState; ctx: any }) {
                           }}
                           aria-hidden="true"
                         >
-                          <BarChart3 size={14} />
+                          {run.action === 'code' || run.action === 'run_code' ? <Code2 size={14} /> : <BarChart3 size={14} />}
                         </span>
                       )}
                       <div style={{ minWidth: 0 }}>
-                        <div style={{ fontWeight: 600, fontSize: 12, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
+                        <div style={{ fontWeight: 700, fontSize: 12, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
                           {locale === 'zh'
                             ? formatToolTitle(`ocean_${run.action}`, run.action, run.summary, locale)
                             : (run.humanTitle || run.action.toUpperCase())}
                         </div>
-                        <div className="ocean-muted ocean-mono" style={{ fontSize: 11, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
+                        <div className="ocean-muted ocean-mono" style={{ fontSize: 10.5, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
                           {run.createdAt ? run.createdAt.slice(0, 19).replace('T', ' ') + ' UTC' : ''}
                         </div>
                       </div>

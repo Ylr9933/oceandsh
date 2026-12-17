@@ -10,6 +10,7 @@ from pathlib import Path
 from typing import Any
 
 from ..core.provenance import create_run_dir, verify_manifest, write_manifest
+from .codegen import render_code_pair
 
 
 def _oceandsh_version() -> str:
@@ -33,11 +34,23 @@ def build_report(params: dict[str, Any], cwd: str | Path | None = None) -> dict[
     title = str(params.get("title") or "Oceanographic Analysis & Evidence Dossier").strip()
     notes = str(params.get("notes") or "").strip()
     citations = params.get("citations") or []
+    explicit_snippets = params.get("code_snippets") or []
 
     run_dir = create_run_dir(cwd=cwd)
     verified_entries: list[dict[str, Any]] = []
     warnings: list[str] = []
     all_verified = True
+    code_evidence: list[dict[str, str]] = []
+    primary_input_path = ""
+    primary_action = "plot_sst"
+
+    for s in explicit_snippets:
+        if isinstance(s, dict) and str(s.get("code") or "").strip():
+            code_evidence.append({
+                "title": str(s.get("title") or "Attached Analysis Script"),
+                "language": str(s.get("language") or "python"),
+                "code": str(s.get("code")).strip(),
+            })
 
     for mp in manifest_paths:
         res = verify_manifest(mp)
@@ -45,6 +58,34 @@ def build_report(params: dict[str, Any], cwd: str | Path | None = None) -> dict[
             all_verified = False
             warnings.append(f"Artifact integrity check failed for manifest {mp.name}.")
         verified_entries.append(res)
+        m = res["manifest"]
+        if not primary_input_path and m.get("inputs"):
+            primary_input_path = str(m["inputs"][0].get("path") or "")
+        act = str(m.get("action") or "")
+        if act == "argo":
+            primary_action = "argo_mld_ts"
+        elif act == "events":
+            primary_action = "mhw_hobday"
+        elif act == "evaluate":
+            primary_action = "forecast_eval"
+        elif act == "plot" and (m.get("params") or {}).get("kind") == "currents":
+            primary_action = "plot_currents"
+        for out in m.get("outputs", []):
+            op = Path(str(out.get("path") or ""))
+            if op.suffix.lower() in {".py", ".m"} and op.is_file():
+                code_evidence.append({
+                    "title": op.name,
+                    "language": "python" if op.suffix.lower() == ".py" else "matlab",
+                    "code": op.read_text(encoding="utf-8", errors="replace").strip(),
+                })
+
+    if not code_evidence:
+        synth = render_code_pair({"task": primary_action, "path": primary_input_path or "ocean_dataset.nc"}, cwd=cwd)
+        code_evidence.append({
+            "title": f"Reproducible {primary_action} Workflow (Python)",
+            "language": "python",
+            "code": synth["python"].strip(),
+        })
 
     md_lines = [
         f"# {title}",
@@ -118,6 +159,22 @@ def build_report(params: dict[str, Any], cwd: str | Path | None = None) -> dict[
             cit_items.append(f"<li><strong>{html.escape(str(c_title))}</strong> <small>{html.escape(c_meta)}</small></li>")
         html_sections.append(f"<section class='card'><h2>OceanGraph Literature Citations</h2><ul>{''.join(cit_items)}</ul></section>")
 
+    if code_evidence:
+        md_lines.extend(["", "## Reproducible Code Evidence", ""])
+        code_cards_html: list[str] = []
+        for idx_c, ce in enumerate(code_evidence, 1):
+            lang = ce["language"]
+            md_lines.extend([f"### {idx_c}. {ce['title']}", "", f"```{lang}", ce["code"], "```", ""])
+            code_cards_html.append(
+                f"<div class='code-block'><div class='code-head'><span>{html.escape(ce['title'])}</span>"
+                f"<span class='badge'>{html.escape(lang.upper())}</span></div>"
+                f"<pre><code>{html.escape(ce['code'])}</code></pre></div>"
+            )
+        html_sections.append(
+            f"<section class='card'><h2>Reproducible Code Evidence <span>{len(code_evidence)} script(s)</span></h2>"
+            f"{''.join(code_cards_html)}</section>"
+        )
+
     md_path = run_dir / "report.md"
     md_path.write_text("\n".join(md_lines) + "\n", encoding="utf-8")
 
@@ -127,29 +184,33 @@ def build_report(params: dict[str, Any], cwd: str | Path | None = None) -> dict[
 <meta charset="utf-8"/>
 <title>{html.escape(title)}</title>
 <style>
-  body {{ font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif; color: #0F172A; background: #F8FAFC; margin: 0; padding: 32px; line-height: 1.55; }}
+  body {{ font-family: "Avenir Next Rounded", "Nunito", "PingFang SC", "Microsoft YaHei UI", -apple-system, sans-serif; color: #14284b; background-color: #fff9ee; background-image: radial-gradient(rgba(20, 40, 75, 0.1) 1.3px, transparent 1.3px); background-size: 24px 24px; margin: 0; padding: 32px; line-height: 1.58; }}
   .wrap {{ max-width: 980px; margin: 0 auto; }}
-  header {{ border-bottom: 2px solid #0B4F6C; padding-bottom: 16px; margin-bottom: 24px; }}
-  h1 {{ margin: 0 0 6px; font-size: 24px; color: #0B4F6C; }}
-  .meta {{ font-size: 13px; color: #475569; }}
-  .card {{ background: #FFFFFF; border: 1px solid #E2E8F0; border-radius: 12px; padding: 20px; margin-bottom: 20px; }}
+  header {{ background: #ffffff; border: 2px solid #14284b; border-radius: 18px; box-shadow: 4px 4px 0 #14284b; padding: 20px 24px; margin-bottom: 22px; }}
+  h1 {{ margin: 0 0 8px; font-size: 24px; color: #14284b; }}
+  .meta {{ font-size: 13px; color: #4f6282; }}
+  .card {{ background: #FFFFFF; border: 2px solid #14284b; border-radius: 16px; box-shadow: 3px 3px 0 #14284b; padding: 20px; margin-bottom: 20px; }}
   .card h2 {{ margin: 0 0 12px; font-size: 17px; display: flex; justify-content: space-between; align-items: center; }}
-  .card h2 span {{ font-size: 12px; font-family: monospace; color: #64748B; font-weight: normal; }}
+  .card h2 span {{ font-size: 12px; font-family: monospace; color: #4f6282; font-weight: normal; background: #dcebff; padding: 2px 8px; border-radius: 999px; border: 1.2px solid #14284b; }}
   table {{ width: 100%; border-collapse: collapse; font-size: 13px; margin-bottom: 14px; }}
-  td {{ border-bottom: 1px solid #F1F5F9; padding: 6px 8px; vertical-align: top; }}
-  td:first-child {{ width: 32%; color: #475569; }}
+  td {{ border-bottom: 1px solid #d9e2f1; padding: 6px 8px; vertical-align: top; }}
+  td:first-child {{ width: 32%; color: #4f6282; font-weight: 600; }}
   figure {{ margin: 14px 0 0; }}
-  figure img {{ max-width: 100%; border-radius: 8px; border: 1px solid #E2E8F0; }}
-  figcaption {{ font-size: 12px; color: #64748B; margin-top: 4px; }}
-  .caveats {{ margin-top: 12px; padding: 10px 12px; background: #FFFBEB; border-left: 3px solid #D97706; font-size: 13px; color: #92400E; }}
+  figure img {{ max-width: 100%; border-radius: 10px; border: 1.5px solid #14284b; }}
+  figcaption {{ font-size: 12px; color: #4f6282; margin-top: 4px; }}
+  .caveats {{ margin-top: 12px; padding: 10px 12px; background: #ffe3d6; border: 1.5px solid #14284b; border-radius: 10px; font-size: 13px; color: #14284b; }}
   .caveats p {{ margin: 2px 0; }}
+  .code-block {{ border: 1.5px solid #14284b; border-radius: 12px; overflow: hidden; margin-top: 10px; }}
+  .code-head {{ display: flex; justify-content: space-between; align-items: center; padding: 6px 12px; background: #dcebff; border-bottom: 1.5px solid #14284b; font-size: 12px; font-weight: 700; }}
+  .badge {{ background: #ffc94d; border: 1px solid #14284b; border-radius: 999px; padding: 1px 8px; font-size: 11px; font-family: monospace; }}
+  pre {{ margin: 0; padding: 12px 14px; background: #0f172a; color: #e2e8f0; overflow-x: auto; font-size: 12px; line-height: 1.5; }}
 </style>
 </head>
 <body>
 <div class="wrap">
   <header>
     <h1>{html.escape(title)}</h1>
-    <div class="meta">Compiled by OceanDSH v{html.escape(_oceandsh_version())} | Analyses: {len(verified_entries)} | Figures: {figure_count} | Integrity: {'Verified' if all_verified else 'Check caveats'}</div>
+    <div class="meta">Compiled by OceanDSH v{html.escape(_oceandsh_version())} | Analyses: {len(verified_entries)} | Figures: {figure_count} | Code Evidence: {len(code_evidence)} | Integrity: {'Verified' if all_verified else 'Check caveats'}</div>
     {f'<p>{html.escape(notes)}</p>' if notes else ''}
   </header>
   {''.join(html_sections)}
@@ -164,6 +225,7 @@ def build_report(params: dict[str, Any], cwd: str | Path | None = None) -> dict[
         "title": title,
         "manifest_count": len(verified_entries),
         "figure_count": figure_count,
+        "code_evidence_count": len(code_evidence),
         "all_verified": all_verified,
         "report_md": str(md_path.resolve()),
         "report_html": str(html_path.resolve()),

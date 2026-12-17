@@ -136,14 +136,15 @@ export const TOOL_SPECS = {
     required: ['path'],
   },
   events: {
-    description: 'Detect Hobday (2016/2018) Marine Heatwaves / Cold Spells (Category I-IV), Hypoxia dissolved-oxygen episodes, or threshold exceedance events.',
+    description: 'Detect Hobday (2016/2018) Marine Heatwaves / Cold Spells (Category I-IV), Hypoxia dissolved-oxygen episodes, standardized SST anomalies (sst_anomaly), or threshold exceedance events.',
     properties: {
       path: str,
       variable: str,
-      mode: { type: 'string', enum: ['mhw', 'mcs', 'hypoxia', 'threshold'], default: 'mhw' },
+      mode: { type: 'string', enum: ['mhw', 'mcs', 'hypoxia', 'sst_anomaly', 'threshold'], default: 'mhw' },
       baseline_start: str,
       baseline_end: str,
       percentile: num,
+      threshold_sigma: num,
       threshold: num,
       direction: { type: 'string', enum: ['below', 'above'] },
       min_duration: int,
@@ -181,12 +182,23 @@ export const TOOL_SPECS = {
     },
     required: ['task'],
   },
-  reproduce: {
-    description: 'Either structure a published paper method into an explicit JSON run plan (confirmed vs inferred vs open specs) or replay a saved manifest with SHA-256 verification and tolerance check.',
+  run_code: {
+    description: 'Execute Python ocean analysis code inside the scientific environment, capture stdout/stderr and PNG outputs, and return structured diagnostics for debugging.',
     properties: {
-      mode: { type: 'string', enum: ['plan', 'replay'] },
+      code: str,
+      task: str,
+      timeout_s: int,
+    },
+    required: ['code'],
+  },
+  reproduce: {
+    description: 'Structure a published paper method into a runnable pipeline script (plan), execute the multi-step scientific pipeline end-to-end (execute), or replay a saved manifest with SHA-256 verification (replay).',
+    properties: {
+      mode: { type: 'string', enum: ['plan', 'execute', 'replay'] },
       paper: str,
       dataset: str,
+      path: str,
+      variable: str,
       bbox: bboxProp,
       period: str,
       variables: strArr,
@@ -198,12 +210,13 @@ export const TOOL_SPECS = {
     required: [],
   },
   report: {
-    description: 'Compile a Markdown + self-contained HTML scientific research dossier from selected findings, figures, and citations with embedded reproducibility metadata.',
+    description: 'Compile a Markdown + self-contained HTML scientific research dossier from selected findings, figures, citations, and reproducible code evidence.',
     properties: {
       manifests: strArr,
       title: str,
       notes: str,
       citations: { type: 'array', items: { type: 'object', additionalProperties: true } },
+      code_snippets: { type: 'array', items: { type: 'object', additionalProperties: true } },
     },
     required: ['manifests'],
   },

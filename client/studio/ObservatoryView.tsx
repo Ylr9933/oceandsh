@@ -46,6 +46,13 @@ function bestLensForDataset(ds: WorkspaceDataset): 'plots' | 'argo' | 'evaluate'
   return 'plots';
 }
 
+function kindPillClass(kind?: string): string {
+  if (kind === 'argo') return 'ocean-pill-ok';
+  if (kind === 'hindcast') return 'ocean-pill-lilac';
+  if (kind === 'timeseries' || kind === 'tabular') return 'ocean-pill-sun';
+  return 'ocean-pill-accent';
+}
+
 export function ObservatoryView({ state, ctx }: ObservatoryViewProps) {
   const locale = useLocale();
   const [filter, setFilter] = useState<DatasetFilter>('all');
@@ -103,10 +110,14 @@ export function ObservatoryView({ state, ctx }: ObservatoryViewProps) {
     }
   }
 
-  async function openBestExplore(ds: WorkspaceDataset) {
+  async function openBestExplore(ds: WorkspaceDataset, varName?: string) {
     await selectActiveDataset(ds.path);
     const subLab = bestLensForDataset(ds);
-    patchStudio({ activeTab: 'analysis', activeSubLab: subLab });
+    patchStudio({
+      activeTab: 'analysis',
+      activeSubLab: subLab,
+      ...(varName ? { activeVariable: varName } : {}),
+    });
   }
 
   async function focusWithDataset(path?: string) {
@@ -140,10 +151,10 @@ export function ObservatoryView({ state, ctx }: ObservatoryViewProps) {
         <RuntimeGate statusInfo={state.statusInfo} onReady={() => void refreshStatusAndCatalog()} />
       )}
 
-      {/* Live Agent Context Strip */}
+      {/* Live Agent Context Pill Strip */}
       <div className="oc-context-bar">
         <div className="oc-context-main">
-          <span className="ocean-muted" style={{ fontSize: 11.5, fontWeight: 600, whiteSpace: 'nowrap' }}>{t('atlas.contextLabel', undefined, locale)}</span>
+          <span className="ocean-muted" style={{ fontSize: 11.5, fontWeight: 700, whiteSpace: 'nowrap' }}>{t('atlas.contextLabel', undefined, locale)}</span>
           <div className="oc-params">
             <span className="oc-param">
               <i>roi</i>[{state.bbox.join(',')}]
@@ -181,9 +192,9 @@ export function ObservatoryView({ state, ctx }: ObservatoryViewProps) {
       <div className="oc-card">
         <div className="oc-card-h">
           <span className="ocean-card-title">
-            <Activity size={14} /> {t('atlas.mapHeader', undefined, locale)}
+            <Activity size={14} /> <span className="oc-heading-mark">{t('atlas.mapHeader', undefined, locale)}</span>
           </span>
-          <span className="oc-card-h-sub">{activePreset ? getBasinLabel(activePreset.id, locale) : t('atlas.customRoi', undefined, locale)}</span>
+          <span className="ocean-pill ocean-pill-sun">{activePreset ? getBasinLabel(activePreset.id, locale) : t('atlas.customRoi', undefined, locale)}</span>
         </div>
         <div className="oc-card-b">
           <BasinMap
@@ -224,11 +235,11 @@ export function ObservatoryView({ state, ctx }: ObservatoryViewProps) {
         </div>
       </div>
 
-      {/* Orbit Hairline Workspace Datasets Table */}
+      {/* dshopen.org-Inspired Visual Dataset Cards */}
       <div className="oc-card">
         <div className="oc-card-h">
           <span className="ocean-card-title">
-            <FileSpreadsheet size={14} /> {t('atlas.datasetsHeader', undefined, locale)}
+            <FileSpreadsheet size={14} /> <span className="oc-heading-mark">{t('atlas.datasetsHeader', undefined, locale)}</span>
           </span>
           <span className="oc-card-h-sub ocean-mono" title={state.cwd || workspaceTitle}>
             {workspaceTitle}
@@ -239,9 +250,7 @@ export function ObservatoryView({ state, ctx }: ObservatoryViewProps) {
           {state.datasets.length === 0 ? (
             <div className="oc-empty">
               <h4>{t('atlas.emptyTitle', undefined, locale)}</h4>
-              <p>
-                {t('atlas.emptyDesc', undefined, locale)}
-              </p>
+              <p>{t('atlas.emptyDesc', undefined, locale)}</p>
               <div className="ocean-row" style={{ marginTop: 4 }}>
                 <button
                   type="button"
@@ -283,111 +292,107 @@ export function ObservatoryView({ state, ctx }: ObservatoryViewProps) {
                     </button>
                   ))}
                 </div>
-                <div className="ocean-row" style={{ gap: 6 }}>
+                <div className="ocean-row" style={{ gap: 5 }}>
                   <button
                     type="button"
-                    className="ocean-btn ocean-btn-sm ocean-btn-ghost"
+                    className="ocean-btn ocean-btn-sm"
                     disabled={!ready || Boolean(state.busyAction)}
                     onClick={() => patchStudio({ activeTab: 'data' })}
                   >
-                    <Database size={12} /> {t('atlas.quickAcquire', undefined, locale)}
+                    <Database size={11} /> {t('atlas.quickAcquire', undefined, locale)}
                   </button>
                   <button
                     type="button"
-                    className="ocean-btn ocean-btn-sm ocean-btn-ghost"
+                    className="ocean-btn ocean-btn-sm"
                     onClick={() => patchStudio({ activeTab: 'reports', activeResearchSub: 'oceangraph' })}
                   >
-                    <Compass size={12} /> {t('atlas.quickXihe', undefined, locale)}
+                    <Compass size={11} /> {t('atlas.quickXihe', undefined, locale)}
                   </button>
                   <button
                     type="button"
-                    className="ocean-btn ocean-btn-sm ocean-btn-ghost"
+                    className="ocean-btn ocean-btn-sm"
                     disabled={!ready || Boolean(state.busyAction)}
                     onClick={() => void launchSample()}
                   >
-                    <Play size={12} /> {t('atlas.quickBenchmark', undefined, locale)}
+                    <Play size={11} /> {t('atlas.quickBenchmark', undefined, locale)}
                   </button>
                 </div>
               </div>
 
-              <div style={{ overflowX: 'auto', margin: '0 -14px -12px' }}>
-                <table className="ocean-table">
-                  <thead>
-                    <tr>
-                      <th>{t('atlas.colDataset', undefined, locale)}</th>
-                      <th>{t('atlas.colVariables', undefined, locale)}</th>
-                      <th style={{ textAlign: 'right' }}>{t('atlas.colActions', undefined, locale)}</th>
-                    </tr>
-                  </thead>
-                  <tbody>
-                    {filteredDatasets.map(ds => {
-                      const active = state.activePath === ds.path;
-                      const vars = ds.header?.variables || [];
-                      return (
-                        <tr
-                          key={ds.path}
-                          className={`is-click ${active ? 'is-selected' : ''}`}
-                          onClick={() => void selectActiveDataset(ds.path)}
-                        >
-                          <td style={{ minWidth: 165, maxWidth: 240 }}>
-                            <div style={{ fontWeight: active ? 600 : 500, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }} title={ds.name}>
-                              {ds.name}
-                            </div>
-                            <div style={{ display: 'flex', alignItems: 'center', gap: 6, marginTop: 3 }}>
-                              <span className={`ocean-pill ${ds.header?.kind === 'argo' ? 'ocean-pill-ok' : ds.header?.kind === 'hindcast' ? 'ocean-pill-accent' : ''}`} style={{ height: 18, fontSize: 10 }}>
-                                {formatHeaderBadge(ds.header, ds.kind, locale)}
-                              </span>
-                              <span className="ocean-muted ocean-mono" style={{ fontSize: 10.5 }}>
-                                {(ds.bytes / 1024).toFixed(1)} KB
-                              </span>
-                            </div>
-                          </td>
-                          <td>
-                            {vars.length > 0 ? (
-                              <div className="oc-params">
-                                {vars.slice(0, 3).map(v => (
-                                  <span key={v.name} className="oc-param" title={v.units ? `${v.name} (${v.units})` : v.name}>
-                                    {v.name}
-                                  </span>
-                                ))}
-                                {vars.length > 3 && (
-                                  <span className="ocean-muted ocean-mono" style={{ fontSize: 10.5 }}>+{vars.length - 3}</span>
-                                )}
-                              </div>
-                            ) : (
-                              <span className="ocean-muted">—</span>
+              <div className="oc-ds-cardgrid">
+                {filteredDatasets.map(ds => {
+                  const active = state.activePath === ds.path;
+                  const vars = ds.header?.variables || [];
+                  const badge = formatHeaderBadge(ds.header, ds.kind, locale);
+                  return (
+                    <div
+                      key={ds.path}
+                      className={`oc-ds-card ${active ? 'is-on' : ''}`}
+                      onClick={() => void selectActiveDataset(ds.path)}
+                    >
+                      <div style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
+                        <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 6 }}>
+                          <span className="ocean-mono" style={{ fontWeight: 700, fontSize: 12.5, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }} title={ds.name}>
+                            {ds.name}
+                          </span>
+                          <span className="ocean-muted ocean-mono" style={{ fontSize: 10.5, flexShrink: 0 }}>
+                            {(ds.bytes / 1024).toFixed(1)} KB
+                          </span>
+                        </div>
+                        <div className="ocean-row" style={{ gap: 5 }}>
+                          <span className={`ocean-pill ${kindPillClass(ds.header?.kind)}`} style={{ height: 20, fontSize: 10 }}>
+                            {badge}
+                          </span>
+                        </div>
+                        {vars.length > 0 && (
+                          <div className="oc-params">
+                            {vars.slice(0, 4).map(v => (
+                              <button
+                                key={v.name}
+                                type="button"
+                                className="oc-param"
+                                style={{ cursor: 'pointer' }}
+                                title={v.units ? `${v.name} (${v.units})` : v.name}
+                                onClick={e => {
+                                  e.stopPropagation();
+                                  void openBestExplore(ds, v.name);
+                                }}
+                              >
+                                {v.name}
+                              </button>
+                            ))}
+                            {vars.length > 4 && (
+                              <span className="ocean-muted ocean-mono" style={{ fontSize: 10.5 }}>+{vars.length - 4}</span>
                             )}
-                          </td>
-                          <td style={{ textAlign: 'right', whiteSpace: 'nowrap' }}>
-                            <div className="ocean-row" style={{ gap: 4, justifyContent: 'flex-end', flexWrap: 'nowrap' }}>
-                              <button
-                                type="button"
-                                className="ocean-btn ocean-btn-sm"
-                                onClick={e => {
-                                  e.stopPropagation();
-                                  void openBestExplore(ds);
-                                }}
-                              >
-                                <LineChart size={11} /> {t('atlas.exploreBtn', undefined, locale)}
-                              </button>
-                              <button
-                                type="button"
-                                className="ocean-btn ocean-btn-sm ocean-btn-ghost"
-                                title={t('atlas.chatTitle', undefined, locale)}
-                                onClick={e => {
-                                  e.stopPropagation();
-                                  void focusWithDataset(ds.path);
-                                }}
-                              >
-                                <MessageSquare size={12} />
-                              </button>
-                            </div>
-                          </td>
-                        </tr>
-                      );
-                    })}
-                  </tbody>
-                </table>
+                          </div>
+                        )}
+                      </div>
+                      <div className="ocean-row" style={{ justifyContent: 'space-between', paddingTop: 4, borderTop: '1px dashed var(--oc-border-soft)' }}>
+                        <button
+                          type="button"
+                          className="ocean-btn ocean-btn-sm ocean-btn-ghost"
+                          title={t('atlas.chatTitle', undefined, locale)}
+                          onClick={e => {
+                            e.stopPropagation();
+                            void focusWithDataset(ds.path);
+                          }}
+                        >
+                          <MessageSquare size={12} /> {t('topbar.chat', undefined, locale)}
+                        </button>
+                        <button
+                          type="button"
+                          className="ocean-btn ocean-btn-sm ocean-btn-blue"
+                          onClick={e => {
+                            e.stopPropagation();
+                            void openBestExplore(ds);
+                          }}
+                        >
+                          <LineChart size={11} /> {t('atlas.exploreBtn', undefined, locale)} →
+                        </button>
+                      </div>
+                    </div>
+                  );
+                })}
               </div>
             </>
           )}
