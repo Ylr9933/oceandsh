@@ -65,7 +65,7 @@ def oceangraph_bridge(params: dict[str, Any], cwd: str | Path | None = None) -> 
             "manifest": manifest,
         }
 
-    if mode == "xihe_forecast_inspect":
+    if mode in {"xihe_forecast_inspect", "forecast_inspect"}:
         path = resolve_input_path(params["path"], cwd=cwd)
         ds = open_netcdf_dataset(path)
         try:
@@ -76,18 +76,25 @@ def oceangraph_bridge(params: dict[str, Any], cwd: str | Path | None = None) -> 
             sst_var = next((v for v in vars_list if "sst" in v.lower() or "thetao" in v.lower() or v.lower() == "temp"), None)
             u_var = next((v for v in vars_list if v.lower() in {"u", "uo", "u_vel", "ugos"}), None)
             v_var = next((v for v in vars_list if v.lower() in {"v", "vo", "v_vel", "vgos"}), None)
+            temp_3d_var = next((v for v in vars_list if v.lower() in {"temp", "thetao", "t", "temperature"} and ds[v].ndim >= 3), None)
+            sal_3d_var = next((v for v in vars_list if v.lower() in {"sal", "so", "sss", "psal", "salinity"} and ds[v].ndim >= 3), None)
             detected_fields = {"ssh": ssh_var, "sst": sst_var, "u": u_var, "v": v_var}
+            detected_3d_fields = {"temp_3d": temp_3d_var, "sal_3d": sal_3d_var}
             xihe_compatible = bool(ssh_var or sst_var or (u_var and v_var))
+            wenhai_compatible = bool(xihe_compatible or (temp_3d_var and sal_3d_var))
             summary = {
-                "mode": "xihe_forecast_inspect",
+                "mode": mode,
                 "file": path.name,
                 "variables": vars_list,
                 "dimensions": {k: int(v) for k, v in ds.sizes.items()},
                 "detected_fields": detected_fields,
+                "detected_3d_fields": detected_3d_fields,
                 "xihe_compatible": xihe_compatible,
+                "wenhai_compatible": wenhai_compatible,
                 "has_currents": bool(u_var and v_var),
                 "has_sst": bool(sst_var),
                 "has_ssh": bool(ssh_var),
+                "has_3d_state": bool(temp_3d_var and sal_3d_var),
                 "lat_name": lat_name,
                 "lon_name": lon_name,
             }

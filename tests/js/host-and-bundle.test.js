@@ -13,7 +13,7 @@ import { TOOL_SPECS } from '../../src/tools/catalog.js';
 
 const ROOT = resolve(import.meta.dirname, '..', '..');
 
-test('host plugin registers 21 ocean tools with presentationMeta, 3 skills, 2 system prompts, and clean disposal', () => {
+test('host plugin registers 21 ocean tools with presentationMeta, 6 skills, 2 system prompts, and clean disposal', () => {
   const disposers = [];
   const tools = [];
   const skills = [];
@@ -57,7 +57,7 @@ test('host plugin registers 21 ocean tools with presentationMeta, 3 skills, 2 sy
     assert.deepStrictEqual(meta, JSON.parse(JSON.stringify(meta)));
     assert.equal(Object.hasOwn(meta.oceandshCard, 'citations'), false);
   }
-  assert.equal(skills.length, 3);
+  assert.equal(skills.length, 6);
   assert.equal(prompts.length, 2);
   assert.equal(prompts[0].name, 'oceandsh:scientist');
   assert.equal(prompts[1].name, 'oceandsh:live-context');

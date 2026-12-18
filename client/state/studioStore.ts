@@ -1,20 +1,26 @@
 import { oceanApi, patchSharedContext } from '../api/client';
 
-export type StudioTabId = 'observatory' | 'data' | 'analysis' | 'research' | 'reports';
+export type StudioTabId = 'data' | 'visual' | 'analysis' | 'forecast' | 'research' | 'observatory' | 'reports';
 
-export function normalizeStudioTab(tab?: string | null): 'atlas' | 'explore' | 'data' | 'brief' {
+export function normalizeStudioTab(tab?: string | null): 'data' | 'visual' | 'analysis' | 'forecast' | 'research' {
   switch (tab) {
-    case 'explore':
+    case 'visual':
+    case 'plots':
+      return 'visual';
     case 'analysis':
-      return 'explore';
-    case 'data':
-      return 'data';
-    case 'brief':
-    case 'research':
+    case 'explore':
+      return 'analysis';
+    case 'forecast':
     case 'reports':
-      return 'brief';
+    case 'brief':
+      return 'forecast';
+    case 'research':
+      return 'research';
+    case 'data':
+    case 'observatory':
+    case 'atlas':
     default:
-      return 'atlas';
+      return 'data';
   }
 }
 
@@ -86,7 +92,7 @@ export interface DiscoveredFloat {
 
 export interface StudioState {
   activeTab: StudioTabId;
-  activeSubLab: 'plots' | 'quality' | 'argo' | 'extremes' | 'evaluate';
+  activeSubLab: 'schema' | 'argo' | 'extremes' | 'plots' | 'quality' | 'evaluate';
   activeResearchSub: 'dossier' | 'code' | 'oceangraph' | 'reproduce';
   cwd: string;
   sessionId?: string;
@@ -131,9 +137,9 @@ let syncTimer: ReturnType<typeof setTimeout> | null = null;
 let pendingSyncPayload: Record<string, any> = {};
 
 let state: StudioState = {
-  activeTab: 'observatory',
-  activeSubLab: 'plots',
-  activeResearchSub: 'dossier',
+  activeTab: 'data',
+  activeSubLab: 'schema',
+  activeResearchSub: 'oceangraph',
   cwd: '',
   sessionId: undefined,
   selectedBasinId: 'south_china_sea',
