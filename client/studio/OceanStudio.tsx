@@ -1,7 +1,7 @@
 import { useEffect, useState, useSyncExternalStore } from 'react';
 import { MessageSquare, Search } from 'lucide-react';
 import { focusAgentChat } from '../api/client';
-import { DolphinIcon, FishIcon, LogbookIcon, NauticalCompassIcon, SeagullIcon } from '../components/Icons';
+import { BuoyIcon, DolphinIcon, FishIcon, NauticalCompassIcon, OceanWaveIcon, SeagullIcon } from '../components/Icons';
 import { OceanPalette } from '../components/OceanPalette';
 import { t, toggleLocale, useLocale } from '../i18n';
 import {
@@ -14,11 +14,11 @@ import {
   StudioTabId,
   subscribeStudio,
 } from '../state/studioStore';
-import { AnalysisPlotView } from './AnalysisPlotView';
-import { DataQcView } from './DataQcView';
-import { ObservatoryView } from './ObservatoryView';
-import { ReportsView } from './ReportsView';
-import { ResearchLabView } from './ResearchLabView';
+import { AnalysisModule } from './modules/AnalysisModule';
+import { DataModule } from './modules/DataModule';
+import { ForecastModule } from './modules/ForecastModule';
+import { ResearchModule } from './modules/ResearchModule';
+import { VisualModule } from './modules/VisualModule';
 
 export function OceanStudio({ ctx, useTabInfo, useSessions, useWorkspaces, sessionId }: any) {
   const state = useSyncExternalStore(subscribeStudio, getStudioState, getStudioState);
@@ -93,18 +93,12 @@ export function OceanStudio({ ctx, useTabInfo, useSessions, useWorkspaces, sessi
   const isMac = typeof navigator !== 'undefined' && /Mac|iPhone|iPad/i.test(navigator.platform || '');
   const kbdShortcut = isMac ? '⌘K' : 'Ctrl+K';
 
-  const tabs: { id: 'atlas' | 'explore' | 'data' | 'brief'; targetTab: StudioTabId; label: string; icon: any }[] = [
-    { id: 'atlas', targetTab: 'observatory', label: t('tab.atlas', undefined, locale), icon: NauticalCompassIcon },
-    { id: 'explore', targetTab: 'analysis', label: t('tab.explore', undefined, locale), icon: SeagullIcon },
-    { id: 'data', targetTab: 'data', label: t('tab.data', undefined, locale), icon: FishIcon },
-    { id: 'brief', targetTab: 'reports', label: t('tab.brief', undefined, locale), icon: LogbookIcon },
-  ];
-
-  const briefLenses: { id: 'dossier' | 'code' | 'oceangraph' | 'reproduce'; label: string }[] = [
-    { id: 'dossier', label: t('brief.dossier', undefined, locale) },
-    { id: 'code', label: t('brief.code', undefined, locale) },
-    { id: 'oceangraph', label: t('brief.oceangraph', undefined, locale) },
-    { id: 'reproduce', label: t('brief.reproduce', undefined, locale) },
+  const tabs: { id: 'data' | 'visual' | 'analysis' | 'forecast' | 'research'; targetTab: StudioTabId; label: string; icon: any }[] = [
+    { id: 'data', targetTab: 'data', label: t('v5.tab.data', undefined, locale), icon: BuoyIcon },
+    { id: 'visual', targetTab: 'visual', label: t('v5.tab.visual', undefined, locale), icon: OceanWaveIcon },
+    { id: 'analysis', targetTab: 'analysis', label: t('v5.tab.analysis', undefined, locale), icon: FishIcon },
+    { id: 'forecast', targetTab: 'forecast', label: t('v5.tab.forecast', undefined, locale), icon: NauticalCompassIcon },
+    { id: 'research', targetTab: 'research', label: t('v5.tab.research', undefined, locale), icon: SeagullIcon },
   ];
 
   return (
@@ -182,7 +176,7 @@ export function OceanStudio({ ctx, useTabInfo, useSessions, useWorkspaces, sessi
               >
                 <Icon size={13} />
                 <span>{tab.label}</span>
-                {tab.id === 'brief' && state.pinnedRunIds.length > 0 && (
+                {tab.id === 'forecast' && state.pinnedRunIds.length > 0 && (
                   <span className="ocean-tab-badge">{state.pinnedRunIds.length}</span>
                 )}
                 {tab.id === 'data' && state.datasets.length > 0 && (
@@ -238,30 +232,11 @@ export function OceanStudio({ ctx, useTabInfo, useSessions, useWorkspaces, sessi
           </div>
         )}
 
-        {currentTab === 'atlas' && <ObservatoryView state={state} ctx={ctx} />}
-        {currentTab === 'explore' && <AnalysisPlotView state={state} ctx={ctx} />}
-        {currentTab === 'data' && <DataQcView state={state} ctx={ctx} />}
-        {currentTab === 'brief' && (
-          <div style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>
-            <div className="ocean-segmented" role="group" aria-label={t('tab.brief', undefined, locale)}>
-              {briefLenses.map(lens => (
-                <button
-                  key={lens.id}
-                  type="button"
-                  aria-pressed={state.activeResearchSub === lens.id}
-                  onClick={() => patchStudio({ activeResearchSub: lens.id })}
-                >
-                  {lens.label}
-                </button>
-              ))}
-            </div>
-            {state.activeResearchSub === 'dossier' ? (
-              <ReportsView state={state} ctx={ctx} />
-            ) : (
-              <ResearchLabView state={state} ctx={ctx} />
-            )}
-          </div>
-        )}
+        {currentTab === 'data' && <DataModule state={state} ctx={ctx} />}
+        {currentTab === 'visual' && <VisualModule state={state} ctx={ctx} />}
+        {currentTab === 'analysis' && <AnalysisModule state={state} ctx={ctx} />}
+        {currentTab === 'forecast' && <ForecastModule state={state} ctx={ctx} />}
+        {currentTab === 'research' && <ResearchModule state={state} ctx={ctx} />}
       </div>
 
       {paletteOpen && <OceanPalette state={state} ctx={ctx} onClose={() => setPaletteOpen(false)} />}

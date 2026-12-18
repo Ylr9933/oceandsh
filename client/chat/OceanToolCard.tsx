@@ -42,22 +42,23 @@ function extractMeta(block: any, toolName: string) {
   return null;
 }
 
-const SUBLAB_BY_ACTION: Record<string, { tab: string; subLab?: string; researchSub?: string }> = {
-  inspect: { tab: 'data' },
+const SUBLAB_BY_ACTION: Record<string, { tab: string; subLab?: string }> = {
+  inspect: { tab: 'analysis', subLab: 'schema' },
   subset: { tab: 'data' },
-  summary: { tab: 'data' },
+  summary: { tab: 'analysis', subLab: 'schema' },
   download: { tab: 'data' },
-  float: { tab: 'data' },
-  float_search: { tab: 'observatory' },
-  quality: { tab: 'analysis', subLab: 'quality' },
-  plot: { tab: 'analysis', subLab: 'plots' },
+  float: { tab: 'analysis', subLab: 'argo' },
+  float_search: { tab: 'data' },
+  quality: { tab: 'research' },
+  plot: { tab: 'visual' },
   argo: { tab: 'analysis', subLab: 'argo' },
   events: { tab: 'analysis', subLab: 'extremes' },
-  evaluate: { tab: 'analysis', subLab: 'evaluate' },
-  oceangraph: { tab: 'reports', researchSub: 'oceangraph' },
-  reproduce: { tab: 'reports', researchSub: 'reproduce' },
-  code: { tab: 'reports', researchSub: 'code' },
-  report: { tab: 'reports', researchSub: 'dossier' },
+  evaluate: { tab: 'forecast' },
+  oceangraph: { tab: 'research' },
+  reproduce: { tab: 'research' },
+  code: { tab: 'research' },
+  run_code: { tab: 'research' },
+  report: { tab: 'forecast' },
 };
 
 export function OceanToolCard({ ctx, phase, block, toolName = 'ocean_tool' }: ToolCardProps) {

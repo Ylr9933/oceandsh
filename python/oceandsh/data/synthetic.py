@@ -183,14 +183,16 @@ def generate_sample(params: dict[str, Any] | None = None, cwd: str | Path | None
     area = np.cos(np.deg2rad(lat2)) * (111.0 * 0.25) ** 2
     obs = sst_base.copy()
     xihe = obs + 0.05 + 0.16 * np.sin(lon2 * 0.6) * np.cos(lat2 * 0.5) + rng.normal(0.0, 0.09, obs.shape)
+    wenhai = obs - 0.04 + 0.14 * np.cos(lon2 * 0.55) * np.sin(lat2 * 0.55) + rng.normal(0.0, 0.08, obs.shape)
     hycom = obs - 0.26 + 0.32 * np.cos(lon2 * 0.45 + 0.8) + rng.normal(0.0, 0.18, obs.shape)
     clim = np.full_like(obs, float(np.nanmean(obs)))
-    for arr in (obs, xihe, hycom, clim):
+    for arr in (obs, xihe, wenhai, hycom, clim):
         arr[land] = np.nan
 
     eval_ds = xr.Dataset(
         {
             "obs_sst": (["lat", "lon"], obs, {"standard_name": "sea_surface_temperature", "units": "degree_C"}),
+            "model_wenhai": (["lat", "lon"], wenhai, {"standard_name": "sea_surface_temperature", "units": "degree_C"}),
             "model_xihe": (["lat", "lon"], xihe, {"standard_name": "sea_surface_temperature", "units": "degree_C"}),
             "model_hycom": (["lat", "lon"], hycom, {"standard_name": "sea_surface_temperature", "units": "degree_C"}),
             "climatology_sst": (["lat", "lon"], clim, {"standard_name": "sea_surface_temperature", "units": "degree_C"}),

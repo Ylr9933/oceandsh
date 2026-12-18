@@ -1,0 +1,368 @@
+import { useEffect, useMemo, useState } from 'react';
+import { BarChart3, Flame, LineChart, MessageSquare, Minus, Play, Plus, Sparkles } from 'lucide-react';
+import { sendToAgent } from '../../api/client';
+import { FigureStage } from '../../components/FigureStage';
+import { BuoyIcon, FishIcon, OceanHorizonMotif } from '../../components/Icons';
+import { MetricStrip } from '../../components/MetricStrip';
+import { formatHeaderBadge, t, useLocale } from '../../i18n';
+import { executeStudioAction, patchStudio, selectActiveDataset, showToast, StudioState, togglePinRun } from '../../state/studioStore';
+import { formatCalendar, formatGeometry, formatUnits, formatVerticalKind } from '../../utils/formatters';
+
+function fileNameOnly(p?: string): string {
+  return p ? (p.split(/[\\/]/).pop() || p) : 'active_dataset.nc';
+}
+
+export function AnalysisModule({ state, ctx }: { state: StudioState; ctx: any }) {
+  const locale = useLocale();
+  const lens = state.activeSubLab === 'argo' || state.activeSubLab === 'extremes' ? state.activeSubLab : 'schema';
+
+  const [argoPath, setArgoPath] = useState('');
+  const [argoScheme, setArgoScheme] = useState<'deboyer' | 'shallow' | 'canonical'>('deboyer');
+  const [argoRefP, setArgoRefP] = useState(10);
+  const [argoDelta, setArgoDelta] = useState(0.03);
+  const [argoIdx, setArgoIdx] = useState(0);
+  const [allowRawArgo, setAllowRawArgo] = useState(false);
+  const [showTsFigure, setShowTsFigure] = useState(false);
+
+  const [extremesPath, setExtremesPath] = useState('');
+  const [eventMode, setEventMode] = useState<'mhw' | 'mcs' | 'hypoxia' | 'sst_anomaly'>('mhw');
+  const [eventVar, setEventVar] = useState('sst');
+  const [sigmaThresh, setSigmaThresh] = useState(1.5);
+
+  const meta = state.inspectMeta?.metadata;
+  const vars = useMemo(() => (Array.isArray(meta?.variables) ? meta.variables.filter((v: any) => !String(v.name).toUpperCase().endsWith('_QC')) : []), [meta]);
+  const summaryRes = state.lastResults.summary;
+  const argoRes = state.lastResults.argo;
+  const eventsRes = state.lastResults.events;
+
+  const argoDatasets = useMemo(() => state.datasets.filter(d => d.header?.kind === 'argo'), [state.datasets]);
+  const argoTargetDs = useMemo(() => (argoPath && argoDatasets.find(d => d.path === argoPath)) || argoDatasets.find(d => d.path === state.activePath) || argoDatasets[0] || null, [argoPath, argoDatasets, state.activePath]);
+  const argoRawOnly = Boolean(argoTargetDs?.header?.has_argo_raw && !argoTargetDs?.header?.has_argo_adjusted);
+
+  useEffect(() => {
+    setAllowRawArgo(false);
+    setArgoIdx(0);
+  }, [argoTargetDs?.path]);
+
+  const extremesDatasets = useMemo(() => {
+    const nonArgo = state.datasets.filter(d => d.header?.kind !== 'argo' && d.kind !== 'argo');
+    return nonArgo.length > 0 ? nonArgo : state.datasets;
+  }, [state.datasets]);
+  const extremesTargetDs = useMemo(() => (extremesPath && extremesDatasets.find(d => d.path === extremesPath)) || extremesDatasets.find(d => d.header?.kind === 'timeseries') || extremesDatasets.find(d => d.path === state.activePath) || extremesDatasets[0] || null, [extremesPath, extremesDatasets, state.activePath]);
+  const extremesVars = useMemo(() => extremesTargetDs?.header?.variables || vars, [extremesTargetDs, vars]);
+
+  useEffect(() => {
+    if (extremesVars.length === 0) return;
+    if (eventMode === 'hypoxia') {
+      const oxy = extremesVars.find((v: any) => /^(o2|oxygen|dissolved_oxygen|do)$/i.test(v.name));
+      if (oxy) { setEventVar(oxy.name); return; }
+    }
+    if (!eventVar || !extremesVars.some((v: any) => v.name === eventVar)) {
+      const pref = extremesVars.find((v: any) => /^(sst|tos|temp)$/i.test(v.name)) || extremesVars[0];
+      setEventVar(pref.name);
+    }
+  }, [extremesTargetDs?.path, extremesVars.length, eventMode]);
+
+  function applyArgoScheme(scheme: 'deboyer' | 'shallow' | 'canonical') {
+    setArgoScheme(scheme);
+    if (scheme === 'deboyer') { setArgoRefP(10); setArgoDelta(0.03); }
+    else if (scheme === 'shallow') { setArgoRefP(5); setArgoDelta(0.02); }
+    else { setArgoRefP(10); setArgoDelta(0.125); }
+  }
+
+  async function askAgent(prompt: string) {
+    const res = await sendToAgent(ctx, state.sessionId, prompt, { autoSend: true });
+    showToast(res.sent ? t('toast.askedAgent', undefined, locale) : res.ok ? t('toast.stagedPrompt', undefined, locale) : (res.error || t('toast.noSession', undefined, locale)));
+  }
+
+  async function loadBench() {
+    const res = await executeStudioAction('sample');
+    const primary = res?.summary?.primary_path;
+    if (primary) await selectActiveDataset(primary);
+  }
+
+  const activeFigImg = lens === 'argo'
+    ? (showTsFigure && argoRes?.artifact_urls?.ts_figure_png ? argoRes.artifact_urls.ts_figure_png : argoRes?.artifact_urls?.figure_png)
+    : lens === 'extremes' ? eventsRes?.artifact_urls?.figure_png : '';
+  const activeFigRunId = lens === 'argo' ? argoRes?.manifest?.run_id : lens === 'extremes' ? eventsRes?.manifest?.run_id : '';
+
+  return (
+    <div style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>
+      <div className="ocean-segmented" role="group" aria-label={t('v5.analysis.lensAria', undefined, locale)}>
+        <button type="button" aria-pressed={lens === 'schema'} onClick={() => patchStudio({ activeSubLab: 'schema' })}>
+          <FishIcon size={12} /> {t('v5.analysis.lensSchema', undefined, locale)}
+        </button>
+        <button type="button" aria-pressed={lens === 'argo'} onClick={() => patchStudio({ activeSubLab: 'argo' })}>
+          <BuoyIcon size={12} /> {t('v5.analysis.lensArgo', undefined, locale)}
+        </button>
+        <button type="button" aria-pressed={lens === 'extremes'} onClick={() => patchStudio({ activeSubLab: 'extremes' })}>
+          <Flame size={12} /> {t('v5.analysis.lensExtremes', undefined, locale)}
+        </button>
+      </div>
+
+      {Boolean(activeFigImg) && (
+        <FigureStage
+          imageUrl={activeFigImg}
+          caption={lens === 'argo' ? t('argo.tsDiagram', undefined, locale) : eventVar}
+          runId={activeFigRunId}
+          pinned={Boolean(activeFigRunId && state.pinnedRunIds.includes(activeFigRunId))}
+          onPin={activeFigRunId ? () => void togglePinRun(activeFigRunId) : undefined}
+          onDiscuss={() => void askAgent(t('prompt.exploreFigure', { caption: lens, file: fileNameOnly(state.activePath) }, locale))}
+        />
+      )}
+
+      {/* 1. NetCDF Smart Inspection & Variable Stats */}
+      {lens === 'schema' && (
+        <div className="oc-card">
+          <div className="oc-card-h">
+            <span className="ocean-card-title"><FishIcon size={14} /> <span className="oc-heading-mark">{t('data.varInventoryTitle', undefined, locale)}</span></span>
+            {state.activePath && <span className="ocean-pill ocean-pill-accent ocean-mono">{fileNameOnly(state.activePath)}</span>}
+          </div>
+          <div className="oc-card-b">
+            {!meta ? (
+              <div className="oc-empty">
+                <OceanHorizonMotif />
+                <h4>{t('data.emptyTitle', undefined, locale)}</h4>
+                <p>{t('data.emptyDesc', undefined, locale)}</p>
+                <div className="ocean-row" style={{ marginTop: 4 }}>
+                  <button type="button" className="ocean-btn ocean-btn-primary" onClick={() => void loadBench()}><Play size={12} /> {t('atlas.loadBenchmark', undefined, locale)}</button>
+                </div>
+              </div>
+            ) : (
+              <>
+                <MetricStrip
+                  items={[
+                    { label: t('data.kpi.gridType', undefined, locale), value: formatGeometry(meta.grid_geometry, locale) },
+                    { label: t('data.kpi.verticalAxis', undefined, locale), value: formatVerticalKind(meta.vertical_coordinate?.kind, locale) },
+                    { label: t('data.kpi.calendar', undefined, locale), value: formatCalendar(meta.calendar, locale) },
+                    { label: t('data.kpi.variables', undefined, locale), value: vars.length },
+                  ]}
+                />
+                <div className="oc-var-grid">
+                  {vars.map((v: any) => (
+                    <div key={v.name} className="oc-var-card">
+                      <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 6 }}>
+                        <strong className="ocean-mono" style={{ fontSize: 12.5 }}>{v.name}</strong>
+                        <span className={`ocean-pill ${v.units ? 'ocean-pill-accent' : 'ocean-pill-warn'}`} style={{ height: 19, fontSize: 10 }}>
+                          {v.units ? formatUnits(v.units) : t('data.unspecified', undefined, locale)}
+                        </span>
+                      </div>
+                      <div className="ocean-muted" style={{ fontSize: 11 }}>{v.meaning}</div>
+                      <div className="ocean-row" style={{ gap: 4, fontSize: 10.5 }}>
+                        <span className="oc-param" style={{ height: 20, fontSize: 10 }}>{(v.dims || []).join('×') || 'scalar'}</span>
+                        <span className={`ocean-pill ${v.missing_count > 0 ? 'ocean-pill-warn' : 'ocean-pill-ok'}`} style={{ height: 19, fontSize: 10 }}>{v.missing_pct}%</span>
+                      </div>
+                      <div className="ocean-row" style={{ gap: 4, paddingTop: 2 }}>
+                        <button type="button" className="ocean-btn ocean-btn-sm ocean-btn-primary" disabled={Boolean(state.busyAction)} onClick={() => void executeStudioAction('summary', { path: state.activePath, variable: v.name })}>
+                          <BarChart3 size={11} /> {t('data.varCardStats', undefined, locale)}
+                        </button>
+                        <button type="button" className="ocean-btn ocean-btn-sm" onClick={() => { patchStudio({ activeTab: 'visual', activeVariable: v.name }); void executeStudioAction('plot', { path: state.activePath, kind: 'map', variable: v.name }); }}>
+                          <LineChart size={11} /> {t('data.varCardPlot', undefined, locale)}
+                        </button>
+                      </div>
+                    </div>
+                  ))}
+                </div>
+                {summaryRes?.summary && (
+                  <div className="oc-sub-divider">
+                    <MetricStrip
+                      items={[
+                        { label: t('data.kpi.weightedMean', undefined, locale), value: summaryRes.summary.area_weighted_mean ?? summaryRes.summary.mean, unit: formatUnits(summaryRes.summary.units) },
+                        { label: t('data.kpi.stdDev', undefined, locale), value: summaryRes.summary.area_weighted_std ?? summaryRes.summary.std },
+                        { label: t('data.kpi.median', undefined, locale), value: summaryRes.summary.median ?? summaryRes.summary.valid_cells },
+                        { label: t('data.kpi.missingCells', undefined, locale), value: summaryRes.summary.missing_cells ?? 0 },
+                      ]}
+                    />
+                  </div>
+                )}
+              </>
+            )}
+          </div>
+        </div>
+      )}
+
+      {/* 2. Argo TEOS-10 MLD & T-S */}
+      {lens === 'argo' && (
+        <div className="oc-card">
+          <div className="oc-card-h">
+            <span className="ocean-card-title"><BuoyIcon size={14} /> <span className="oc-heading-mark">{t('argo.title', undefined, locale)}</span></span>
+            {argoDatasets.length > 0 && <span className={`ocean-pill ${argoRawOnly ? 'ocean-pill-warn' : 'ocean-pill-ok'}`}>{argoRawOnly ? t('argo.realtimeOnly', undefined, locale) : t('argo.adjustedReady', undefined, locale)}</span>}
+          </div>
+          <div className="oc-card-b">
+            {argoDatasets.length === 0 ? (
+              <div className="oc-empty">
+                <OceanHorizonMotif />
+                <h4>{t('argo.emptyTitle', undefined, locale)}</h4>
+                <p>{t('argo.emptyDesc', undefined, locale)}</p>
+                <div className="ocean-row" style={{ marginTop: 4 }}>
+                  <button type="button" className="ocean-btn ocean-btn-primary" onClick={() => void loadBench()}><Play size={12} /> {t('argo.loadBenchSuite', undefined, locale)}</button>
+                  <button type="button" className="ocean-btn" onClick={() => patchStudio({ activeTab: 'data' })}><BuoyIcon size={12} /> {t('argo.discoverBtn', undefined, locale)}</button>
+                </div>
+              </div>
+            ) : (
+              <>
+                <div className="oc-chip-group">
+                  {argoDatasets.map(d => (
+                    <button key={d.path} type="button" className={`oc-chip ${argoTargetDs?.path === d.path ? 'is-on tone-mint' : ''}`} onClick={() => setArgoPath(d.path)}>
+                      <span className="ocean-mono">{d.name}</span>
+                    </button>
+                  ))}
+                  {(['deboyer', 'shallow', 'canonical'] as const).map(sid => (
+                    <button key={sid} type="button" className={`oc-chip ${argoScheme === sid ? 'is-on' : ''}`} onClick={() => applyArgoScheme(sid)}>
+                      {t(sid === 'deboyer' ? 'argo.schemeDeBoyer' : sid === 'shallow' ? 'argo.schemeShallow' : 'argo.schemeThermocline', undefined, locale)}
+                    </button>
+                  ))}
+                </div>
+                {argoRawOnly && (
+                  <div className="ocean-warning-box">
+                    <label style={{ display: 'inline-flex', alignItems: 'center', gap: 6, fontSize: 12, cursor: 'pointer' }}>
+                      <input type="checkbox" checked={allowRawArgo} onChange={e => setAllowRawArgo(e.target.checked)} />
+                      {t('argo.allowRawLabel', undefined, locale)}
+                    </label>
+                  </div>
+                )}
+                <div className="ocean-row" style={{ justifyContent: 'space-between' }}>
+                  {(() => {
+                    const maxProfs = argoRes?.summary?.profile_count ?? null;
+                    const maxIdx = typeof maxProfs === 'number' && maxProfs > 0 ? maxProfs - 1 : null;
+                    const safeIdx = maxIdx !== null ? Math.min(argoIdx, maxIdx) : argoIdx;
+                    return (
+                      <div className="oc-stepper">
+                        <button type="button" disabled={safeIdx <= 0} onClick={() => setArgoIdx(i => Math.max(0, i - 1))} aria-label="Decrease profile"><Minus size={11} /></button>
+                        <span>#{safeIdx}{maxProfs ? ` / ${maxProfs}` : ''}</span>
+                        <button type="button" disabled={maxIdx !== null && safeIdx >= maxIdx} onClick={() => setArgoIdx(i => (maxIdx !== null ? Math.min(maxIdx, i + 1) : i + 1))} aria-label="Increase profile"><Plus size={11} /></button>
+                      </div>
+                    );
+                  })()}
+                  <button
+                    type="button"
+                    className="ocean-btn ocean-btn-primary"
+                    disabled={!argoTargetDs || (argoRawOnly && !allowRawArgo) || Boolean(state.busyAction)}
+                    onClick={() => argoTargetDs && void executeStudioAction('argo', { path: argoTargetDs.path, profile_index: argoIdx, ref_pressure_dbar: argoRefP, density_threshold: argoDelta, ...(allowRawArgo ? { allow_raw: true } : {}) })}
+                  >
+                    {t('v5.analysis.ctaArgo', undefined, locale)}
+                  </button>
+                </div>
+                {argoRes?.summary && (
+                  <>
+                    <div className="ocean-row" style={{ justifyContent: 'space-between' }}>
+                      <div className="ocean-segmented">
+                        <button type="button" aria-pressed={!showTsFigure} onClick={() => setShowTsFigure(false)}>{t('argo.panel4', undefined, locale)}</button>
+                        <button type="button" aria-pressed={showTsFigure} onClick={() => setShowTsFigure(true)}>{t('argo.tsDiagram', undefined, locale)}</button>
+                      </div>
+                      <button type="button" className="ocean-btn ocean-btn-sm" onClick={() => void askAgent(t('prompt.argoInterpret', { file: fileNameOnly(argoTargetDs?.path), lat: argoRes.summary.lat, lon: argoRes.summary.lon, mld: argoRes.summary.mld_m, ild: argoRes.summary.ild_m, blt: argoRes.summary.blt_m, thermocline: argoRes.summary.thermocline_m, ohc: argoRes.summary.ohc_0_300m_gj_m2 ?? '—' }, locale))}>
+                        <MessageSquare size={12} /> {t('argo.interpretBtn', undefined, locale)}
+                      </button>
+                    </div>
+                    <MetricStrip
+                      items={[
+                        { label: t('argo.kpi.mld', undefined, locale), value: argoRes.summary.mld_m, unit: 'm' },
+                        { label: t('argo.kpi.ild', undefined, locale), value: argoRes.summary.ild_m, unit: 'm' },
+                        { label: t('argo.kpi.blt', undefined, locale), value: argoRes.summary.blt_m, unit: 'm' },
+                        { label: t('argo.kpi.thermocline', undefined, locale), value: argoRes.summary.thermocline_m, unit: 'm' },
+                        { label: t('argo.kpi.ohc', undefined, locale), value: argoRes.summary.ohc_0_300m_gj_m2 ?? t('argo.kpi.tooShallow', undefined, locale), unit: argoRes.summary.ohc_0_300m_gj_m2 !== null ? 'GJ m⁻²' : '' },
+                      ]}
+                    />
+                  </>
+                )}
+              </>
+            )}
+          </div>
+        </div>
+      )}
+
+      {/* 3. Marine Heatwaves, Hypoxia & SST Anomaly */}
+      {lens === 'extremes' && (
+        <div className="oc-card">
+          <div className="oc-card-h">
+            <span className="ocean-card-title"><Flame size={14} /> <span className="oc-heading-mark">{t('ext.title', undefined, locale)}</span></span>
+            {extremesTargetDs && <span className="ocean-pill ocean-pill-sun ocean-mono">{extremesTargetDs.name}</span>}
+          </div>
+          <div className="oc-card-b">
+            {state.datasets.length === 0 ? (
+              <div className="oc-empty"><OceanHorizonMotif /><h4>{t('ext.emptyTitle', undefined, locale)}</h4><p>{t('ext.emptyDesc', undefined, locale)}</p></div>
+            ) : (
+              <>
+                {extremesDatasets.length > 1 && (
+                  <div className="oc-chip-group">
+                    {extremesDatasets.map(d => (
+                      <button key={d.path} type="button" className={`oc-chip ${extremesTargetDs?.path === d.path ? 'is-on' : ''}`} onClick={() => setExtremesPath(d.path)}>
+                        <span className="ocean-mono">{d.name}</span>
+                        <span className="oc-chip-sub">{formatHeaderBadge(d.header, d.kind, locale)}</span>
+                      </button>
+                    ))}
+                  </div>
+                )}
+                <div className="oc-tile-grid">
+                  {(
+                    [
+                      ['mhw', t('ext.modeMhw', undefined, locale), t('ext.modeMhwMeta', undefined, locale), 'tone-peach'],
+                      ['mcs', t('ext.modeMcs', undefined, locale), t('ext.modeMcsMeta', undefined, locale), ''],
+                      ['hypoxia', t('ext.modeHypoxia', undefined, locale), t('ext.modeHypoxiaMeta', undefined, locale), 'tone-lilac'],
+                      ['sst_anomaly', t('ext.modeAnomaly', undefined, locale), t('ext.modeAnomalyMeta', undefined, locale), 'tone-sun'],
+                    ] as const
+                  ).map(([mId, mTitle, mDesc, tone]) => (
+                    <button key={mId} type="button" className={`oc-mode-tile ${tone} ${eventMode === mId ? 'is-on' : ''}`} onClick={() => setEventMode(mId)}>
+                      <div className="oc-mode-tile-top"><span>{mTitle}</span></div>
+                      <span className="oc-mode-tile-sub">{mDesc}</span>
+                    </button>
+                  ))}
+                </div>
+                <div className="oc-chip-group">
+                  {extremesVars.map((v: any) => (
+                    <button key={v.name} type="button" className={`oc-chip ${eventVar === v.name ? 'is-on' : ''}`} onClick={() => setEventVar(v.name)}>
+                      <span className="ocean-mono">{v.name}</span>
+                    </button>
+                  ))}
+                  {eventMode === 'sst_anomaly' && [1.2, 1.5, 2.0].map(s => (
+                    <button key={s} type="button" className={`oc-chip ${sigmaThresh === s ? 'is-on tone-sun' : ''}`} onClick={() => setSigmaThresh(s)}>±{s} σ</button>
+                  ))}
+                </div>
+                <div className="ocean-row">
+                  <button
+                    type="button"
+                    className="ocean-btn ocean-btn-primary"
+                    disabled={!extremesTargetDs || !eventVar || Boolean(state.busyAction)}
+                    onClick={() => extremesTargetDs && void executeStudioAction('events', {
+                      path: extremesTargetDs.path,
+                      mode: eventMode,
+                      variable: eventVar,
+                      ...(eventMode === 'sst_anomaly' ? { threshold_sigma: sigmaThresh } : {}),
+                    })}
+                  >
+                    {t('v5.analysis.ctaExtremes', undefined, locale)}
+                  </button>
+                </div>
+                {eventsRes?.summary && (
+                  <MetricStrip
+                    items={eventsRes.summary.mode === 'sst_anomaly'
+                      ? [
+                          { label: t('ext.kpi.warmEvents', undefined, locale), value: eventsRes.summary.warm_event_count ?? 0 },
+                          { label: t('ext.kpi.coldEvents', undefined, locale), value: eventsRes.summary.cold_event_count ?? 0 },
+                          { label: t('ext.kpi.warmPeak', undefined, locale), value: `+${eventsRes.summary.max_warm_anomaly_c ?? 0}`, unit: '°C' },
+                          { label: t('ext.kpi.coldPeak', undefined, locale), value: eventsRes.summary.max_cold_anomaly_c ?? 0, unit: '°C' },
+                        ]
+                      : [
+                          { label: t('ext.kpi.events', undefined, locale), value: eventsRes.summary.event_count },
+                          { label: t('ext.kpi.peak', undefined, locale), value: eventsRes.summary.max_intensity_c ?? 0, unit: '°C' },
+                          { label: t('ext.kpi.days', undefined, locale), value: eventsRes.summary.max_duration_days ?? 0, unit: 'd' },
+                          { label: t('ext.kpi.baseline', undefined, locale), value: eventsRes.summary.baseline_years ?? '—', unit: 'yr' },
+                        ]}
+                  />
+                )}
+              </>
+            )}
+          </div>
+        </div>
+      )}
+
+      {/* Offloaded Specialist Skills Pointer */}
+      <div className="ocean-row" style={{ justifyContent: 'space-between', padding: '0 4px' }}>
+        <span className="ocean-muted" style={{ fontSize: 11 }}>{t('v5.analysis.skillHint', undefined, locale)}</span>
+        <button type="button" className="ocean-btn ocean-btn-sm ocean-btn-ghost" onClick={() => patchStudio({ activeTab: 'research' })}>
+          <Sparkles size={11} /> {t('v5.tab.research', undefined, locale)} →
+        </button>
+      </div>
+    </div>
+  );
+}

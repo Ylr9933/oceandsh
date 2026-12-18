@@ -19,13 +19,12 @@ export interface BasinPreset {
 
 export const DEFAULT_BASINS: BasinPreset[] = [
   { id: 'south_china_sea', name: 'South China Sea', bbox: [105, 3, 122, 24], description: 'Monsoon, Kuroshio intrusion & spring warm pool' },
+  { id: 'east_china_sea', name: 'East China Sea', bbox: [118, 24, 130, 34], description: 'Continental shelf fronts, Yangtze plume & Kuroshio branch' },
   { id: 'kuroshio', name: 'Kuroshio Ext.', bbox: [125, 22, 155, 40], description: 'Western boundary current & high eddy kinetic energy' },
+  { id: 'zhoushan', name: 'Zhoushan Offshore', bbox: [121, 29, 125, 32], description: 'Coastal upwelling, tidal fronts & Zhejiang nearshore dynamics' },
+  { id: 'changjiang', name: 'Yangtze Estuary', bbox: [120.5, 30, 124, 32.5], description: 'River plume stratification & summer hypoxia zone' },
   { id: 'nino34', name: 'Nino 3.4', bbox: [-170, -5, -120, 5], description: 'Canonical equatorial Pacific ENSO monitoring box' },
-  { id: 'bay_of_bengal', name: 'Bay of Bengal', bbox: [80, 5, 96, 22], description: 'Freshwater stratification & barrier layer dynamics' },
-  { id: 'north_atlantic', name: 'N. Atlantic', bbox: [-65, 35, -10, 65], description: 'Gulf Stream extension & deep mixed layers' },
-  { id: 'southern_ocean', name: 'Southern Ocean', bbox: [-70, -68, 80, -40], description: 'Antarctic Circumpolar Current fronts' },
-  { id: 'arctic', name: 'Arctic', bbox: [-180, 66, 180, 84], description: 'Sea-ice marginal zone & halocline' },
-  { id: 'global', name: 'Global', bbox: [-180, -75, 180, 75], description: 'Full global domain' },
+  { id: 'global', name: 'Global', bbox: [-180, -75, 180, 75], description: 'Full global ocean domain' },
 ];
 
 export function getBasinLabel(id: string, locale: Locale = getLocale()): string {

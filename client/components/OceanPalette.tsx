@@ -27,44 +27,45 @@ export function OceanPalette({ state, ctx, onClose }: { state: StudioState; ctx:
     const gAgent = t('palette.group.agent', undefined, locale);
     const gDatasets = t('palette.group.datasets', undefined, locale);
     const gBasins = t('palette.group.basins', undefined, locale);
-    const hAtlas = t('tab.atlas', undefined, locale);
-    const hExplore = t('tab.explore', undefined, locale);
-    const hData = t('tab.data', undefined, locale);
-    const hBrief = t('tab.brief', undefined, locale);
+    const hData = t('v5.tab.data', undefined, locale);
+    const hVisual = t('v5.tab.visual', undefined, locale);
+    const hAnalysis = t('v5.tab.analysis', undefined, locale);
+    const hForecast = t('v5.tab.forecast', undefined, locale);
+    const hResearch = t('v5.tab.research', undefined, locale);
 
     const all: PaletteItem[] = [
       {
-        key: 'lens-atlas',
+        key: 'lens-data',
         group: gViews,
-        label: t('palette.item.atlas', undefined, locale),
-        hint: hAtlas,
-        searchText: 'atlas map observatory bathymetry datasets',
-        icon: Compass,
-        run: () => patchStudio({ activeTab: 'observatory' }),
+        label: t('v5.palette.data', undefined, locale),
+        hint: hData,
+        searchText: 'data map acquire oisst argo benchmark datasets',
+        icon: Database,
+        run: () => patchStudio({ activeTab: 'data' }),
       },
       {
-        key: 'lens-fields',
+        key: 'lens-visual',
         group: gViews,
-        label: t('palette.item.fields', undefined, locale),
-        hint: hExplore,
-        searchText: 'explore plots map currents section timeseries 4d',
+        label: t('v5.palette.visual', undefined, locale),
+        hint: hVisual,
+        searchText: 'visual plot map currents section timeseries 4d',
         icon: LineChart,
-        run: () => patchStudio({ activeTab: 'analysis', activeSubLab: 'plots' }),
+        run: () => patchStudio({ activeTab: 'visual' }),
       },
       {
-        key: 'lens-qc',
+        key: 'lens-analysis',
         group: gViews,
-        label: t('palette.item.quality', undefined, locale),
-        hint: hExplore,
-        searchText: 'qartod qc quality spike range anomalies',
-        icon: ShieldCheck,
-        run: () => patchStudio({ activeTab: 'analysis', activeSubLab: 'quality' }),
+        label: t('v5.palette.analysis', undefined, locale),
+        hint: hAnalysis,
+        searchText: 'analysis schema netcdf argo teos10 mld mhw hypoxia anomaly',
+        icon: Waves,
+        run: () => patchStudio({ activeTab: 'analysis', activeSubLab: 'schema' }),
       },
       {
         key: 'lens-argo',
         group: gViews,
         label: t('palette.item.argo', undefined, locale),
-        hint: hExplore,
+        hint: hAnalysis,
         searchText: 'argo teos10 mld ild blt ohc salinity profile',
         icon: Waves,
         run: () => patchStudio({ activeTab: 'analysis', activeSubLab: 'argo' }),
@@ -73,37 +74,28 @@ export function OceanPalette({ state, ctx, onClose }: { state: StudioState; ctx:
         key: 'lens-extremes',
         group: gViews,
         label: t('palette.item.extremes', undefined, locale),
-        hint: hExplore,
-        searchText: 'extremes mhw mcs heatwave hypoxia oxygen',
+        hint: hAnalysis,
+        searchText: 'extremes mhw mcs heatwave hypoxia anomaly',
         icon: Flame,
         run: () => patchStudio({ activeTab: 'analysis', activeSubLab: 'extremes' }),
       },
       {
-        key: 'lens-skill',
+        key: 'lens-forecast',
         group: gViews,
-        label: t('palette.item.skill', undefined, locale),
-        hint: hExplore,
-        searchText: 'skill taylor forecast xihe hycom rmse',
+        label: t('v5.palette.forecast', undefined, locale),
+        hint: hForecast,
+        searchText: 'forecast wenhai xihe hycom glo12 taylor report brief',
         icon: Radar,
-        run: () => patchStudio({ activeTab: 'analysis', activeSubLab: 'evaluate' }),
+        run: () => patchStudio({ activeTab: 'forecast' }),
       },
       {
-        key: 'lens-data',
+        key: 'lens-research',
         group: gViews,
-        label: t('palette.item.data', undefined, locale),
-        hint: hData,
-        searchText: 'data schema variables subset acquire noaa erddap argo',
-        icon: Database,
-        run: () => patchStudio({ activeTab: 'data' }),
-      },
-      {
-        key: 'lens-brief',
-        group: gViews,
-        label: t('palette.item.brief', undefined, locale),
-        hint: hBrief,
-        searchText: 'brief report code python matlab oceangraph xihe replication',
-        icon: FileSpreadsheet,
-        run: () => patchStudio({ activeTab: 'reports' }),
+        label: t('v5.palette.research', undefined, locale),
+        hint: hResearch,
+        searchText: 'research deepresearch oceangraph qartod codegen reproduction skill',
+        icon: ShieldCheck,
+        run: () => patchStudio({ activeTab: 'research' }),
       },
       {
         key: 'agent-focus',
@@ -128,8 +120,9 @@ export function OceanPalette({ state, ctx, onClose }: { state: StudioState; ctx:
         run: () => {
           void selectActiveDataset(ds.path);
           if (ds.header?.kind === 'argo') patchStudio({ activeTab: 'analysis', activeSubLab: 'argo' });
-          else if (ds.header?.kind === 'hindcast') patchStudio({ activeTab: 'analysis', activeSubLab: 'evaluate' });
+          else if (ds.header?.kind === 'hindcast') patchStudio({ activeTab: 'forecast' });
           else if (ds.header?.kind === 'timeseries') patchStudio({ activeTab: 'analysis', activeSubLab: 'extremes' });
+          else patchStudio({ activeTab: 'analysis', activeSubLab: 'schema' });
         },
       });
     }
@@ -144,7 +137,7 @@ export function OceanPalette({ state, ctx, onClose }: { state: StudioState; ctx:
         hint: `[${b.bbox.join(', ')}]`,
         searchText: `${bName} ${b.name} ${bDesc} ${b.description} ${b.bbox.join(' ')}`,
         icon: Compass,
-        run: () => patchStudio({ selectedBasinId: b.id, bbox: b.bbox, activeTab: 'observatory' }),
+        run: () => patchStudio({ selectedBasinId: b.id, bbox: b.bbox, activeTab: 'data' }),
       });
     }
 
