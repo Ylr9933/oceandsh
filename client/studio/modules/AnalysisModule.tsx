@@ -45,8 +45,11 @@ export function AnalysisModule({ state, ctx }: { state: StudioState; ctx: any })
 
   const rawSummaryRes = state.lastResults.summary;
   const summaryRes = rawSummaryRes && (!rawSummaryRes._path || rawSummaryRes._path === schemaPath) ? rawSummaryRes : null;
-  const argoRes = state.lastResults.argo;
-  const eventsRes = state.lastResults.events;
+  const argoRes = state.lastResults.argo?._path === state.scopedPaths.argo ? state.lastResults.argo : null;
+  const mld = argoRes?.summary.mld_lower_bound ? '≥' + argoRes.summary.mld_m : argoRes?.summary.mld_m;
+  const ild = argoRes?.summary.ild_lower_bound ? '≥' + argoRes.summary.ild_m : argoRes?.summary.ild_m;
+  const eventsRes = state.lastResults.events?._path === state.scopedPaths.extremes ? state.lastResults.events : null;
+  const qcRes = state.lastResults.quality?._path === schemaPath ? state.lastResults.quality : null;
 
   const argoDatasets = useMemo(() => filterDatasetsForScope(state.datasets, 'analysis_argo').all, [state.datasets]);
   const argoTargetDs = useMemo(
@@ -76,11 +79,31 @@ export function AnalysisModule({ state, ctx }: { state: StudioState; ctx: any })
       const oxy = extremesVars.find((v: any) => /^(o2|oxygen|dissolved_oxygen|do)$/i.test(v.name));
       if (oxy) { setEventVar(oxy.name); return; }
     }
-    if (!eventVar || !extremesVars.some((v: any) => v.name === eventVar)) {
+    if (eventMode !== 'hypoxia' || !extremesVars.some((v: any) => v.name === eventVar)) {
       const pref = extremesVars.find((v: any) => /^(sst|tos|temp)$/i.test(v.name)) || extremesVars[0];
       setEventVar(pref.name);
     }
   }, [extremesTargetDs?.path, extremesVars.length, eventMode]);
+
+  useEffect(() => {
+    if (!eventsRes) return;
+    setEventMode(eventsRes.summary.mode);
+    setEventVar(eventsRes.summary.variable);
+    if (eventsRes.summary.threshold_sigma) setSigmaThresh(eventsRes.summary.threshold_sigma);
+  }, [eventsRes?.manifest?.run_id]);
+  useEffect(() => {
+    if (argoRes) {
+      setArgoIdx(argoRes.summary.profile_index);
+      const params = argoRes.manifest?.params;
+      if (params?.ref_pressure_dbar != null) setArgoRefP(params.ref_pressure_dbar);
+      if (params?.density_threshold != null) setArgoDelta(params.density_threshold);
+    }
+  }, [argoRes?.manifest?.run_id]);
+
+  useEffect(() => {
+    if (lens === 'extremes' && state.activePath === extremesTargetDs?.path && eventVar !== state.activeVariable
+      && extremesVars.some(v => v.name === eventVar)) patchStudio({ activeVariable: eventVar });
+  }, [eventVar, lens, state.activePath, extremesTargetDs?.path]);
 
   function applyArgoScheme(scheme: 'deboyer' | 'shallow' | 'canonical') {
     setArgoScheme(scheme);
@@ -126,7 +149,8 @@ export function AnalysisModule({ state, ctx }: { state: StudioState; ctx: any })
       {Boolean(activeFigImg) && (
         <FigureStage
           imageUrl={activeFigImg}
-          caption={lens === 'argo' ? t('argo.tsDiagram', undefined, locale) : eventVar}
+          pdfUrl={lens === 'argo' ? (showTsFigure ? argoRes?.artifact_urls?.ts_figure_pdf : argoRes?.artifact_urls?.figure_pdf) : eventsRes?.artifact_urls?.figure_pdf}
+          caption={lens === 'argo' ? t(showTsFigure ? 'argo.tsDiagram' : 'argo.panel4') + ' #' + argoRes.summary.profile_index : eventsRes.summary.mode.toUpperCase() + ' · ' + eventsRes.summary.variable}
           runId={activeFigRunId}
           pinned={Boolean(activeFigRunId && state.pinnedRunIds.includes(activeFigRunId))}
           onPin={activeFigRunId ? () => void togglePinRun(activeFigRunId) : undefined}
@@ -170,6 +194,19 @@ export function AnalysisModule({ state, ctx }: { state: StudioState; ctx: any })
                     { label: t('data.kpi.variables', undefined, locale), value: vars.length },
                   ]}
                 />
+                <div className="ocean-row">
+                  <button type="button" className="ocean-btn ocean-btn-sm" disabled={!!state.busyAction} onClick={() => void executeStudioAction('inspect', { path: schemaPath })}>{t('live.fullInspect')}</button>
+                  {schemaMeta.grid_geometry === 'rectilinear_1d' && <button className="ocean-btn ocean-btn-sm" disabled={!!state.busyAction} onClick={() => void executeStudioAction('subset', { path: schemaPath, bbox: state.bbox })}>{t('data.saveSubset')} · [{state.bbox.join(', ')}]</button>}
+                </div>
+                {schemaMeta.vertical_coordinate?.warning && <div className="ocean-warning-box">{schemaMeta.vertical_coordinate.warning}</div>}
+                {qcRes && <>
+                  <strong>QARTOD · {qcRes.summary.variable} · {qcRes.summary.pass_pct}% PASS</strong>
+                  <div className="ocean-row">
+                    {Object.entries(qcRes.summary.checks).map(([k,n]) => <span key={k} className="ocean-pill">{k} {String(n)}</span>)}
+                    {qcRes.artifact_urls?.dataset_nc && <a className="ocean-btn ocean-btn-sm" href={qcRes.artifact_urls.dataset_nc} download>NetCDF</a>}
+                  </div>
+                  {qcRes.artifact_urls?.figure_png && <FigureStage imageUrl={qcRes.artifact_urls.figure_png} pdfUrl={qcRes.artifact_urls.figure_pdf} caption={'QC · ' + qcRes.summary.variable} />}
+                </>}
                 <div className="oc-var-grid">
                   {vars.map((v: any) => (
                     <div key={v.name} className="oc-var-card">
@@ -182,18 +219,22 @@ export function AnalysisModule({ state, ctx }: { state: StudioState; ctx: any })
                       <div className="ocean-muted" style={{ fontSize: 11 }}>{v.meaning}</div>
                       <div className="ocean-row" style={{ gap: 4, fontSize: 10.5 }}>
                         <span className="oc-param" style={{ height: 20, fontSize: 10 }}>{(v.dims || []).join('×') || 'scalar'}</span>
-                        <span className={`ocean-pill ${v.missing_count > 0 ? 'ocean-pill-warn' : 'ocean-pill-ok'}`} style={{ height: 19, fontSize: 10 }}>{v.missing_pct}%</span>
+                        <span className={`ocean-pill ${v.missing_count > 0 ? 'ocean-pill-warn' : 'ocean-pill-ok'}`} style={{ height: 19, fontSize: 10 }}>{v.missing_pct == null ? t('live.preview') : v.missing_pct + '%'}</span>
                       </div>
-                      <div className="ocean-row" style={{ gap: 4, paddingTop: 2 }}>
-                        <button type="button" className="ocean-btn ocean-btn-sm ocean-btn-primary" disabled={Boolean(state.busyAction)} onClick={() => void executeStudioAction('summary', { path: schemaPath, variable: v.name })}>
-                          <BarChart3 size={11} /> {t('data.varCardStats', undefined, locale)}
-                        </button>
-                        {!schemaTargetDs?.isDerived && (
-                          <button type="button" className="ocean-btn ocean-btn-sm" onClick={() => { void selectScopedDataset('visual', schemaPath); patchStudio({ activeTab: 'visual', activeVariable: v.name }); void executeStudioAction('plot', { path: schemaPath, kind: 'map', variable: v.name }); }}>
-                            <LineChart size={11} /> {t('data.varCardPlot', undefined, locale)}
-                          </button>
-                        )}
-                      </div>
+                      {schemaMeta.format === 'netcdf' && !/^(object|str|[|<>=]?[SU]|datetime)/.test(v.dtype) && <div className="ocean-row" style={{ gap: 4, paddingTop: 2 }}>
+                        <button type="button" className="ocean-btn ocean-btn-sm ocean-btn-primary" disabled={!!state.busyAction} onClick={() => {
+                          patchStudio({activeVariable: v.name, activePath: schemaPath});
+                          void executeStudioAction('summary', { path: schemaPath, variable: v.name });
+                        }}><BarChart3 size={11} /> {t('data.varCardStats')}</button>
+                        {!schemaTargetDs?.header?.flag_only && <button className="ocean-btn ocean-btn-sm" disabled={!!state.busyAction} onClick={() => void executeStudioAction('quality', {path: schemaPath, variable: v.name})}>{t('data.varCardQc')}</button>}
+                        {(schemaMeta.grid_geometry === 'rectilinear_1d' && v.dims.includes(schemaMeta.spatial_bounds?.lat_name) && v.dims.includes(schemaMeta.spatial_bounds?.lon_name) || schemaTargetDs?.header?.has_time && v.dims.includes(schemaMeta.time_coverage?.time_name)) &&
+                          <button type="button" className="ocean-btn ocean-btn-sm" disabled={!!state.busyAction} onClick={() => {
+                            const kind = v.dims.includes(schemaMeta.spatial_bounds?.lat_name) ? 'map' : 'timeseries';
+                            void selectScopedDataset('visual', schemaPath);
+                            patchStudio({ activeTab: 'visual', activeVariable: v.name, plotKind: kind, activeTimeIndex: 0, activeDepthIndex: 0 });
+                            void executeStudioAction('plot', { path: schemaPath, kind, variable: v.name });
+                          }}><LineChart size={11} /> {t('data.varCardPlot')}</button>}
+                      </div>}
                     </div>
                   ))}
                 </div>
@@ -221,9 +262,9 @@ export function AnalysisModule({ state, ctx }: { state: StudioState; ctx: any })
                     </div>
                     <MetricStrip
                       items={[
-                        { label: t('data.kpi.weightedMean', undefined, locale), value: summaryRes.summary.area_weighted_mean ?? summaryRes.summary.mean, unit: formatUnits(summaryRes.summary.units) },
+                        { label: t('live.mean') + ' · ' + summaryRes.summary.weight_mode, value: summaryRes.summary.area_weighted_mean ?? summaryRes.summary.mean, unit: formatUnits(summaryRes.summary.units) },
                         { label: t('data.kpi.stdDev', undefined, locale), value: summaryRes.summary.area_weighted_std ?? summaryRes.summary.std },
-                        { label: t('data.kpi.median', undefined, locale), value: summaryRes.summary.median ?? summaryRes.summary.valid_cells },
+                        { label: t('data.kpi.median', undefined, locale), value: summaryRes.summary.median ?? '—' },
                         { label: t('data.kpi.missingCells', undefined, locale), value: summaryRes.summary.missing_cells ?? 0 },
                       ]}
                     />
@@ -271,7 +312,7 @@ export function AnalysisModule({ state, ctx }: { state: StudioState; ctx: any })
                     </button>
                   ))}
                 </div>
-                {argoRawOnly && (
+                {argoTargetDs?.header?.has_argo_raw && (
                   <div className="ocean-warning-box">
                     <label style={{ display: 'inline-flex', alignItems: 'center', gap: 6, fontSize: 12, cursor: 'pointer' }}>
                       <input type="checkbox" checked={allowRawArgo} onChange={e => setAllowRawArgo(e.target.checked)} />
@@ -281,7 +322,7 @@ export function AnalysisModule({ state, ctx }: { state: StudioState; ctx: any })
                 )}
                 <div className="ocean-row" style={{ justifyContent: 'space-between' }}>
                   {(() => {
-                    const maxProfs = argoRes?.summary?.profile_count ?? null;
+                    const maxProfs = argoTargetDs?.header?.dimensions?.N_PROF ?? argoRes?.summary?.profile_count ?? 1;
                     const maxIdx = typeof maxProfs === 'number' && maxProfs > 0 ? maxProfs - 1 : null;
                     const safeIdx = maxIdx !== null ? Math.min(argoIdx, maxIdx) : argoIdx;
                     return (
@@ -308,15 +349,15 @@ export function AnalysisModule({ state, ctx }: { state: StudioState; ctx: any })
                         <button type="button" aria-pressed={!showTsFigure} onClick={() => setShowTsFigure(false)}>{t('argo.panel4', undefined, locale)}</button>
                         <button type="button" aria-pressed={showTsFigure} onClick={() => setShowTsFigure(true)}>{t('argo.tsDiagram', undefined, locale)}</button>
                       </div>
-                      <button type="button" className="ocean-btn ocean-btn-sm" onClick={() => void askAgent(t('prompt.argoInterpret', { file: activeTargetLabel || 'argo.nc', lat: argoRes.summary.lat, lon: argoRes.summary.lon, mld: argoRes.summary.mld_m, ild: argoRes.summary.ild_m, blt: argoRes.summary.blt_m, thermocline: argoRes.summary.thermocline_m, ohc: argoRes.summary.ohc_0_300m_gj_m2 ?? '—' }, locale))}>
+                      <button type="button" className="ocean-btn ocean-btn-sm" onClick={() => void askAgent(t('prompt.argoInterpret', { file: activeTargetLabel || 'argo.nc', lat: argoRes.summary.lat, lon: argoRes.summary.lon, mld, ild, blt: argoRes.summary.blt_m ?? '—', thermocline: argoRes.summary.thermocline_m, ohc: argoRes.summary.ohc_0_300m_gj_m2 ?? '—' }, locale))}>
                         <MessageSquare size={12} /> {t('argo.interpretBtn', undefined, locale)}
                       </button>
                     </div>
                     <MetricStrip
                       items={[
-                        { label: t('argo.kpi.mld', undefined, locale), value: argoRes.summary.mld_m, unit: 'm' },
-                        { label: t('argo.kpi.ild', undefined, locale), value: argoRes.summary.ild_m, unit: 'm' },
-                        { label: t('argo.kpi.blt', undefined, locale), value: argoRes.summary.blt_m, unit: 'm' },
+                        { label: t('argo.kpi.mld', undefined, locale), value: mld, unit: 'm' },
+                        { label: t('argo.kpi.ild', undefined, locale), value: ild, unit: 'm' },
+                        { label: t('argo.kpi.blt', undefined, locale), value: argoRes.summary.blt_m ?? '—', unit: 'm' },
                         { label: t('argo.kpi.thermocline', undefined, locale), value: argoRes.summary.thermocline_m, unit: 'm' },
                         { label: t('argo.kpi.ohc', undefined, locale), value: argoRes.summary.ohc_0_300m_gj_m2 ?? t('argo.kpi.tooShallow', undefined, locale), unit: argoRes.summary.ohc_0_300m_gj_m2 !== null ? 'GJ m⁻²' : '' },
                       ]}
@@ -406,10 +447,15 @@ export function AnalysisModule({ state, ctx }: { state: StudioState; ctx: any })
                           { label: t('ext.kpi.warmPeak', undefined, locale), value: `+${eventsRes.summary.max_warm_anomaly_c ?? 0}`, unit: '°C' },
                           { label: t('ext.kpi.coldPeak', undefined, locale), value: eventsRes.summary.max_cold_anomaly_c ?? 0, unit: '°C' },
                         ]
-                      : [
+                      : eventsRes.summary.mode === 'hypoxia' ? [
+                          { label: t('ext.kpi.events'), value: eventsRes.summary.event_count },
+                          { label: t('live.minimum'), value: eventsRes.summary.min_observed, unit: formatUnits(eventsRes.summary.units) },
+                          { label: t('live.threshold'), value: eventsRes.summary.threshold, unit: formatUnits(eventsRes.summary.units) },
+                          { label: t('live.duration'), value: eventsRes.summary.max_duration_days, unit: 'd' },
+                        ] : [
                           { label: t('ext.kpi.events', undefined, locale), value: eventsRes.summary.event_count },
                           { label: t('ext.kpi.peak', undefined, locale), value: eventsRes.summary.max_intensity_c ?? 0, unit: '°C' },
-                          { label: t('ext.kpi.days', undefined, locale), value: eventsRes.summary.max_duration_days ?? 0, unit: 'd' },
+                          { label: t('live.duration'), value: eventsRes.summary.max_duration_days ?? 0, unit: 'd' },
                           { label: t('ext.kpi.baseline', undefined, locale), value: eventsRes.summary.baseline_years ?? '—', unit: 'yr' },
                         ]}
                   />

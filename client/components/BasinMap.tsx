@@ -602,7 +602,7 @@ export function BasinMap({
       )}
 
       {/* Basin quick-jump chips (fits single row cleanly at companion sidebar widths) */}
-      <div style={{ display: 'flex', flexWrap: 'nowrap', overflowX: 'auto', gap: 4, scrollbarWidth: 'none', paddingBottom: 1 }}>
+      <div style={{ display: 'flex', flexWrap: 'wrap', gap: 5, paddingBottom: 1 }}>
         {DEFAULT_BASINS.map(basin => (
           <button
             key={basin.id}

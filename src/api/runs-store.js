@@ -1,4 +1,5 @@
-import { existsSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { createHash, randomUUID } from 'node:crypto';
+import { existsSync, realpathSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { basename, isAbsolute, join, relative, resolve } from 'node:path';
 
 const ACTION_TITLES = {
@@ -14,6 +15,7 @@ const ACTION_TITLES = {
   plot: 'Oceanographic Visualization',
   argo: 'Argo TEOS-10 Hydrography',
   events: 'Marine Extremes Detection',
+  forecast: 'Persistence Forecast',
   evaluate: 'Forecast Skill & Taylor Evaluation',
   code: 'Reproducible Code Script',
   reproduce: 'Experiment Replication Check',
@@ -21,6 +23,14 @@ const ACTION_TITLES = {
   oceangraph: 'OceanGraph Literature & XiHe',
   studio_focus: 'Ocean Studio Focus Update',
 };
+
+// Keep large scripts, credentials and report contents out of stream snapshots.
+function viewParams(manifest) {
+  const keys = ['variable', 'kind', 'time_index', 'depth_index', 'u_var', 'v_var', 'bg_var', 'axis',
+    'lead_days', 'obs_var', 'clim_var', 'weight_var', 'common_mask', 'max_gap', 'min_duration',
+    'slice_index', 'cmap', 'profile_index', 'mode', 'threshold_sigma', 'density_threshold', 'ref_pressure_dbar', 'model_vars'];
+  return Object.fromEntries(Object.entries(manifest.params || {}).filter(([key]) => keys.includes(key)));
+}
 
 function buildHumanTitle(action, result = {}) {
   const base = ACTION_TITLES[action] || action.replaceAll('_', ' ');
@@ -42,7 +52,33 @@ function buildHumanTitle(action, result = {}) {
 /**
  * Persistent run ledger and safe artifact resolver backed by <cwd>/artifacts/ocean/manifests.
  */
-export function createRunsStore() {
+export function createRunsStore(sessionId = '') {
+  const pinFile = sessionId ? `.studio-pins-${createHash('sha256').update(sessionId).digest('hex').slice(0, 16)}.json` : '.studio-pins.json';
+  const activity = new Map();
+  function getActivity() {
+    return [...activity.values()].reverse();
+  }
+
+  async function track(action, source, task) {
+    const id = randomUUID();
+    const item = { id, action, source, createdAt: new Date().toISOString(), status: 'running' };
+    activity.set(id, item);
+    emit({ type: 'activity', activity: getActivity() });
+    try {
+      const result = await task();
+      if (result.run) activity.delete(id);
+      else Object.assign(item, { status: result.status, summary: result.summary });
+      return result;
+    } catch (error) {
+      Object.assign(item, { status: 'error', error: error.message });
+      throw error;
+    } finally {
+      const finished = getActivity().filter(a => a.status !== 'running');
+      for (const old of finished.slice(8)) activity.delete(old.id);
+      emit({ type: 'activity', activity: getActivity() });
+    }
+  }
+
   const runs = new Map();
   const order = [];
   const pinnedIds = new Set();
@@ -72,7 +108,7 @@ export function createRunsStore() {
     try {
       const dir = resolve(activeArtifactRoot, 'artifacts', 'ocean');
       mkdirSync(dir, { recursive: true });
-      writeFileSync(join(dir, '.studio-pins.json'), JSON.stringify({ pinnedIds: Array.from(pinnedIds) }, null, 2), 'utf8');
+      writeFileSync(join(dir, pinFile), JSON.stringify({ pinnedIds: Array.from(pinnedIds) }, null, 2), 'utf8');
     } catch {
       // Non-fatal if workspace is read-only
     }
@@ -87,9 +123,13 @@ export function createRunsStore() {
     const urls = {};
     for (const [key, val] of Object.entries(artifacts)) {
       if (typeof val === 'string' && existsSync(val)) {
+        if (key === 'dataset_nc' && ['download', 'float'].includes(result.action)) {
+          urls[key] = `/api/oceandsh/artifact?runId=${encodeURIComponent(runId)}&file=dataset.nc&sessionId=${encodeURIComponent(sessionId)}`;
+          continue;
+        }
         const rel = relative(runDir, val).replace(/\\/g, '/');
         if (!rel.startsWith('..') && !isAbsolute(rel)) {
-          urls[key] = `/api/oceandsh/artifact?runId=${encodeURIComponent(runId)}&file=${encodeURIComponent(rel)}`;
+          urls[key] = `/api/oceandsh/artifact?runId=${encodeURIComponent(runId)}&file=${encodeURIComponent(rel)}&sessionId=${encodeURIComponent(sessionId)}`;
         }
       }
     }
@@ -111,6 +151,12 @@ export function createRunsStore() {
   function hydrateFromDisk(cwd) {
     if (!cwd) return;
     const root = resolve(cwd);
+    if (activeArtifactRoot && root !== activeArtifactRoot) {
+      runs.clear();
+      pinnedIds.clear();
+      order.length = 0;
+      hydratedDirs.clear();
+    }
     activeArtifactRoot = root;
     if (hydratedDirs.has(root)) return;
     hydratedDirs.add(root);
@@ -118,7 +164,7 @@ export function createRunsStore() {
     const oceanDir = join(root, 'artifacts', 'ocean');
     if (!existsSync(oceanDir)) return;
 
-    const pinsFile = join(oceanDir, '.studio-pins.json');
+    const pinsFile = join(oceanDir, pinFile);
     if (existsSync(pinsFile)) {
       try {
         const parsed = JSON.parse(readFileSync(pinsFile, 'utf8'));
@@ -145,6 +191,10 @@ export function createRunsStore() {
       try {
         const m = JSON.parse(readFileSync(mPath, 'utf8'));
         if (!m?.run_id || !m?.action || runs.has(m.run_id)) continue;
+        if (m.run_id !== d.name || resolve(m.run_dir || '') !== runDir) continue;
+        const originFile = join(runDir, '.studio.json');
+        const origin = existsSync(originFile) ? JSON.parse(readFileSync(originFile, 'utf8')) : {};
+        if (origin.sessionId && origin.sessionId !== sessionId) continue;
         const artifacts = {};
         for (const out of m.outputs || []) {
           if (!out?.path || !existsSync(out.path)) continue;
@@ -156,26 +206,31 @@ export function createRunsStore() {
           else if (name === 'figure.pdf' || (name.endsWith('.pdf') && !artifacts.figure_pdf)) artifacts.figure_pdf = out.path;
           else if (name === 'report.html') artifacts.report_html = out.path;
           else if (name === 'report.md') artifacts.report_md = out.path;
+          else if (name.endsWith('.py')) artifacts.script_py = out.path;
+          else if (name.endsWith('.m')) artifacts.script_m = out.path;
           else if (name.endsWith('.nc') && !artifacts.dataset_nc) artifacts.dataset_nc = out.path;
         }
         const fakeResult = decorateArtifacts({ action: m.action, summary: m.summary || {}, artifacts, manifest: m });
         const entry = {
           runId: m.run_id,
           action: m.action,
-          status: 'ok',
+          status: origin.status || 'ok',
           createdAt: m.created_utc || '',
           runDir,
           manifestPath: mPath,
-          sessionId: null,
+          sessionId: origin.sessionId || null,
+          source: origin.source || 'disk',
+          params: viewParams(m),
+
           cwd: root,
           inputPath: m.inputs?.[0]?.path || null,
-          primaryDatasetPath: m.summary?.primary_path || m.summary?.path || artifacts.dataset_nc || m.inputs?.[0]?.path || null,
+          primaryDatasetPath: m.summary?.primary_path || m.summary?.path || (m.action === 'quality' ? m.inputs?.[0]?.path : artifacts.dataset_nc) || m.inputs?.[0]?.path || null,
           humanTitle: buildHumanTitle(m.action, { summary: m.summary }),
           summary: m.summary || {},
           warnings: m.warnings || [],
           artifacts,
           artifactUrls: fakeResult.artifact_urls || {},
-          citations: null,
+          citations: origin.citations || null,
           code: null,
           plan: null,
           pinned: pinnedIds.has(m.run_id),
@@ -189,18 +244,24 @@ export function createRunsStore() {
 
   function record(result, meta = {}) {
     if (meta.cwd) {
-      activeArtifactRoot = resolve(meta.cwd);
       hydrateFromDisk(meta.cwd);
     }
     const decorated = decorateArtifacts(result);
     const runId = decorated?.manifest?.run_id;
     if (!runId) return decorated;
 
-    const inputPath = meta.inputPath || decorated.manifest?.inputs?.[0]?.path || null;
+    const inputPath = decorated.action === 'report' ? null :
+      decorated.manifest?.inputs?.[0]?.path || (meta.inputPath ? resolve(meta.cwd || '.', meta.inputPath) : null);
+    const source = meta.source || 'studio';
+    try {
+      writeFileSync(join(decorated.manifest.run_dir, '.studio.json'), JSON.stringify({
+        source, status: decorated.status, sessionId: sessionId || meta.sessionId, citations: decorated.citations,
+      }));
+    } catch { /* A read-only ledger still works for this session. */ }
     const primaryDatasetPath =
       decorated.summary?.primary_path ||
       decorated.summary?.path ||
-      decorated.artifacts?.dataset_nc ||
+      (decorated.action === 'quality' ? inputPath : decorated.artifacts?.dataset_nc) ||
       inputPath ||
       null;
 
@@ -211,7 +272,9 @@ export function createRunsStore() {
       createdAt: decorated.manifest.created_utc || new Date().toISOString(),
       runDir: decorated.manifest.run_dir,
       manifestPath: decorated.manifest.manifest_path,
-      sessionId: meta.sessionId || null,
+      source,
+      params: viewParams(decorated.manifest),
+      sessionId: sessionId || meta.sessionId || null,
       cwd: meta.cwd || null,
       inputPath,
       primaryDatasetPath,
@@ -221,8 +284,9 @@ export function createRunsStore() {
       artifacts: decorated.artifacts || {},
       artifactUrls: decorated.artifact_urls || {},
       citations: decorated.citations || null,
-      code: decorated.code || null,
-      plan: decorated.plan || null,
+      // Full code and plans stay in the original tool result and artifact files.
+      code: null,
+      plan: null,
       pinned: pinnedIds.has(runId),
     };
 
@@ -273,6 +337,12 @@ export function createRunsStore() {
     if (!cleanName || cleanName.includes('..') || cleanName.startsWith('/') || cleanName.startsWith('\\')) {
       throw new Error('Invalid artifact file path.');
     }
+    if (cleanName === 'dataset.nc' && ['download', 'float'].includes(entry.action) && entry.artifacts.dataset_nc) {
+      const dir = resolve(entry.cwd, 'data', 'ocean', entry.action === 'float' ? 'argo' : 'noaa');
+      const target = realpathSync(entry.artifacts.dataset_nc);
+      if (target !== resolve(dir, basename(target)) || !target.endsWith('.nc')) throw new Error('Invalid dataset path.');
+      return target;
+    }
     const base = resolve(entry.runDir);
     const target = resolve(base, cleanName);
     const rel = relative(base, target);
@@ -282,8 +352,10 @@ export function createRunsStore() {
     if (!existsSync(target)) {
       throw new Error(`Artifact file '${basename(target)}' not found.`);
     }
-    return target;
+    const real = realpathSync(target);
+    if (real !== resolve(realpathSync(base), cleanName)) throw new Error('Invalid artifact link.');
+    return real;
   }
 
-  return { record, list, setPinned, getPinned, resolveArtifactFile, decorateArtifacts, hydrateFromDisk, subscribe };
+  return { track, getActivity, record, list, setPinned, getPinned, resolveArtifactFile, decorateArtifacts, hydrateFromDisk, subscribe };
 }

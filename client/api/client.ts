@@ -6,12 +6,18 @@ export interface ApiEnvelope<T = any> {
   error: { message: string; code?: string } | null;
 }
 
+let currentSession = '';
+export function setApiSession(sessionId = '') { currentSession = sessionId; }
+export function apiUrl(endpoint: string, sessionId = currentSession) {
+  return `/api/oceandsh/${endpoint}?sessionId=${encodeURIComponent(sessionId)}`;
+}
+
 export async function oceanApi<T = any>(
   endpoint: string,
-  options: { method?: 'GET' | 'POST'; body?: unknown; signal?: AbortSignal } = {},
+  options: { method?: 'GET' | 'POST'; body?: unknown; signal?: AbortSignal; sessionId?: string } = {},
 ): Promise<T> {
   const method = options.method || (options.body !== undefined ? 'POST' : 'GET');
-  const res = await fetch(`/api/oceandsh/${endpoint}`, {
+  const res = await fetch(apiUrl(endpoint, options.sessionId), {
     method,
     headers: method === 'POST' ? { 'content-type': 'application/json' } : undefined,
     body: method === 'POST' ? JSON.stringify(options.body ?? {}) : undefined,
@@ -24,8 +30,8 @@ export async function oceanApi<T = any>(
   return payload.data;
 }
 
-export function patchSharedContext(patch: Record<string, unknown>) {
-  return oceanApi('context', { body: { ...patch, updatedBy: 'studio' } }).catch(() => null);
+export function patchSharedContext(patch: Record<string, unknown>, sessionId = currentSession) {
+  return oceanApi('context', { sessionId, body: { ...patch, updatedBy: 'studio' } }).catch(() => null);
 }
 
 export async function sendToAgent(
@@ -35,6 +41,10 @@ export async function sendToAgent(
   options: { autoSend?: boolean; inputActions?: { setDraft?: (text: string) => void; getDraft?: () => string } } = {},
 ): Promise<{ ok: boolean; sent?: boolean; error?: string }> {
   const autoSend = options.autoSend ?? true;
+  if (ctx?.flushContext && sessionId === currentSession) await ctx.flushContext();
+  if (autoSend && currentSession && sessionId && currentSession !== sessionId && ctx?.flushContext) {
+    return { ok: false, error: t('toast.needSessionChat') };
+  }
 
   if (autoSend && typeof ctx?.conversation?.send === 'function') {
     try {
@@ -49,37 +59,10 @@ export async function sendToAgent(
   if (sessionId && ctx?.sessions?.retain && ctx?.conversation?.input) {
     const retained = ctx.sessions.retain(sessionId, { source: 'oceandsh-studio' });
     try {
-      if (autoSend && typeof ctx.conversation.input.for === 'function' && retained?.binding?.ctx) {
-        try {
-          const input = ctx.conversation.input.for(retained.binding.ctx);
-          if (typeof input?.setDraft === 'function' && typeof input?.submit === 'function') {
-            input.setDraft(prompt);
-            input.submit(undefined, 'click');
-            ctx.uiWorkspace?.openSession?.(sessionId);
-            return { ok: true, sent: true };
-          }
-        } catch {
-          // Fall back gracefully to composer draft initialization
-        }
-      }
-      if (typeof ctx.conversation.input.for === 'function' && retained?.binding?.ctx) {
-        try {
-          const inp = ctx.conversation.input.for(retained.binding.ctx);
-          if (!autoSend && typeof inp?.setDraft === 'function') {
-            const existing = typeof inp.getDraft === 'function' ? String(inp.getDraft() || '').trim() : '';
-            inp.setDraft(existing ? `${existing}\n${prompt}` : prompt);
-            inp.focus?.();
-            ctx.uiWorkspace?.openSession?.(sessionId);
-            return { ok: true, sent: false };
-          }
-        } catch {
-          // Fallback to requestDraftInitialization
-        }
-      }
       if (ctx.conversation.input.requestDraftInitialization) {
         const result = ctx.conversation.input.requestDraftInitialization(retained.binding, {
           prompt,
-          whenDraftExists: 'ignore',
+          whenDraftExists: 'append',
         });
         if (result !== 'applied') {
           return { ok: false, error: t('toast.draftExists') };
@@ -87,6 +70,8 @@ export async function sendToAgent(
         ctx.uiWorkspace?.openSession?.(sessionId);
         return { ok: true, sent: false };
       }
+    } catch {
+      return { ok: false, error: t('toast.needSessionChat') };
     } finally {
       retained.release();
     }
@@ -94,7 +79,7 @@ export async function sendToAgent(
 
   if (typeof options.inputActions?.setDraft === 'function') {
     const existing = typeof options.inputActions.getDraft === 'function' ? String(options.inputActions.getDraft() || '').trim() : '';
-    options.inputActions.setDraft(!autoSend && existing ? `${existing}\n${prompt}` : prompt);
+    options.inputActions.setDraft(existing ? `${existing}\n${prompt}` : prompt);
     return { ok: true, sent: false };
   }
   return { ok: false, error: t('toast.needSessionChat') };

@@ -2,15 +2,18 @@ import { useEffect, useState, useSyncExternalStore } from 'react';
 import { MessageSquare, Search } from 'lucide-react';
 import { focusAgentChat } from '../api/client';
 import { BuoyIcon, DolphinIcon, FishIcon, NauticalCompassIcon, OceanWaveIcon, SeagullIcon } from '../components/Icons';
+import { ActivityLog } from '../components/ActivityLog';
 import { OceanPalette } from '../components/OceanPalette';
 import { t, toggleLocale, useLocale } from '../i18n';
 import {
   getStudioState,
   normalizeStudioTab,
   patchStudio,
-  refreshStatusAndCatalog,
-  refreshWorkspace,
+  connectStudio,
+  openRun,
+  showToast,
   selectActiveDataset,
+  selectScopedDataset,
   StudioTabId,
   subscribeStudio,
 } from '../state/studioStore';
@@ -25,14 +28,17 @@ export function OceanStudio({ ctx, useTabInfo, useSessions, useWorkspaces, sessi
   const locale = useLocale();
   const [paletteOpen, setPaletteOpen] = useState(false);
   const tabInfo = useTabInfo?.();
-  const currentSessionId = sessionId || useSessions?.((s: any) => s.current) || undefined;
+  const selectedSession = useSessions?.((s: any) => s.current);
+  const currentSessionId = sessionId || selectedSession || undefined;
+  const visible = tabInfo?.tab?.visible !== false;
   const activeWorkspaceDir = useWorkspaces?.((w: any) => w.current?.path || w.active?.path) || '';
 
   useEffect(() => {
-    void refreshStatusAndCatalog();
-  }, []);
+    if (visible) connectStudio(currentSessionId, activeWorkspaceDir);
+  }, [visible, currentSessionId, activeWorkspaceDir]);
 
   useEffect(() => {
+    if (!visible) return;
     const onKey = (ev: KeyboardEvent) => {
       if ((ev.ctrlKey || ev.metaKey) && ev.key.toLowerCase() === 'k') {
         const ae = document.activeElement as HTMLElement | null;
@@ -45,21 +51,18 @@ export function OceanStudio({ ctx, useTabInfo, useSessions, useWorkspaces, sessi
     };
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);
-  }, []);
-
-  useEffect(() => {
-    if (currentSessionId !== state.sessionId || (activeWorkspaceDir && activeWorkspaceDir !== state.cwd)) {
-      patchStudio({ sessionId: currentSessionId, ...(activeWorkspaceDir ? { cwd: activeWorkspaceDir } : {}) });
-      void refreshWorkspace(activeWorkspaceDir || undefined);
-    } else if (!state.cwd) {
-      void refreshWorkspace();
-    }
-  }, [currentSessionId, activeWorkspaceDir, state.sessionId, state.cwd]);
+  }, [visible]);
 
   const navParams = tabInfo?.tab?.navigation?.params;
   const navRev = tabInfo?.tab?.navigation?.revision;
   useEffect(() => {
-    if (!navParams) return;
+    if (!navParams || !visible) return;
+    if (navParams.action && navParams.runId) {
+      openRun(getStudioState().runs.find(r => r.runId === navParams.runId) || {
+        ...navParams, primaryDatasetPath: navParams.path, source: 'agent',
+      });
+      return;
+    }
     const patch: any = {};
     if (navParams.tab) patch.activeTab = navParams.tab;
     if (navParams.subLab) patch.activeSubLab = navParams.subLab;
@@ -89,6 +92,11 @@ export function OceanStudio({ ctx, useTabInfo, useSessions, useWorkspaces, sessi
   }, [navRev, navParams]);
 
   const currentTab = normalizeStudioTab(state.activeTab);
+  useEffect(() => {
+    if (!visible) return;
+    const pane = document.querySelector<HTMLElement>('.ocean-studio .ocean-scroll');
+    if (pane) pane.scrollTop = 0;
+  }, [currentTab, state.activeSubLab, state.error, state.featuredRunId]);
   const tabScopedPath = currentTab === 'visual'
     ? state.scopedPaths.visual
     : currentTab === 'analysis'
@@ -96,6 +104,14 @@ export function OceanStudio({ ctx, useTabInfo, useSessions, useWorkspaces, sessi
       : currentTab === 'forecast'
         ? state.scopedPaths.forecast
         : state.activePath;
+  useEffect(() => {
+    const current = getStudioState();
+    if (!visible || current.sessionId !== currentSessionId || !tabScopedPath || tabScopedPath === current.activePath) return;
+    const slot = currentTab === 'analysis'
+      ? (state.activeSubLab === 'argo' || state.activeSubLab === 'extremes' ? state.activeSubLab : 'schema')
+      : currentTab === 'visual' || currentTab === 'forecast' ? currentTab : null;
+    if (slot && current.scopedPaths[slot] === tabScopedPath) void selectScopedDataset(slot, tabScopedPath);
+  }, [visible, tabScopedPath, currentTab, state.activeSubLab, currentSessionId]);
   const tabDs = tabScopedPath ? state.datasets.find(d => d.path === tabScopedPath) : null;
   const activeFileName = tabDs?.displayLabel && tabDs.displayLabel !== tabDs.name
     ? tabDs.displayLabel
@@ -121,7 +137,7 @@ export function OceanStudio({ ctx, useTabInfo, useSessions, useWorkspaces, sessi
             {activeFileName && (
               <>
                 <span className="ocean-crumbs-sep">/</span>
-                <span className="ocean-crumbs-here ocean-mono" title={state.activePath}>{activeFileName}</span>
+                <span className="ocean-crumbs-here ocean-mono" title={tabScopedPath}>{activeFileName}</span>
               </>
             )}
           </div>
@@ -150,7 +166,7 @@ export function OceanStudio({ ctx, useTabInfo, useSessions, useWorkspaces, sessi
           <button
             type="button"
             className="ocean-btn ocean-btn-sm"
-            onClick={() => focusAgentChat(ctx, state.sessionId)}
+            onClick={() => { const result = focusAgentChat(ctx, state.sessionId); if (result.error) showToast(result.error); }}
             title={t('topbar.chatTitle', undefined, locale)}
           >
             <MessageSquare size={12} />
@@ -172,7 +188,7 @@ export function OceanStudio({ ctx, useTabInfo, useSessions, useWorkspaces, sessi
 
       <div className="ocean-nav-wrap">
         <nav className="ocean-tabs" role="tablist" aria-label={t('brand.studio', undefined, locale)}>
-          {tabs.map(tab => {
+          {tabs.map((tab, idx) => {
             const Icon = tab.icon;
             const selected = currentTab === tab.id;
             return (
@@ -181,12 +197,22 @@ export function OceanStudio({ ctx, useTabInfo, useSessions, useWorkspaces, sessi
                 type="button"
                 role="tab"
                 aria-selected={selected}
+                tabIndex={selected ? 0 : -1}
+                onKeyDown={e => {
+                  const next = e.key === 'ArrowRight' ? (idx + 1) % tabs.length
+                    : e.key === 'ArrowLeft' ? (idx + tabs.length - 1) % tabs.length
+                    : e.key === 'Home' ? 0 : e.key === 'End' ? tabs.length - 1 : -1;
+                  if (next < 0) return;
+                  e.preventDefault();
+                  e.currentTarget.parentElement?.querySelectorAll<HTMLButtonElement>('[role="tab"]')[next]?.focus();
+                  patchStudio({ activeTab: tabs[next].targetTab });
+                }}
                 className="ocean-tab"
                 onClick={() => patchStudio({ activeTab: tab.targetTab })}
               >
                 <Icon size={13} />
                 <span>{tab.label}</span>
-                {tab.id === 'forecast' && state.pinnedRunIds.length > 0 && (
+                {tab.id === 'research' && state.pinnedRunIds.length > 0 && (
                   <span className="ocean-tab-badge">{state.pinnedRunIds.length}</span>
                 )}
                 {tab.id === 'data' && state.datasets.filter(d => !d.isDerived).length > 0 && (
@@ -197,6 +223,8 @@ export function OceanStudio({ ctx, useTabInfo, useSessions, useWorkspaces, sessi
           })}
         </nav>
       </div>
+
+      <ActivityLog state={state} />
 
       {state.toast && (
         <div
@@ -210,9 +238,10 @@ export function OceanStudio({ ctx, useTabInfo, useSessions, useWorkspaces, sessi
         </div>
       )}
 
-      <div className="ocean-scroll">
+      <div className="ocean-scroll" key={currentSessionId}>
         {state.error && (
-          <div className="ocean-error-box" style={{ marginBottom: 4 }}>
+          <div role="alert" className="ocean-error-box" style={{ marginBottom: 4 }}>
+            <button type="button" style={{float: 'right'}} aria-label={t('live.close')} onClick={() => patchStudio({error: null})}>×</button>
             <strong>{t('topbar.notePrefix', undefined, locale)}</strong> {state.error}
           </div>
         )}
@@ -220,8 +249,8 @@ export function OceanStudio({ ctx, useTabInfo, useSessions, useWorkspaces, sessi
         {currentTab === 'data' && <DataModule state={state} ctx={ctx} />}
         {currentTab === 'visual' && <VisualModule state={state} ctx={ctx} />}
         {currentTab === 'analysis' && <AnalysisModule state={state} ctx={ctx} />}
-        {currentTab === 'forecast' && <ForecastModule state={state} ctx={ctx} />}
-        {currentTab === 'research' && <ResearchModule state={state} ctx={ctx} />}
+        <div hidden={currentTab !== 'forecast'}><ForecastModule state={state} ctx={ctx} /></div>
+        <div hidden={currentTab !== 'research'}><ResearchModule state={state} ctx={ctx} /></div>
       </div>
 
       {paletteOpen && <OceanPalette state={state} ctx={ctx} onClose={() => setPaletteOpen(false)} />}

@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import { Download, MessageSquare, Minus, Pin, Plus } from 'lucide-react';
 import { t, useLocale } from '../i18n';
 
@@ -16,6 +16,8 @@ export function FigureStage({ imageUrl, pdfUrl, caption, runId, pinned, onPin, o
   const locale = useLocale();
   const [zoom, setZoom] = useState(1);
 
+  useEffect(() => setZoom(1), [imageUrl]);
+
   if (!imageUrl) {
     return (
       <div className="ocean-card" style={{ alignItems: 'center', textAlign: 'center', padding: '22px 16px' }}>
@@ -31,7 +33,7 @@ export function FigureStage({ imageUrl, pdfUrl, caption, runId, pinned, onPin, o
           src={imageUrl}
           alt={caption || t('figure.defaultCaption', undefined, locale)}
           className={zoom === 1 ? 'is-fit' : undefined}
-          style={zoom === 1 ? undefined : { transform: `scale(${zoom})`, transformOrigin: 'top center', transition: 'transform 0.15s ease' }}
+          style={zoom === 1 ? undefined : { width: `${zoom * 100}%`, maxWidth: 'none' }}
         />
       </div>
       <div className="ocean-figure-bar">
@@ -39,15 +41,16 @@ export function FigureStage({ imageUrl, pdfUrl, caption, runId, pinned, onPin, o
           {caption || t('figure.defaultCaption', undefined, locale)}
         </span>
         <div className="ocean-row" style={{ gap: 4, flexWrap: 'nowrap' }}>
-          <button type="button" className="ocean-btn ocean-btn-sm ocean-btn-ghost" onClick={() => setZoom(z => Math.max(0.75, +(z - 0.25).toFixed(2)))} title={t('figure.zoomOut', undefined, locale)} aria-label={t('figure.zoomOut', undefined, locale)}>
+          <button type="button" className="ocean-btn ocean-btn-sm ocean-btn-ghost" disabled={zoom <= 0.75} onClick={() => setZoom(z => Math.max(0.75, +(z - 0.25).toFixed(2)))} title={t('figure.zoomOut', undefined, locale)} aria-label={t('figure.zoomOut', undefined, locale)}>
             <Minus size={12} />
           </button>
-          <span className="ocean-muted ocean-mono" style={{ fontSize: 11, minWidth: 34, textAlign: 'center' }}>
+          <button type="button" className="ocean-btn ocean-btn-sm ocean-btn-ghost" title={t('live.reset')} onClick={() => setZoom(1)} style={{ fontSize: 11, minWidth: 34, textAlign: 'center' }}>
             {Math.round(zoom * 100)}%
-          </span>
-          <button type="button" className="ocean-btn ocean-btn-sm ocean-btn-ghost" onClick={() => setZoom(z => Math.min(2.25, +(z + 0.25).toFixed(2)))} title={t('figure.zoomIn', undefined, locale)} aria-label={t('figure.zoomIn', undefined, locale)}>
+          </button>
+          <button type="button" className="ocean-btn ocean-btn-sm ocean-btn-ghost" disabled={zoom >= 2.25} onClick={() => setZoom(z => Math.min(2.25, +(z + 0.25).toFixed(2)))} title={t('figure.zoomIn', undefined, locale)} aria-label={t('figure.zoomIn', undefined, locale)}>
             <Plus size={12} />
           </button>
+          <a className="ocean-btn ocean-btn-sm" href={imageUrl} download><Download size={12} /> PNG</a>
           {pdfUrl && (
             <a className="ocean-btn ocean-btn-sm" href={pdfUrl} target="_blank" rel="noreferrer" download>
               <Download size={12} /> {t('figure.pdf', undefined, locale)}

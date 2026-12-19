@@ -10,8 +10,17 @@ export const inject = ['tools', 'workingDirectory', 'systemPrompt', 'subprocess'
 export function apply(ctx) {
   const stop = new AbortController();
   const bootstrap = createRuntimeBootstrap(ctx.subprocess);
-  const runsStore = createRunsStore();
-  const contextStore = createContextStore(process.cwd());
+  // Tool calls, prompt assembly and the sidebar share a conversation ID.
+  const sessions = new Map();
+  function forSession(sessionId = '') {
+    if (!sessions.has(sessionId)) {
+      sessions.set(sessionId, {
+        runsStore: createRunsStore(sessionId),
+        contextStore: createContextStore(process.cwd()),
+      });
+    }
+    return sessions.get(sessionId);
+  }
 
   ctx.effect(() => () => {
     stop.abort();
@@ -20,16 +29,14 @@ export function apply(ctx) {
 
   registerOceanToolsAndGuidance(ctx, {
     subprocess: ctx.subprocess,
-    runsStore,
-    contextStore,
+    forSession,
   });
 
   ctx.inject(['connection'], scope => {
     registerOceanRoutes(scope, {
       subprocess: ctx.subprocess,
       bootstrap,
-      runsStore,
-      contextStore,
+      forSession,
       defaultCwd: process.cwd(),
     });
   });

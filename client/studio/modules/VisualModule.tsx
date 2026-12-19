@@ -18,11 +18,13 @@ function getVisualScope(kind: 'map' | 'currents' | 'section' | 'timeseries'): Da
 
 export function VisualModule({ state, ctx }: { state: StudioState; ctx: any }) {
   const locale = useLocale();
-  const [plotKind, setPlotKind] = useState<'map' | 'currents' | 'section' | 'timeseries'>('map');
+  const plotKind = state.plotKind;
   const [plotVar, setPlotVar] = useState(state.activeVariable || 'sst');
   const [uVar, setUVar] = useState('u');
   const [vVar, setVVar] = useState('v');
-  const [scalarBg] = useState('speed');
+  const [background, setBackground] = useState('');
+  const [alongLon, setAlongLon] = useState(true);
+  const [sliceIndex, setSliceIndex] = useState<number>();
   const [cmapName, setCmapName] = useState('auto');
 
   const scope = getVisualScope(plotKind);
@@ -38,41 +40,60 @@ export function VisualModule({ state, ctx }: { state: StudioState; ctx: any }) {
   const targetMeta = targetPath ? state.scopedInspectCache[targetPath]?.metadata : null;
 
   useEffect(() => {
+    if (state.scopedPaths.visual && !state.datasets.some(d => d.path === state.scopedPaths.visual)) return;
     if (targetPath && targetPath !== state.scopedPaths.visual) {
       void selectScopedDataset('visual', targetPath);
     }
-  }, [targetPath, state.scopedPaths.visual]);
+  }, [targetPath, state.scopedPaths.visual, state.datasets]);
 
+  const sb = targetMeta?.spatial_bounds;
+  const time = targetMeta?.time_coverage?.time_name;
+  const vertical = targetMeta?.vertical_coordinate;
+  const sizes = targetMeta?.dimensions || {};
+  const coords = targetMeta?.coord_values || {};
   const vars = useMemo(() => {
-    const raw = Array.isArray(targetMeta?.variables) ? targetMeta.variables : (targetDs?.header?.variables || []);
-    return raw.filter((v: any) => !isFlagVariableName(String(v.name)));
-  }, [targetMeta, targetDs]);
-
-  const coordsMeta = targetMeta?.coordinates || {};
-  const timeValues = Array.isArray(coordsMeta.time_values) ? coordsMeta.time_values : [];
-  const depthValues = Array.isArray(coordsMeta.depth_values) ? coordsMeta.depth_values : [];
-  const selectedVarMeta = vars.find((v: any) => v.name === (plotVar || vars[0]?.name));
-  const selectedDims: string[] = Array.isArray(selectedVarMeta?.dims) ? selectedVarMeta.dims : [];
-  const hasTime = timeValues.length > 1 && selectedDims.some(d => /^(time|t)$/i.test(d));
-  const hasDepth = depthValues.length > 1 && selectedDims.some(d => /^(depth|zlev|lev|pres)/i.test(d));
+    const raw = targetMeta?.variables || targetDs?.header?.variables || [];
+    return raw.filter((v: any) => {
+      if (isFlagVariableName(v.name)) return false;
+      if (!targetMeta) return true;
+      if (plotKind === 'timeseries') return v.dims.includes(time);
+      return v.dims.includes(sb?.lat_name) && v.dims.includes(sb?.lon_name)
+        && (plotKind !== 'section' || v.dims.includes(vertical?.name));
+    });
+  }, [targetMeta, targetDs, plotKind]);
+  const selected = vars.find((v: any) => v.name === (plotKind === 'currents' ? uVar : plotVar));
+  const nTime = selected?.dims.includes(time) ? sizes[time] || 0 : 0;
+  const nDepth = selected?.dims.includes(vertical?.name) ? sizes[vertical.name] || 0 : 0;
+  const hasTime = nTime > 1 && plotKind !== 'timeseries';
+  const hasDepth = nDepth > 1 && plotKind !== 'section';
+  const timeIndex = hasTime ? Math.min(state.activeTimeIndex, nTime - 1) : 0;
+  const depthIndex = hasDepth ? Math.min(state.activeDepthIndex, nDepth - 1) : 0;
+  const across = alongLon ? sb?.lat_name : sb?.lon_name;
+  const sectionCount = sizes[across] || 1;
+  const sectionIndex = Math.min(sliceIndex ?? Math.floor(sectionCount / 2), sectionCount - 1);
+  const sectionCoord = coords[alongLon ? 'lat' : 'lon']?.[sectionIndex];
+  const components = vars.filter((v: any) => /^(u|v|uo|vo|[uv]_vel|[uv]gos)$/i.test(v.name) || /eastward|northward/.test(v.standard_name));
+  const plotRes = state.lastResults.plot?._path === targetPath ? state.lastResults.plot : null;
+  const currentImg = plotRes?.artifact_urls?.figure_png;
+  const currentPdf = plotRes?.artifact_urls?.figure_pdf;
+  const currentRunId = plotRes?.manifest?.run_id;
+  const currentCaption = plotRes ? t(('fmt.plotKind.' + plotRes.summary.kind) as any, undefined, locale) + ' · ' + (plotRes.summary.bg_var || plotRes.summary.variable) : '';
 
   useEffect(() => {
-    if (vars.length === 0) return;
-    if (!vars.some((v: any) => v.name === plotVar)) {
-      const pref = vars.find((v: any) => /^(sst|tos|temp)$/i.test(v.name)) || vars[0];
-      setPlotVar(pref.name);
-    }
-    const foundU = vars.find((v: any) => /^(u|uo|u_vel|ugos)$/i.test(v.name));
-    const foundV = vars.find((v: any) => /^(v|vo|v_vel|vgos)$/i.test(v.name));
-    if (foundU) setUVar(foundU.name);
-    if (foundV) setVVar(foundV.name);
-  }, [targetPath, vars.length]);
-
-  const plotRes = state.lastResults.plot;
-  const currentImg = plotRes?.artifact_urls?.figure_png || state.featuredFigureUrl;
-  const currentPdf = plotRes?.artifact_urls?.figure_pdf || state.featuredPdfUrl;
-  const currentRunId = plotRes?.manifest?.run_id || state.featuredRunId;
-  const currentCaption = plotRes ? `${t(`fmt.plotKind.${plotKind}`, undefined, locale)} · ${plotVar}` : state.featuredCaption;
+    if (state.activeTab !== 'visual' || !vars.length) return;
+    const next = vars.find((v: any) => v.name === state.activeVariable) || vars[0];
+    setPlotVar(next.name);
+    if (targetPath === state.activePath && next.name !== state.activeVariable) patchStudio({ activeVariable: next.name });
+  }, [vars, state.activeVariable, state.activeTab, state.activePath]);
+  useEffect(() => {
+    const params = plotRes?.manifest?.params || {};
+    setUVar(params.u_var || components.find((v: any) => /^(u|uo|u_vel|ugos)$/i.test(v.name))?.name || 'u');
+    setVVar(params.v_var || components.find((v: any) => /^(v|vo|v_vel|vgos)$/i.test(v.name))?.name || 'v');
+    setBackground(params.bg_var || '');
+    setAlongLon(!params.axis || params.axis !== sb?.lat_name);
+    setSliceIndex(params.slice_index);
+    setCmapName(params.cmap || 'auto');
+  }, [targetPath, plotRes, targetMeta]);
 
   async function loadBenchmark() {
     const res = await executeStudioAction('sample');
@@ -87,7 +108,7 @@ export function VisualModule({ state, ctx }: { state: StudioState; ctx: any }) {
     const prompt = t('v5.visual.promptRefine', {
       kind: t(`fmt.plotKind.${plotKind}`, undefined, locale),
       variable: plotVar || 'sst',
-      file: targetDs ? getDatasetDisplayName(targetDs) : 'active_dataset.nc',
+      file: targetPath || t('live.unknown'),
       caption: currentCaption || plotKind,
     }, locale);
     const res = await sendToAgent(ctx, state.sessionId, prompt, { autoSend: true });
@@ -142,7 +163,7 @@ export function VisualModule({ state, ctx }: { state: StudioState; ctx: any }) {
                 key={kindId}
                 type="button"
                 className={`oc-mode-tile ${tone} ${plotKind === kindId ? 'is-on' : ''}`}
-                onClick={() => setPlotKind(kindId)}
+                aria-pressed={plotKind === kindId} onClick={() => patchStudio({ plotKind: kindId })}
               >
                 <div className="oc-mode-tile-top"><span>{title}</span></div>
                 <span className="oc-mode-tile-sub">{desc}</span>
@@ -181,7 +202,7 @@ export function VisualModule({ state, ctx }: { state: StudioState; ctx: any }) {
                   <div>
                     <div className="oc-chip-label">{t('explore.uVar', undefined, locale)}</div>
                     <div className="oc-chip-group">
-                      {vars.map((v: any) => (
+                      {components.map((v: any) => (
                         <button key={`u-${v.name}`} type="button" className={`oc-chip ${uVar === v.name ? 'is-on tone-mint' : ''}`} onClick={() => setUVar(v.name)}>
                           <span className="ocean-mono">{v.name}</span>
                         </button>
@@ -191,7 +212,7 @@ export function VisualModule({ state, ctx }: { state: StudioState; ctx: any }) {
                   <div>
                     <div className="oc-chip-label">{t('explore.vVar', undefined, locale)}</div>
                     <div className="oc-chip-group">
-                      {vars.map((v: any) => (
+                      {components.map((v: any) => (
                         <button key={`v-${v.name}`} type="button" className={`oc-chip ${vVar === v.name ? 'is-on tone-mint' : ''}`} onClick={() => setVVar(v.name)}>
                           <span className="ocean-mono">{v.name}</span>
                         </button>
@@ -218,50 +239,63 @@ export function VisualModule({ state, ctx }: { state: StudioState; ctx: any }) {
                 </div>
               )}
 
+              {plotKind === 'currents' && <div className="oc-chip-group">
+                <span>{t('live.background')}</span>
+                {['', ...vars.map((v: any) => v.name)].map(v =>
+                  <button type="button" key={v} className={'oc-chip' + (background === v ? ' is-on' : '')} onClick={() => setBackground(v)}>{v || t('live.speed')}</button>)}
+              </div>}
+              {plotKind === 'section' && sb && <div>
+                <div className="oc-chip-group">
+                  {[true, false].map(b => <button type="button" key={String(b)} className={'oc-chip' + (alongLon === b ? ' is-on' : '')} onClick={() => { setAlongLon(b); setSliceIndex(undefined); }}>{t(b ? 'live.longitude' : 'live.latitude')}</button>)}
+                  <span className="ocean-mono">{across} {sectionCoord != null ? sectionCoord + '°' : '#' + sectionIndex}</span>
+                </div>
+                <input type="range" aria-label={across} min={0} max={sectionCount - 1} value={sectionIndex} onChange={e => setSliceIndex(Number(e.target.value))} />
+              </div>}
               {(hasTime || hasDepth) && (
                 <div className="ocean-grid-2">
                   {hasTime && (
                     <div>
                       <div className="oc-chip-label">
                         <span>{t('explore.timeLabel', undefined, locale)}</span>
-                        <span className="ocean-mono">{String(timeValues[state.activeTimeIndex] || state.activeTimeIndex).slice(0, 16)} ({state.activeTimeIndex + 1}/{timeValues.length})</span>
+                        <span className="ocean-mono">{String(coords.time?.[timeIndex] ?? '#' + timeIndex).slice(0, 16)} ({timeIndex + 1}/{nTime})</span>
                       </div>
-                      <input type="range" min={0} max={timeValues.length - 1} value={Math.min(state.activeTimeIndex, timeValues.length - 1)} onChange={e => patchStudio({ activeTimeIndex: Number(e.target.value) })} />
+                      <input type="range" min={0} max={nTime - 1} value={timeIndex} aria-label={t('explore.timeLabel')} onChange={e => patchStudio({ activeTimeIndex: Number(e.target.value) })} />
                     </div>
                   )}
-                  {hasDepth && plotKind !== 'section' && (
+                  {hasDepth && (
                     <div>
                       <div className="oc-chip-label">
                         <span>{t('explore.depthLabel', undefined, locale)}</span>
-                        <span className="ocean-mono">{Number(depthValues[state.activeDepthIndex] ?? 0).toFixed(1)} m ({state.activeDepthIndex + 1}/{depthValues.length})</span>
+                        <span className="ocean-mono">{coords.vertical?.[depthIndex] ?? '#' + depthIndex} {vertical?.units} ({depthIndex + 1}/{nDepth})</span>
                       </div>
-                      <input type="range" min={0} max={depthValues.length - 1} value={Math.min(state.activeDepthIndex, depthValues.length - 1)} onChange={e => patchStudio({ activeDepthIndex: Number(e.target.value) })} />
+                      <input type="range" min={0} max={nDepth - 1} value={depthIndex} aria-label={t('explore.depthLabel')} onChange={e => patchStudio({ activeDepthIndex: Number(e.target.value) })} />
                     </div>
                   )}
                 </div>
               )}
 
-              <div className="oc-chip-group">
+              {plotKind !== 'timeseries' && <div className="oc-chip-group">
                 {(['auto', 'cmo.thermal', 'cmo.haline', 'cmo.balance', 'cmo.speed'] as const).map(cm => (
                   <button key={cm} type="button" className={`oc-chip ${cmapName === cm ? 'is-on tone-sun' : ''}`} onClick={() => setCmapName(cm)}>
                     {cm === 'auto' ? t('explore.cmap.auto', undefined, locale) : cm}
                   </button>
                 ))}
-              </div>
-
+              </div>}
+              {targetMeta && !selected && <span className="ocean-warning-box">{t('live.noData')}</span>}
               <div className="ocean-row">
                 <button
                   type="button"
                   className="ocean-btn ocean-btn-primary"
-                  disabled={!targetPath || Boolean(state.busyAction)}
+                  disabled={!selected || !targetMeta || (plotKind === 'currents' && uVar === vVar) || Boolean(state.busyAction)}
                   onClick={() => void executeStudioAction('plot', {
                     path: targetPath,
                     kind: plotKind,
-                    variable: plotVar || vars[0]?.name || 'sst',
-                    time_index: state.activeTimeIndex,
-                    depth_index: state.activeDepthIndex,
-                    ...(plotKind === 'currents' ? { u_var: uVar, v_var: vVar, scalar_bg: scalarBg } : {}),
-                    ...(cmapName !== 'auto' ? { cmap: cmapName } : {}),
+                    variable: plotKind === 'currents' ? uVar : plotVar || vars[0]?.name || 'sst',
+                    time_index: timeIndex,
+                    depth_index: depthIndex,
+                    ...(plotKind === 'section' ? { axis: alongLon ? sb.lon_name : sb.lat_name, slice_index: sectionIndex } : {}),
+                    ...(plotKind === 'currents' ? { u_var: uVar, v_var: vVar, bg_var: background } : {}),
+                    ...(plotKind !== 'timeseries' && cmapName !== 'auto' ? { cmap: cmapName } : {}),
                   })}
                 >
                   {t('v5.visual.ctaPlot', undefined, locale)}

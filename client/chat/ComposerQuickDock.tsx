@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState, useSyncExternalStore } from 'react';
 import { Compass, Database, ExternalLink, FileSpreadsheet, Sparkles } from 'lucide-react';
-import { focusAgentChat, oceanApi, openStudioTab, sendToAgent } from '../api/client';
+import { focusAgentChat, patchSharedContext, oceanApi, openStudioTab, sendToAgent } from '../api/client';
 import { DEFAULT_BASINS, getBasinLabel } from '../components/BasinMap';
 import { OceanWaveIcon } from '../components/Icons';
 import { formatHeaderBadge, t, useLocale } from '../i18n';
@@ -14,7 +14,9 @@ export function ComposerQuickDock({ ctx, sessionId, useDocumentPortal, useWorksp
   const menuRef = useRef<HTMLDivElement>(null);
   const Portal = useDocumentPortal?.();
   const wsDir = useWorkspaces?.((w: any) => w.current?.path || w.active?.path) || '';
-  const { activePath } = useSyncExternalStore(subscribeStudio, getStudioState, getStudioState);
+  const studio = useSyncExternalStore(subscribeStudio, getStudioState, getStudioState);
+  const connected = sessionId === studio.sessionId;
+  const activePath = connected ? studio.activePath : '';
   const locale = useLocale();
 
   const examples = [
@@ -25,7 +27,9 @@ export function ComposerQuickDock({ ctx, sessionId, useDocumentPortal, useWorksp
 
   useEffect(() => {
     if (!open) return;
-    void oceanApi('workspace', { body: { cwd: wsDir || undefined } })
+    const controller = new AbortController();
+    setDatasets([]);
+    void oceanApi('workspace', { sessionId, signal: controller.signal, body: { cwd: wsDir || undefined } })
       .then(d => setDatasets(d.datasets || []))
       .catch(() => {});
 
@@ -44,10 +48,11 @@ export function ComposerQuickDock({ ctx, sessionId, useDocumentPortal, useWorksp
     document.addEventListener('pointerdown', onDown, true);
     document.addEventListener('keydown', onKey, true);
     return () => {
+      controller.abort();
       document.removeEventListener('pointerdown', onDown, true);
       document.removeEventListener('keydown', onKey, true);
     };
-  }, [open, wsDir]);
+  }, [open, wsDir, sessionId]);
 
   function toggleMenu() {
     if (!open && btnRef.current) {
@@ -114,7 +119,8 @@ export function ComposerQuickDock({ ctx, sessionId, useDocumentPortal, useWorksp
                       type="button"
                       className="ocean-portal-item"
                       onClick={() => {
-                        void selectActiveDataset(ds.path);
+                        if (connected) void selectActiveDataset(ds.path);
+                        else void patchSharedContext({ activePath: ds.path, activeVariable: ds.header?.variables?.[0]?.name }, sessionId);
                         focusAgentChat(ctx, sessionId);
                         setOpen(false);
                       }}
@@ -143,7 +149,9 @@ export function ComposerQuickDock({ ctx, sessionId, useDocumentPortal, useWorksp
                     type="button"
                     className="ocean-btn ocean-btn-sm"
                     onClick={() => {
-                      patchStudio({ selectedBasinId: b.id, bbox: b.bbox });
+                      const patch = { selectedBasinId: b.id, bbox: b.bbox };
+                      if (connected) patchStudio(patch);
+                      else void patchSharedContext(patch, sessionId);
                       focusAgentChat(ctx, sessionId);
                       setOpen(false);
                     }}

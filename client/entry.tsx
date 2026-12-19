@@ -5,6 +5,7 @@ import { OceanToolCard } from './chat/OceanToolCard';
 import { SessionOceanSection } from './chat/SessionOceanSection';
 import { DolphinIcon } from './components/Icons';
 import { getLocale, t, useLocale } from './i18n';
+import { disconnectStudio, flushContext } from './state/studioStore';
 import { OceanStudio } from './studio/OceanStudio';
 import oceanCss from 'oceandsh:styles';
 
@@ -23,6 +24,7 @@ const OCEAN_TOOLS = [
   'ocean_plot',
   'ocean_argo',
   'ocean_events',
+  'ocean_forecast',
   'ocean_evaluate',
   'ocean_code',
   'ocean_run_code',
@@ -53,9 +55,10 @@ export const isPlugin = true;
 
 export function apply(ctx: any) {
   const services: Record<string, any> = {
-    slots: ctx.slots,
+    slots: ctx.slots, flushContext,
   };
 
+  ctx.effect(() => disconnectStudio);
   ctx.effect(() => {
     if (typeof document === 'undefined') return () => {};
     const existing = typeof document.querySelector === 'function'

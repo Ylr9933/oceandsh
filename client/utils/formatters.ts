@@ -119,8 +119,8 @@ export function formatSummaryChips(
     return out;
   }
   if (action === 'argo') {
-    if (s.mld_m !== undefined) out.push({ label: 'MLD', value: `${s.mld_m} m` });
-    if (s.blt_m !== undefined) out.push({ label: 'BLT', value: `${s.blt_m} m` });
+    if (s.mld_m !== undefined) out.push({ label: 'MLD', value: `${s.mld_lower_bound ? '≥' : ''}${s.mld_m} m` });
+    if (s.blt_m != null) out.push({ label: 'BLT', value: `${s.blt_m} m` });
     if (s.valid_levels !== undefined) out.push({ label: t('fmt.chip.levels', undefined, locale), value: String(s.valid_levels) });
     return out;
   }

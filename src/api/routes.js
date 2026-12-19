@@ -1,5 +1,6 @@
-import { readFileSync } from 'node:fs';
-import { mkdir, readFile, writeFile } from 'node:fs/promises';
+import { createReadStream, readFileSync } from 'node:fs';
+import { Readable } from 'node:stream';
+import { mkdir, writeFile } from 'node:fs/promises';
 import { basename, extname, isAbsolute, relative, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { executePythonAction } from '../runtime/python-bridge.js';
@@ -64,7 +65,7 @@ export function createOceanApiHandlers({ subprocess, bootstrap, runsStore, conte
     const body = await req.json().catch(() => ({}));
     const cwd = resolveCwd(body?.cwd);
     runsStore.hydrateFromDisk(cwd);
-    if (body?.cwd && contextStore) {
+    if (body?.cwd && contextStore && contextStore.get().cwd !== cwd) {
       contextStore.update({ cwd }, 'studio');
     }
     const scanned = scanWorkspace(cwd);
@@ -73,7 +74,7 @@ export function createOceanApiHandlers({ subprocess, bootstrap, runsStore, conte
       const cacheKey = `${ds.path}:${ds.bytes}:${ds.modifiedAt}`;
       if (headerCache.has(cacheKey)) {
         ds.header = headerCache.get(cacheKey);
-      } else if (['.nc', '.nc4', '.cdf', '.h5', '.hdf5'].includes(ds.ext) && ncNeed.length < 40) {
+      } else if (['.nc', '.nc4', '.cdf', '.h5', '.hdf5'].includes(ds.ext) && ncNeed.length < 90) {
         ncNeed.push(ds);
       }
     }
@@ -111,6 +112,7 @@ export function createOceanApiHandlers({ subprocess, bootstrap, runsStore, conte
         ds.displayLabel = h.display_label;
       }
     }
+    if (headerCache.size > 500) headerCache.clear();
     return scanned;
   }
 
@@ -120,7 +122,7 @@ export function createOceanApiHandlers({ subprocess, bootstrap, runsStore, conte
     }
     const body = await req.json().catch(() => ({}));
     if (!contextStore) return body;
-    return contextStore.update(body, body?.updatedBy || 'studio');
+    return contextStore.update(body, 'studio');
   }
 
   async function handleEvents(req) {
@@ -140,14 +142,16 @@ export function createOceanApiHandlers({ subprocess, bootstrap, runsStore, conte
         if (contextStore) {
           send('context', contextStore.get());
         }
-        send('runs', { runs: runsStore.list(), pinned: runsStore.getPinned() });
+        send('runs', snapshot());
 
         const unsubCtx = contextStore ? contextStore.subscribe(snap => send('context', snap)) : () => {};
         const unsubRuns = runsStore.subscribe(evt => {
-          if (evt.type === 'pin') {
-            send('runs', { runs: runsStore.list(), pinned: runsStore.getPinned() });
+          if (evt.type === 'activity') {
+            send('activity', evt.activity);
+          } else if (evt.type === 'pin') {
+            send('runs', snapshot());
           } else {
-            send('run', { ...evt, runs: runsStore.list(), pinned: runsStore.getPinned() });
+            send('run', { type: 'run', run: evt.run, ...snapshot() });
           }
         });
         const heartbeat = setInterval(() => {
@@ -211,7 +215,7 @@ export function createOceanApiHandlers({ subprocess, bootstrap, runsStore, conte
       throw new Error('Invalid script path.');
     }
     await mkdir(scriptsDir, { recursive: true });
-    await writeFile(target, content, 'utf8');
+    await writeFile(target, content, { encoding: 'utf8', flag: 'wx' });
     return { savedPath: target, relativePath: `scripts/${rawName}` };
   }
 
@@ -219,16 +223,8 @@ export function createOceanApiHandlers({ subprocess, bootstrap, runsStore, conte
     return loadCoastlinesGeoJson();
   }
 
-  function scheduleSilentAutoInspect(nextPath, cwd, source) {
-    if (!nextPath || !contextStore) return;
-    if (contextStore.get().inspectMeta?.summary?.path === nextPath) return;
-    void executePythonAction(subprocess, 'inspect', { path: nextPath }, { cwd })
-      .then(meta => {
-        if (meta?.metadata && contextStore.get().activePath === nextPath) {
-          contextStore.update({ inspectMeta: meta }, source);
-        }
-      })
-      .catch(() => {});
+  function snapshot() {
+    return { runs: runsStore.list(), pinned: runsStore.getPinned(), activity: runsStore.getActivity() };
   }
 
   async function handleRun(req) {
@@ -245,26 +241,23 @@ export function createOceanApiHandlers({ subprocess, bootstrap, runsStore, conte
     delete params.sessionId;
     delete params.silent;
 
-    const result = await executePythonAction(subprocess, action, params, { cwd, signal: req.signal });
     if (silent && action === 'inspect') {
-      contextStore?.update({ inspectMeta: result, activePath: result?.summary?.path || params?.path }, 'studio');
-      return result;
+      // Prefetches must never change the active dataset or create research evidence.
+      return executePythonAction(subprocess, action, { ...params, preview: true }, { cwd, signal: req.signal });
     }
-    const recorded = runsStore.record(result, { sessionId: body?.sessionId, cwd, inputPath: params?.path });
-    const updatedCtx = contextStore?.syncFromToolResult(action, params, recorded, recorded.run, 'studio');
-    if (action !== 'inspect' && updatedCtx?.activePath && updatedCtx.inspectMeta?.summary?.path !== updatedCtx.activePath) {
-      scheduleSilentAutoInspect(updatedCtx.activePath, cwd, 'studio');
-    }
-    return recorded;
+    const execute = () => executePythonAction(subprocess, action, params, { cwd, signal: req.signal });
+    if (['catalog', 'health', 'scan_headers'].includes(action)) return execute();
+    return runsStore.track(action, 'studio', async () => {
+      const result = await execute();
+      const recorded = runsStore.record(result, { sessionId: body?.sessionId, cwd, inputPath: params?.path });
+      contextStore?.syncFromToolResult(action, params, recorded, recorded.run, 'studio');
+      return recorded;
+    });
   }
 
   async function handleRuns() {
-    const cwd = resolveCwd();
-    runsStore.hydrateFromDisk(cwd);
-    return {
-      runs: runsStore.list(),
-      pinned: runsStore.getPinned(),
-    };
+    runsStore.hydrateFromDisk(resolveCwd());
+    return snapshot();
   }
 
   async function handlePin(req) {
@@ -279,7 +272,7 @@ export function createOceanApiHandlers({ subprocess, bootstrap, runsStore, conte
     const runId = url.searchParams.get('runId');
     const file = url.searchParams.get('file');
     const target = runsStore.resolveArtifactFile(runId, file);
-    const bytes = await readFile(target);
+    const bytes = Readable.toWeb(createReadStream(target));
     const mime = MIME_BY_EXT[extname(target).toLowerCase()] || 'application/octet-stream';
     return new Response(bytes, {
       status: 200,
@@ -306,7 +299,14 @@ export function createOceanApiHandlers({ subprocess, bootstrap, runsStore, conte
 }
 
 export function registerOceanRoutes(ctx, deps) {
-  const routes = createOceanApiHandlers(deps);
+  const handlers = new WeakMap();
+  function routesFor(id) {
+    if (!deps.forSession) return createOceanApiHandlers(deps);
+    const session = deps.forSession(id);
+    if (!handlers.has(session)) handlers.set(session, createOceanApiHandlers({ ...deps, ...session }));
+    return handlers.get(session);
+  }
+  const routes = routesFor('');
   for (const [name, route] of Object.entries(routes)) {
     ctx.effect(() => ctx.connection.fetch.register({
       path: `/api/oceandsh/${name}`,
@@ -314,6 +314,8 @@ export function registerOceanRoutes(ctx, deps) {
       ...(route.methods.includes('POST') ? { requestBody: 'buffered' } : {}),
       async fetch(request) {
         try {
+          const id = new URL(request.url, 'http://localhost').searchParams.get('sessionId') || '';
+          const route = routesFor(id)[name];
           if (route.raw) {
             return await route.handler(request);
           }

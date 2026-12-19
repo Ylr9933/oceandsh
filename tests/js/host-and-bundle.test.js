@@ -13,7 +13,7 @@ import { TOOL_SPECS } from '../../src/tools/catalog.js';
 
 const ROOT = resolve(import.meta.dirname, '..', '..');
 
-test('host plugin registers 21 ocean tools with presentationMeta, 6 skills, 2 system prompts, and clean disposal', () => {
+test('host plugin registers 22 ocean tools with presentationMeta, 6 skills, 2 system prompts, and clean disposal', () => {
   const disposers = [];
   const tools = [];
   const skills = [];
@@ -48,7 +48,7 @@ test('host plugin registers 21 ocean tools with presentationMeta, 6 skills, 2 sy
   applyHost(ctx);
 
   assert.equal(tools.length, Object.keys(TOOL_SPECS).length);
-  assert.equal(tools.length, 21);
+  assert.equal(tools.length, 22);
   for (const t of tools) {
     assert.ok(t.name.startsWith('ocean_'));
     assert.equal(typeof t.output.presentationMeta, 'function');
@@ -194,7 +194,7 @@ test('client bundle registers companion Right-Sidebar Ocean Studio without hijac
   assert.ok(injectedSlots.includes('tool.call.toolview'));
   assert.ok(injectedSlots.includes('conversation.session.panel.section'));
   assert.equal(registeredTabTypes[0].id, 'oceandsh/studio');
-  assert.equal(registeredSlots.filter(s => s.opts.name === 'tool.call.toolview').length, 21);
+  assert.equal(registeredSlots.filter(s => s.opts.name === 'tool.call.toolview').length, 22);
 });
 
 test('contextStore, SSE events stream, save_script safety, and disk run hydration work end-to-end', async () => {

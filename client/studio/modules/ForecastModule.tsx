@@ -1,12 +1,12 @@
-import { useMemo, useState } from 'react';
-import { CheckCircle2, Code2, ExternalLink, MessageSquare, Play } from 'lucide-react';
+import { useEffect, useMemo, useState } from 'react';
+import { MessageSquare, Play } from 'lucide-react';
 import { sendToAgent } from '../../api/client';
 import { DatasetPicker } from '../../components/DatasetPicker';
 import { FigureStage } from '../../components/FigureStage';
-import { LogbookIcon, NauticalCompassIcon } from '../../components/Icons';
+import { NauticalCompassIcon } from '../../components/Icons';
 import { t, useLocale } from '../../i18n';
-import { executeStudioAction, selectScopedDataset, showToast, StudioState, togglePinRun } from '../../state/studioStore';
-import { filterDatasetsForScope, getDatasetDisplayName, isFlagVariableName } from '../../utils/datasetCatalog';
+import { executeStudioAction, patchStudio, selectScopedDataset, showToast, StudioState, togglePinRun } from '../../state/studioStore';
+import { filterDatasetsForScope, isFlagVariableName } from '../../utils/datasetCatalog';
 
 export function ForecastModule({ state, ctx }: { state: StudioState; ctx: any }) {
   const locale = useLocale();
@@ -14,7 +14,18 @@ export function ForecastModule({ state, ctx }: { state: StudioState; ctx: any })
   const [leadDays, setLeadDays] = useState<3 | 7 | 10 | 30>(7);
   const [fcstVars, setFcstVars] = useState<string[]>(['sst', 'uv']);
   const [runMode, setRunMode] = useState<'product' | 'cloud' | 'cluster'>('product');
-  const [reportTitle, setReportTitle] = useState('');
+  const [obs, setObs] = useState('');
+  const [models, setModels] = useState<string[]>([]);
+  const [days, setDays] = useState(7);
+  const [baselineVar, setBaselineVar] = useState('');
+  const [initialPath, setInitialPath] = useState('');
+  const grids = filterDatasetsForScope(state.datasets, 'forecast_initial').all;
+  const grid = grids.find(d => d.path === initialPath)
+    || grids.find(d => d.path === state.scopedPaths.visual && d.runAction !== 'forecast')
+    || grids.find(d => !d.isDerived && d.runAction !== 'forecast') || grids[0];
+  const fields = (grid?.header?.variables || []).filter(v => v.dims.some(dim => /^(time|time_counter|date|t)$/i.test(dim)) && !isFlagVariableName(v.name));
+  const field = fields.find(v => v.name === baselineVar)?.name || fields[0]?.name;
+  const baseline = state.lastResults.forecast;
 
   const validHindcasts = useMemo(
     () => filterDatasetsForScope(state.datasets, 'forecast_eval').all,
@@ -25,14 +36,17 @@ export function ForecastModule({ state, ctx }: { state: StudioState; ctx: any })
     [validHindcasts, state.scopedPaths.forecast],
   );
 
-  const evalRes = state.lastResults.evaluate;
-  const reportRes = state.lastResults.report;
-  const ogRes = state.lastResults.oceangraph;
+  const evalRes = state.lastResults.evaluate?._path === hindcastDs?.path ? state.lastResults.evaluate : null;
   const evalRows = evalRes?.summary?.models ? Object.entries(evalRes.summary.models) as [string, any][] : [];
-  const scientificRuns = state.runs.filter(r => r.action !== 'report' && r.action !== 'sample');
-  const pinnedRuns = scientificRuns.filter(r => state.pinnedRunIds.includes(r.runId));
-  const codeRunsCount = scientificRuns.filter(r => r.action === 'code' || r.action === 'run_code' || r.action === 'reproduce').length;
-  const figRunsCount = scientificRuns.filter(r => r.artifactUrls?.figure_png || r.artifactUrls?.ts_figure_png).length;
+  const scoresChanged = evalRes && (obs !== evalRes.summary.obs_var || models.length !== evalRows.length
+    || evalRows.some(([name]) => !models.includes(name)));
+  const allNames = (hindcastDs?.header?.variables || []).map(v => v.name).filter(n => !isFlagVariableName(n));
+  const candidates = allNames.filter(n => !/clim|area|mask|weight/i.test(n));
+  useEffect(() => {
+    const first = evalRes?.summary?.obs_var || candidates.find(n => /^obs/i.test(n)) || '';
+    setObs(first);
+    setModels(evalRes ? Object.keys(evalRes.summary.models) : candidates.filter(n => n !== first && /model|wenhai|xihe|hycom|glo12/i.test(n)));
+  }, [hindcastDs?.path, evalRes]);
 
   function toggleItem(list: string[], setter: (v: string[]) => void, id: string) {
     if (list.includes(id)) {
@@ -50,50 +64,19 @@ export function ForecastModule({ state, ctx }: { state: StudioState; ctx: any })
   }
 
   async function runOneClickEvaluation() {
-    let target = hindcastDs;
-    if (!target) {
-      const hc = await loadReferenceHindcast();
-      target = hc
-        ? {
-          path: hc,
-          name: 'scs_synthetic_hindcast.nc',
-          header: { variables: [{ name: 'obs_sst' }, { name: 'model_wenhai' }, { name: 'model_xihe' }, { name: 'model_hycom' }, { name: 'climatology_sst' }, { name: 'cell_area' }] },
-        } as any
-        : null;
-    }
-    if (!target) return;
-
-    const availNames = (target.header?.variables || [])
-      .map((v: any) => String(v.name))
-      .filter((n: string) => !isFlagVariableName(n));
-    const obsVar = availNames.find((n: string) => /^obs/i.test(n)) || availNames[0];
-    const picked: string[] = [];
-    if (selectedModels.includes('wenhai')) {
-      const w = availNames.find((n: string) => /wenhai/i.test(n));
-      if (w) picked.push(w);
-    }
-    if (selectedModels.includes('xihe')) {
-      const x = availNames.find((n: string) => /xihe/i.test(n));
-      if (x) picked.push(x);
-    }
-    if (selectedModels.includes('hycom')) {
-      const h = availNames.find((n: string) => /hycom|glo12/i.test(n));
-      if (h) picked.push(h);
-    }
-    const fallbackMods = availNames.filter((n: string) => n !== obsVar && !/clim|area|mask/i.test(n));
-    const modelVars = picked.length > 0 ? picked : fallbackMods.slice(0, 3);
-    if (!obsVar || modelVars.length === 0) return;
-    const climVar = availNames.find((n: string) => /clim/i.test(n));
-    const weightVar = availNames.find((n: string) => /area|weight/i.test(n));
-
-    await executeStudioAction('oceangraph', { mode: 'forecast_inspect', path: target.path });
+    if (!hindcastDs || !obs || !models.length) return;
     await executeStudioAction('evaluate', {
-      path: target.path,
-      obs_var: obsVar,
-      model_vars: modelVars,
-      ...(climVar ? { clim_var: climVar } : {}),
-      ...(weightVar ? { weight_var: weightVar } : {}),
+      path: hindcastDs.path, obs_var: obs, model_vars: models, common_mask: true,
+      clim_var: allNames.find(name => /clim/i.test(name)),
+      weight_var: allNames.find(name => /area|weight/i.test(name)),
     });
+  }
+
+  async function runBaseline() {
+    if (!grid || !field) return;
+    setInitialPath(grid.path);
+    const r = await executeStudioAction('forecast', {path: grid.path, variable: field, lead_days: days});
+    if (r) patchStudio({activeVariable: field, activeTimeIndex: 0, activeDepthIndex: 0, plotKind: 'map'});
   }
 
   async function dispatchRemoteForecast() {
@@ -104,45 +87,32 @@ export function ForecastModule({ state, ctx }: { state: StudioState; ctx: any })
       lead: leadDays,
       vars: fcstVars.join(', '),
       mode: modeLabel,
-      file: hindcastDs ? getDatasetDisplayName(hindcastDs) : 'hindcast.nc',
+      file: hindcastDs?.path || t('live.unknown'),
     }, locale);
-    const res = await sendToAgent(ctx, state.sessionId, prompt, { autoSend: true });
+    const res = await sendToAgent(ctx, state.sessionId, prompt + '\n' + t('live.request'), { autoSend: true });
     showToast(res.sent ? t('toast.askedAgent', undefined, locale) : res.ok ? t('toast.stagedPrompt', undefined, locale) : (res.error || t('toast.noSession', undefined, locale)));
-  }
-
-  async function compileOneClickReport() {
-    if (scientificRuns.length === 0) await runOneClickEvaluation();
-    const targets = pinnedRuns.length > 0 ? pinnedRuns : scientificRuns.slice(0, 8);
-    if (targets.length === 0) {
-      showToast(t('reports.toastNeedRun', undefined, locale));
-      return;
-    }
-    const r = await executeStudioAction('report', {
-      manifests: targets.map(x => x.manifestPath),
-      title: reportTitle.trim() || t('reports.briefPlaceholder', undefined, locale),
-      citations: state.lastResults.oceangraph?.citations || [],
-    });
-    if (r) showToast(t('reports.toastCompiled', undefined, locale));
   }
 
   return (
     <div style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>
-      {evalRes?.artifact_urls?.figure_png && (
+      {scoresChanged && <div className="ocean-warning-box">{t('live.changed')}</div>}
+      {evalRes?.artifact_urls?.figure_png && !scoresChanged && (
         <FigureStage
           imageUrl={evalRes.artifact_urls.figure_png}
-          caption={`Taylor · ${evalRes.summary?.best_rmse_model || 'WenHai / XiHe'}`}
+          pdfUrl={evalRes.artifact_urls.figure_pdf}
+          caption={`Taylor · ${evalRes.summary?.best_rmse_model || ''}`}
           runId={evalRes.manifest?.run_id}
           pinned={Boolean(evalRes.manifest?.run_id && state.pinnedRunIds.includes(evalRes.manifest.run_id))}
           onPin={evalRes.manifest?.run_id ? () => void togglePinRun(evalRes.manifest.run_id) : undefined}
-          onDiscuss={() => void sendToAgent(ctx, state.sessionId, t('prompt.skillCompare', { file: hindcastDs ? getDatasetDisplayName(hindcastDs) : 'hindcast.nc', best: evalRes.summary?.best_rmse_model || 'model_wenhai' }, locale), { autoSend: true })}
+          onDiscuss={() => void sendToAgent(ctx, state.sessionId, t('prompt.skillCompare', { file: hindcastDs?.path || t('live.unknown'), best: evalRes.summary?.best_rmse_model || 'model_wenhai' }, locale), { autoSend: true })}
         />
       )}
 
       {/* Card 1: WenHai & XiHe Multi-Model Forecast Platform */}
       <div className="oc-card">
         <div className="oc-card-h">
-          <span className="ocean-card-title"><NauticalCompassIcon size={14} /> <span className="oc-heading-mark">{t('v5.fcst.title', undefined, locale)}</span></span>
-          <span className="ocean-pill ocean-pill-ok">{t('v5.fcst.badge', undefined, locale)}</span>
+          <span className="ocean-card-title"><NauticalCompassIcon size={14} /> <span className="oc-heading-mark">{t('live.available')}</span></span>
+          <span className="ocean-pill ocean-pill-ok">{t('skill.badge')}</span>
         </div>
         <div className="oc-card-b">
           <DatasetPicker
@@ -160,6 +130,86 @@ export function ForecastModule({ state, ctx }: { state: StudioState; ctx: any })
               <span style={{ fontSize: 11.5 }}>{t('ds.empty.forecastDesc', undefined, locale)}</span>
             </div>
           )}
+          {hindcastDs && <>
+            <div className={hindcastDs.origin === 'benchmark' ? 'ocean-warning-box' : 'ocean-muted'}>
+              {hindcastDs.origin === 'benchmark' ? t('live.synthetic') : t('live.scores')}
+            </div>
+            <div className="oc-chip-label">{t('skill.obsVar')}</div>
+            <div className="oc-chip-group">
+              {candidates.map(name => <button type="button" key={name} className={'oc-chip' + (obs === name ? ' is-on' : '')} onClick={() => { setObs(name); setModels(models.filter(m => m !== name)); }}>{name}</button>)}
+            </div>
+            <div className="oc-chip-label">{t('skill.modelsSelected', {n: models.length})}</div>
+            <div className="oc-chip-group">
+              {candidates.filter(name => name !== obs).map(name => <button type="button" key={name} aria-pressed={models.includes(name)} className={'oc-chip' + (models.includes(name) ? ' is-on tone-mint' : '')} onClick={() => setModels(models.includes(name) ? models.filter(n => n !== name) : [...models, name])}>{name}</button>)}
+            </div>
+            <div className="ocean-row">
+              <button type="button" className="ocean-btn ocean-btn-primary" disabled={!!state.busyAction || !obs || !models.length} onClick={() => void runOneClickEvaluation()}>
+                <Play size={12} /> {t('v5.fcst.ctaEvaluate')}
+              </button>
+            </div>
+          </>}
+          {evalRes && !scoresChanged && <div className="ocean-muted">{evalRes.summary.obs_var} · {evalRes.summary.units} · {evalRes.summary.weight_mode}</div>}
+          {evalRows.length > 0 && !scoresChanged && (
+            <div className="ocean-table-wrap">
+              <table className="ocean-table">
+                <thead>
+                  <tr>
+                    <th>{t('skill.colModel', undefined, locale)}</th>
+                    <th>N</th><th>Bias</th><th>MAE</th>
+                    <th>RMSE</th>
+                    <th>r</th>
+                    <th>ACC</th>
+                    <th>{t('skill.colSkill', undefined, locale)}</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {evalRows.map(([mName, m]) => (
+                    <tr key={mName}>
+                      <td><strong>{mName}</strong></td>
+                      <td>{m.n_paired}</td><td>{m.bias}</td><td>{m.mae}</td>
+                      <td className="ocean-mono">{m.rmse}</td>
+                      <td className="ocean-mono">{m.pearson_r ?? '—'}</td>
+                      <td className="ocean-mono">{m.acc ?? '—'}</td>
+                      <td className="ocean-mono">{m.skill_score ?? m.murphy_skill_score ?? '—'}</td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+          )}
+        </div>
+      </div>
+
+      <div className="oc-card">
+        <div className="oc-card-h"><strong>{t('fmt.tool.ocean_forecast')}</strong></div>
+        <div className="oc-card-b">
+          <div className="ocean-muted">{t('live.persist')}</div>
+          <DatasetPicker label={t('live.initial')} scope="forecast_initial" datasets={state.datasets}
+            selectedPath={grid?.path || ''} onSelect={path => { setInitialPath(path); setBaselineVar(''); }} />
+          {grid?.origin === 'benchmark' && <div className="ocean-warning-box">{t('live.synthetic')}</div>}
+          {!field ? <button className="ocean-btn" onClick={() => patchStudio({activeTab: 'visual'})}>{t('live.noSeries')}</button> : <>
+            <div className="oc-chip-group">
+              {fields.map(v => <button className={'oc-chip' + (field === v.name ? ' is-on' : '')} key={v.name} onClick={() => setBaselineVar(v.name)}>{v.name}</button>)}
+            </div>
+            <div className="oc-chip-group">
+              {[1, 3, 7, 10, 30].map(n => <button className={'oc-chip' + (days === n ? ' is-on tone-sun' : '')} key={n} onClick={() => setDays(n)}>{t('v5.fcst.leadDays', {n})}</button>)}
+              <button className="ocean-btn ocean-btn-primary" disabled={!!state.busyAction} onClick={() => void runBaseline()}>{t('fmt.tool.ocean_forecast')}</button>
+            </div>
+          </>}
+          {baseline?.artifacts?.dataset_nc && <div className="ocean-row">
+            <div className="ocean-muted" style={{overflowWrap: 'anywhere'}}>{t('live.last')} · {baseline.run?.inputPath?.split(/[\\/]/).pop() || baseline.inputPath?.split(/[\\/]/).pop()}</div>
+            <span className="ocean-mono">{baseline.summary.variable} · {baseline.summary.reference_time.slice(0,16)} → {baseline.summary.valid_until.slice(0,16)}</span>
+            <a className="ocean-btn" download href={baseline.artifact_urls.dataset_nc}>NetCDF</a>
+            <button className="ocean-btn" onClick={() => {
+              void selectScopedDataset('visual', baseline.artifacts.dataset_nc);
+              patchStudio({activeTab:'visual', plotKind:'map', activeVariable:baseline.summary.variable});
+            }}>{t('v5.data.toVisual')}</button>
+          </div>}
+        </div>
+      </div>
+      <div className="oc-card">
+        <div className="oc-card-h"><strong>{t('live.remote')}</strong></div>
+        <div className="oc-card-b">
           <div>
             <div className="oc-chip-label">{t('v5.fcst.modelsLabel', undefined, locale)}</div>
             <div className="oc-tile-grid cols-3">
@@ -215,85 +265,10 @@ export function ForecastModule({ state, ctx }: { state: StudioState; ctx: any })
           </div>
 
           <div className="ocean-row">
-            <button type="button" className="ocean-btn ocean-btn-primary" disabled={Boolean(state.busyAction)} onClick={() => void runOneClickEvaluation()}>
-              <Play size={12} /> {t('v5.fcst.ctaEvaluate', undefined, locale)}
-            </button>
             <button type="button" className="ocean-btn" onClick={() => void dispatchRemoteForecast()}>
-              <MessageSquare size={12} /> {t('v5.fcst.ctaRemote', undefined, locale)}
+              <MessageSquare size={12} /> {t('v5.fcst.ctaRemote')}
             </button>
           </div>
-
-          {(ogRes?.summary?.wenhai_compatible || ogRes?.summary?.xihe_compatible) && (
-            <div className="ocean-pill ocean-pill-ok" style={{ alignSelf: 'flex-start' }}>
-              <CheckCircle2 size={11} /> {t('v5.fcst.compatPill', undefined, locale)}
-            </div>
-          )}
-
-          {evalRows.length > 0 && (
-            <div className="ocean-table-wrap">
-              <table className="ocean-table">
-                <thead>
-                  <tr>
-                    <th>{t('skill.colModel', undefined, locale)}</th>
-                    <th>Bias</th>
-                    <th>RMSE</th>
-                    <th>r</th>
-                    <th>ACC</th>
-                    <th>{t('skill.colSkill', undefined, locale)}</th>
-                  </tr>
-                </thead>
-                <tbody>
-                  {evalRows.map(([mName, m]) => (
-                    <tr key={mName}>
-                      <td><strong>{mName}</strong></td>
-                      <td className="ocean-mono">{m.bias}</td>
-                      <td className="ocean-mono">{m.rmse}</td>
-                      <td className="ocean-mono">{m.pearson_r}</td>
-                      <td className="ocean-mono">{m.acc ?? '—'}</td>
-                      <td className="ocean-mono">{m.skill_score ?? m.murphy_skill_score ?? '—'}</td>
-                    </tr>
-                  ))}
-                </tbody>
-              </table>
-            </div>
-          )}
-        </div>
-      </div>
-
-      {/* Card 2: One-Click Evidence & Reproducible Report */}
-      <div className="oc-card">
-        <div className="oc-card-h">
-          <span className="ocean-card-title"><LogbookIcon size={14} /> <span className="oc-heading-mark">{t('v5.fcst.reportTitle', undefined, locale)}</span></span>
-          <span className="ocean-pill ocean-pill-sun">{t('reports.autoPinned', { n: Math.min(8, Math.max(1, scientificRuns.length)) }, locale)}</span>
-        </div>
-        <div className="oc-card-b">
-          <div className="ocean-pill ocean-pill-accent" style={{ alignSelf: 'flex-start' }}>
-            <Code2 size={12} /> {t('reports.evidenceSummary', { data: scientificRuns.length, figs: figRunsCount, code: codeRunsCount }, locale)}
-          </div>
-          <div className="ocean-field">
-            <label>{t('reports.briefTitle', undefined, locale)}</label>
-            <input className="ocean-input" value={reportTitle} onChange={e => setReportTitle(e.target.value)} placeholder={t('reports.briefPlaceholder', undefined, locale)} />
-          </div>
-          <div className="ocean-row">
-            <button type="button" className="ocean-btn ocean-btn-primary" disabled={Boolean(state.busyAction)} onClick={() => void compileOneClickReport()}>
-              {t('v5.fcst.ctaReport', undefined, locale)}
-            </button>
-          </div>
-          {reportRes?.artifact_urls?.report_html && (
-            <div className="ocean-row" style={{ gap: 6 }}>
-              {reportRes.summary?.code_evidence_count > 0 && (
-                <span className="ocean-pill ocean-pill-lilac"><Code2 size={11} /> {t('reports.codeEvidenceReady', { n: reportRes.summary.code_evidence_count }, locale)}</span>
-              )}
-              <a className="ocean-btn ocean-btn-sm ocean-btn-blue" href={reportRes.artifact_urls.report_html} target="_blank" rel="noreferrer">
-                <ExternalLink size={12} /> {t('reports.openHtml', undefined, locale)}
-              </a>
-              {reportRes.artifact_urls.report_md && (
-                <a className="ocean-btn ocean-btn-sm" href={reportRes.artifact_urls.report_md} download="ocean-research-brief.md">
-                  {t('reports.exportMd', undefined, locale)}
-                </a>
-              )}
-            </div>
-          )}
         </div>
       </div>
     </div>

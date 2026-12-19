@@ -65,7 +65,7 @@ export function scanWorkspace(rootDir, options = {}) {
     for (const entry of entries) {
       const full = join(dir, entry.name);
       if (entry.isDirectory()) {
-        if (!SKIP_DIRS.has(entry.name)) walk(full, depth + 1);
+        if (!entry.name.startsWith('.partial-') && !SKIP_DIRS.has(entry.name)) walk(full, depth + 1);
         continue;
       }
       if (!entry.isFile()) continue;
@@ -144,11 +144,13 @@ export function scanWorkspace(rootDir, options = {}) {
     const meta = outputMetaByPath.get(resolve(ds.path).toLowerCase());
     if (!meta) return ds;
     const nextOrigin = meta.origin || (meta.action === 'sample' ? 'benchmark' : meta.action === 'download' ? 'noaa' : meta.action === 'float' ? 'argo' : meta.action === 'quality' ? 'derived_qc' : meta.action === 'subset' ? 'derived_subset' : ds.origin);
-    const isDerived = nextOrigin === 'derived_qc' || nextOrigin === 'derived_subset';
-    const nextRole = isDerived ? nextOrigin : ds.role;
+    const isDerived = nextOrigin === 'derived_qc' || nextOrigin === 'derived_subset' || meta.action === 'forecast';
+    const nextRole = meta.action === 'forecast' ? 'grid' : isDerived ? nextOrigin : ds.role;
     const stamp = formatShortStamp(meta.created_utc || ds.modifiedAt);
     let displayLabel = ds.name;
-    if (nextOrigin === 'derived_qc' && meta.variable) {
+    if (meta.action === 'forecast') {
+      displayLabel = ['Persistence', meta.variable, stamp].filter(Boolean).join(' · ');
+    } else if (nextOrigin === 'derived_qc' && meta.variable) {
       displayLabel = stamp ? `qc(${meta.variable}) · ${stamp}` : `qc(${meta.variable})`;
     } else if (nextOrigin === 'derived_subset') {
       displayLabel = stamp ? `${ds.name} · ${stamp}` : ds.name;

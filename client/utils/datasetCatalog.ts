@@ -12,6 +12,7 @@ export type DatasetScope =
   | 'analysis_argo'
   | 'analysis_extremes'
   | 'forecast_eval'
+  | 'forecast_initial'
   | 'all';
 
 const FLAG_SUFFIXES = ['_qartod_flag', '_range_fail', '_spike_fail', '_flatline_fail', '_qc_flag'];
@@ -114,6 +115,10 @@ export function filterDatasetsForScope(datasets: WorkspaceDataset[], scope: Data
         break;
       case 'analysis_extremes':
         ok = role !== 'argo' && role !== 'derived_qc' && !hdr?.flag_only && Boolean(hdr?.has_time || role === 'timeseries');
+        break;
+      case 'forecast_initial':
+        ok = role !== 'argo' && role !== 'derived_qc' && !hdr?.flag_only && !!hdr?.has_latlon
+          && hdr.variables.some(v => !isFlagVariableName(v.name) && v.dims.some(dim => /^(time|time_counter|date|t)$/i.test(dim)));
         break;
       case 'forecast_eval':
         ok = isValidHindcastDataset(ds);

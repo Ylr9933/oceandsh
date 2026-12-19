@@ -1,6 +1,6 @@
-import { useSyncExternalStore } from 'react';
+import { useState, useSyncExternalStore } from 'react';
 import { ExternalLink, Pin } from 'lucide-react';
-import { openStudioTab } from '../api/client';
+import { oceanApi, openStudioTab } from '../api/client';
 import { OceanWaveIcon } from '../components/Icons';
 import { t, useLocale } from '../i18n';
 import { getStudioState, subscribeStudio, togglePinRun } from '../state/studioStore';
@@ -26,6 +26,9 @@ function extractMeta(block: any, toolName: string) {
           action: parsed.action || toolName.replace(/^ocean_/, ''),
           status: parsed.status || 'ok',
           runId: parsed.manifest?.run_id || null,
+          inputPath: parsed.run?.inputPath,
+          params: parsed.run?.params,
+          sessionId: parsed.run?.sessionId,
           manifestPath: parsed.manifest?.manifest_path || null,
           humanTitle: parsed.run?.humanTitle || null,
           primaryDatasetPath: parsed.run?.primaryDatasetPath || parsed.summary?.primary_path || parsed.summary?.path || null,
@@ -49,7 +52,7 @@ const SUBLAB_BY_ACTION: Record<string, { tab: string; subLab?: string }> = {
   download: { tab: 'data' },
   float: { tab: 'analysis', subLab: 'argo' },
   float_search: { tab: 'data' },
-  quality: { tab: 'research' },
+  quality: { tab: 'analysis', subLab: 'schema' },
   plot: { tab: 'visual' },
   argo: { tab: 'analysis', subLab: 'argo' },
   events: { tab: 'analysis', subLab: 'extremes' },
@@ -58,12 +61,15 @@ const SUBLAB_BY_ACTION: Record<string, { tab: string; subLab?: string }> = {
   reproduce: { tab: 'research' },
   code: { tab: 'research' },
   run_code: { tab: 'research' },
-  report: { tab: 'forecast' },
+  forecast: { tab: 'visual' },
+  report: { tab: 'research' },
 };
 
 export function OceanToolCard({ ctx, phase, block, toolName = 'ocean_tool' }: ToolCardProps) {
   const studio = useSyncExternalStore(subscribeStudio, getStudioState, getStudioState);
   const locale = useLocale();
+  const [saved, setSaved] = useState(false);
+  const [pinError, setPinError] = useState('');
 
   if (phase === 'preparing' || phase === 'start' || (!block?.content && !block?.meta)) {
     return (
@@ -103,7 +109,18 @@ export function OceanToolCard({ ctx, phase, block, toolName = 'ocean_tool' }: To
   const overlayUrl = card.artifactUrls?.overlay_png || '';
   const sb = card.summary?.spatial_bounds;
   const overlayBounds = sb ? [sb.west, sb.south, sb.east, sb.north] : undefined;
-  const pinned = Boolean(card.runId && studio.pinnedRunIds.includes(card.runId));
+  const inStudio = !card.sessionId || card.sessionId === studio.sessionId;
+  const pinned = inStudio ? Boolean(card.runId && studio.pinnedRunIds.includes(card.runId)) : saved;
+  async function pin() {
+    setPinError('');
+    if (inStudio) return togglePinRun(card.runId, !pinned);
+    try {
+      const res = await oceanApi('pin', { sessionId: card.sessionId, body: { runId: card.runId, pinned: !pinned } });
+      setSaved(res.entry.pinned);
+    } catch (error: any) {
+      setPinError(error.message);
+    }
+  }
   const title = card.humanTitle || formatToolTitle(toolName, card.action, card.summary, locale);
   const chips = formatSummaryChips(card.action, card.summary, locale);
 
@@ -113,6 +130,10 @@ export function OceanToolCard({ ctx, phase, block, toolName = 'ocean_tool' }: To
       ...dest,
       action: card.action,
       summary: card.summary,
+      params: card.params,
+      status: card.status,
+      inputPath: card.inputPath,
+      humanTitle: card.humanTitle,
       warnings: card.warnings,
       citations: card.citations,
       artifactUrls: card.artifactUrls,
@@ -143,7 +164,7 @@ export function OceanToolCard({ ctx, phase, block, toolName = 'ocean_tool' }: To
             <button
               type="button"
               className={`ocean-btn ocean-btn-sm ${pinned ? 'ocean-btn-primary' : ''}`}
-              onClick={() => void togglePinRun(card.runId, !pinned).catch(() => {})}
+              onClick={() => void pin()}
             >
               <Pin size={11} /> {t(pinned ? 'toolcard.saved' : 'toolcard.pin', undefined, locale)}
             </button>
@@ -151,6 +172,7 @@ export function OceanToolCard({ ctx, phase, block, toolName = 'ocean_tool' }: To
         </div>
       </div>
 
+      {pinError && <div className="ocean-error-box">{pinError}</div>}
       {chips.length > 0 && (
         <div className="ocean-row" style={{ gap: 5 }}>
           {chips.map(ch => (

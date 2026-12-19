@@ -147,11 +147,19 @@ export const TOOL_SPECS = {
       threshold_sigma: num,
       threshold: num,
       direction: { type: 'string', enum: ['below', 'above'] },
-      min_duration: int,
+      min_duration: { type: 'integer', minimum: 1 },
       max_gap: int,
       plot: bool,
     },
     required: ['path'],
+  },
+  forecast: {
+    description: 'Produce a daily persistence baseline NetCDF using only the specified time slice (default last). No learned inference. Use ocean_evaluate for aligned hindcasts.',
+    properties: {
+      path: str, variable: str, time_index: int,
+      lead_days: { type: 'integer', minimum: 1, maximum: 30, default: 7 },
+    },
+    required: ['path', 'variable'],
   },
   evaluate: {
     description: 'Evaluate multi-model ocean forecasts/hindcasts against observations using common-mask pairing and area weights (Bias, MAE, RMSE, cRMSE, r, ACC, Skill Score) plus polar Taylor Diagram.',
@@ -223,7 +231,7 @@ export const TOOL_SPECS = {
   oceangraph: {
     description: 'Bridge to OceanGraph knowledge retrieval for peer-reviewed papers, maritime events, evidence grounding, or XiHe forecast NetCDF inspection.',
     properties: {
-      mode: { type: 'string', enum: ['status', 'search_papers', 'search_events', 'search_evidence', 'xihe_forecast_inspect'], default: 'status' },
+      mode: { type: 'string', enum: ['status', 'search_papers', 'search_events', 'search_evidence', 'forecast_inspect', 'xihe_forecast_inspect'], default: 'status' },
       query: str,
       top_k: int,
       start_date: str,
@@ -236,8 +244,8 @@ export const TOOL_SPECS = {
   studio_focus: {
     description: 'Synchronize Ocean Studio right-sidebar map, study region bbox, active dataset, depth/time slice, NASA SST overlay, or active tab so the scientist sees updates live.',
     properties: {
-      tab: { type: 'string', enum: ['observatory', 'data', 'analysis', 'research', 'reports'] },
-      sub_lab: { type: 'string', enum: ['plots', 'quality', 'argo', 'extremes', 'evaluate'] },
+      tab: { type: 'string', enum: ['data', 'visual', 'analysis', 'forecast', 'research', 'observatory', 'reports'] },
+      sub_lab: { type: 'string', enum: ['schema', 'plots', 'quality', 'argo', 'extremes', 'evaluate'] },
       bbox: bboxProp,
       active_path: str,
       variable: str,

@@ -1,7 +1,7 @@
 import { FormEvent, useState } from 'react';
-import { Code2, FlaskConical, Search, ShieldCheck, Sparkles } from 'lucide-react';
+import { ExternalLink, Code2, FlaskConical, Search, ShieldCheck, Sparkles } from 'lucide-react';
 import { sendToAgent } from '../../api/client';
-import { SeagullIcon } from '../../components/Icons';
+import { LogbookIcon, SeagullIcon } from '../../components/Icons';
 import { t, useLocale } from '../../i18n';
 import { executeStudioAction, showToast, StudioState } from '../../state/studioStore';
 import { getDatasetDisplayName } from '../../utils/datasetCatalog';
@@ -9,6 +9,37 @@ import { getDatasetDisplayName } from '../../utils/datasetCatalog';
 export function ResearchModule({ state, ctx }: { state: StudioState; ctx: any }) {
   const locale = useLocale();
   const [question, setQuestion] = useState('');
+  const [localPath, setLocalPath] = useState('');
+  const [reportTitle, setReportTitle] = useState('');
+  const scriptRun = state.activeResearchSub === 'code' || state.activeResearchSub === 'reproduce'
+    ? Object.values(state.lastResults).filter(r => state.activeResearchSub === 'code'
+      ? ['code', 'run_code'].includes(r.action) : r.action === 'reproduce')
+      .sort((a, b) => String(b.createdAt).localeCompare(String(a.createdAt)))[0] : null;
+  const reportRes = state.lastResults.report;
+  const online = state.statusInfo?.health?.oceangraph_installed && state.statusInfo?.health?.api_key_configured;
+  const scientificRuns = state.runs.filter(r => r.action !== 'report' && r.action !== 'sample' && r.status === 'ok');
+  const pinnedRuns = scientificRuns.filter(r => state.pinnedRunIds.includes(r.runId));
+  const [selection, setSelection] = useState<string[] | null>(null);
+  const targets = selection === null ? (pinnedRuns.length ? pinnedRuns : scientificRuns.slice(0, 8))
+    : scientificRuns.filter(run => selection.includes(run.runId));
+  const targetIds = targets.map(r => r.runId);
+  const codeRunsCount = scientificRuns.filter(r => r.action === 'code' || r.action === 'run_code' || r.action === 'reproduce').length;
+  const figRunsCount = scientificRuns.filter(r => r.artifactUrls?.figure_png || r.artifactUrls?.ts_figure_png).length;
+
+  async function compileOneClickReport() {
+    if (targets.length === 0) {
+      showToast(t('reports.toastNeedRun', undefined, locale));
+      return;
+    }
+    const r = await executeStudioAction('report', {
+      manifests: targets.map(x => x.manifestPath),
+      title: reportTitle.trim() || t('reports.briefPlaceholder', undefined, locale),
+      citations: targets.flatMap(x => x.citations || []),
+    });
+    if (r) showToast(t(r.summary?.all_verified === false ? 'live.integrityFailed' : 'reports.toastCompiled', undefined, locale));
+  }
+
+
   const [ogScope, setOgScope] = useState<'search_papers' | 'search_events' | 'search_evidence'>('search_evidence');
   const ogRes = state.lastResults.oceangraph;
 
@@ -19,24 +50,23 @@ export function ResearchModule({ state, ctx }: { state: StudioState; ctx: any })
     { key: 'forecast', label: t('v5.data.slotForecast', undefined, locale), ds: state.datasets.find(d => d.path === state.scopedPaths.forecast) },
   ].filter(item => Boolean(item.ds));
 
-  const primaryContextDs = slotBadges[0]?.ds || state.datasets.find(d => d.path === state.scopedPaths.schema) || null;
-  const activeName = primaryContextDs ? getDatasetDisplayName(primaryContextDs) : 'active_dataset.nc';
+  const primaryContextDs = state.datasets.find(d => d.path === state.activePath) || slotBadges[0]?.ds || state.datasets.find(d => d.path === state.scopedPaths.schema) || null;
+  const activeName = primaryContextDs?.path || t('live.unknown');
 
   async function launchDeepResearch(customQuestion?: string) {
     const q = (customQuestion ?? question).trim() || t('v5.res.q1Prompt', undefined, locale);
     if (customQuestion) setQuestion(q);
-    if (state.statusInfo?.health?.oceangraph_installed && state.statusInfo?.health?.api_key_configured) {
-      void executeStudioAction('oceangraph', { mode: ogScope, query: q.slice(0, 120), top_k: 6 });
-    }
-    const prompt = t('v5.res.deepResearchPrompt', { question: q, bbox: state.bbox.join(', '), file: activeName }, locale);
+    const evidence = online || localPath.trim() ? await executeStudioAction('oceangraph', {mode: ogScope, query:q, top_k:6, evidence_path:localPath.trim() || undefined}) : null;
+    const prompt = t('v5.res.deepResearchPrompt', { question: q + (evidence ? '\n' + evidence.manifest.manifest_path : ''), bbox: state.bbox.join(', '), file: activeName }, locale);
     const res = await sendToAgent(ctx, state.sessionId, prompt, { autoSend: true });
     showToast(res.sent ? t('v5.res.toastStarted', undefined, locale) : res.ok ? t('toast.stagedPrompt', undefined, locale) : (res.error || t('toast.noSession', undefined, locale)));
   }
 
   function handleSearchLit(ev: FormEvent) {
     ev.preventDefault();
-    const q = question.trim() || t('prompt.labDefaultTopic', undefined, locale);
-    void executeStudioAction('oceangraph', { mode: ogScope, query: q, top_k: 6 });
+    const q = question.trim();
+    if (!q || (!online && !localPath.trim())) return;
+    void executeStudioAction('oceangraph', { mode: ogScope, query: q, top_k: 6, evidence_path: localPath.trim() || undefined });
   }
 
   async function invokeSkill(promptKey: 'v5.skill.qcPrompt' | 'v5.skill.codePrompt' | 'v5.skill.reproPrompt') {
@@ -47,7 +77,17 @@ export function ResearchModule({ state, ctx }: { state: StudioState; ctx: any })
 
   return (
     <div style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>
-      {/* Card 1: Ocean DeepResearch */}
+      {scriptRun && <div className="oc-card">
+        <div className="oc-card-h">{scriptRun.humanTitle || scriptRun.action} · {t(scriptRun.status === 'error' ? 'live.error' : 'live.ok')}</div>
+        <div className="oc-card-b">
+          {scriptRun.warnings?.map((warning: string) => <div key={warning} className="ocean-warning-box">{warning}</div>)}
+          <pre style={{overflow: 'auto', maxHeight: 165}}>{JSON.stringify(scriptRun.summary, null, 2)}</pre>
+          <div className="ocean-row">
+            {Object.entries(scriptRun.artifact_urls || {}).map(([name, url]) =>
+              <a key={name} className="ocean-btn ocean-btn-sm" href={String(url)} download>{name}</a>)}
+          </div>
+        </div>
+      </div>}
       <div className="oc-card">
         <div className="oc-card-h">
           <span className="ocean-card-title"><SeagullIcon size={14} /> <span className="oc-heading-mark">{t('v5.res.title', undefined, locale)}</span></span>
@@ -78,10 +118,12 @@ export function ResearchModule({ state, ctx }: { state: StudioState; ctx: any })
             )}
           </div>
 
+          {!online && <div className="ocean-warning-box">{t('live.connect')}</div>}
+          <input className="ocean-input" value={localPath} onChange={e => setLocalPath(e.target.value)} aria-label={t('live.evidence')} placeholder={t('live.evidence')} />
           <form onSubmit={handleSearchLit} className="oc-search-pill">
             <Search size={14} style={{ color: 'var(--oc-ink-3)', flexShrink: 0 }} />
             <input value={question} onChange={e => setQuestion(e.target.value)} placeholder={t('v5.res.placeholder', undefined, locale)} />
-            <button type="submit" className="ocean-btn ocean-btn-sm" disabled={Boolean(state.busyAction)}>
+            <button type="submit" className="ocean-btn ocean-btn-sm" disabled={!!state.busyAction || !question.trim() || (!online && !localPath.trim())}>
               {t('v5.res.ctaLitSearch', undefined, locale)}
             </button>
           </form>
@@ -89,13 +131,13 @@ export function ResearchModule({ state, ctx }: { state: StudioState; ctx: any })
           <div>
             <div className="oc-chip-label">{t('v5.res.presetsLabel', undefined, locale)}</div>
             <div className="oc-chip-group">
-              <button type="button" className="oc-chip tone-sun" onClick={() => void launchDeepResearch(t('v5.res.q1Prompt', undefined, locale))}>
+              <button type="button" className="oc-chip tone-sun" onClick={() => setQuestion(t('v5.res.q1Prompt', undefined, locale))}>
                 {t('v5.res.q1', undefined, locale)}
               </button>
-              <button type="button" className="oc-chip tone-mint" onClick={() => void launchDeepResearch(t('v5.res.q2Prompt', undefined, locale))}>
+              <button type="button" className="oc-chip tone-mint" onClick={() => setQuestion(t('v5.res.q2Prompt', undefined, locale))}>
                 {t('v5.res.q2', undefined, locale)}
               </button>
-              <button type="button" className="oc-chip" onClick={() => void launchDeepResearch(t('v5.res.q3Prompt', undefined, locale))}>
+              <button type="button" className="oc-chip" onClick={() => setQuestion(t('v5.res.q3Prompt', undefined, locale))}>
                 {t('v5.res.q3', undefined, locale)}
               </button>
             </div>
@@ -132,18 +174,77 @@ export function ResearchModule({ state, ctx }: { state: StudioState; ctx: any })
                 </button>
               ))}
             </div>
-            <button type="button" className="ocean-btn ocean-btn-sm ocean-btn-blue" onClick={() => void sendToAgent(ctx, state.sessionId, t('v5.res.hypothesisPrompt', { file: activeName, bbox: state.bbox.join(', ') }, locale), { autoSend: true })}>
+            <button type="button" className="ocean-btn ocean-btn-sm ocean-btn-blue" onClick={() => void sendToAgent(ctx, state.sessionId, t('live.hypotheses') + ' · ' + question + '\n' + activeName + '\n' + (ogRes?.manifest?.manifest_path || ''), { autoSend: true })}>
               {t('v5.res.ctaHypothesis', undefined, locale)}
             </button>
           </div>
+          {ogRes?.summary?.count === 0 && <div className="ocean-muted">{t('live.noCitations')}</div>}
           {Array.isArray(ogRes?.citations) && ogRes.citations.length > 0 && (
             <div style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
-              {ogRes.citations.slice(0, 4).map((cit: any, idx: number) => (
+              {ogRes.citations.map((cit: any, idx: number) => (
                 <div key={idx} className="oc-var-card">
                   <div style={{ fontWeight: 700, fontSize: 12 }}>{cit.title || cit.id || `#${idx + 1}`}</div>
+                  {/^https?:/i.test(cit.url) && <a target="_blank" rel="noreferrer" href={cit.url}>{cit.doi || cit.url}</a>}
                   {cit.snippet && <div className="ocean-muted" style={{ fontSize: 11.5 }}>{String(cit.snippet).slice(0, 180)}</div>}
                 </div>
               ))}
+            </div>
+          )}
+        </div>
+      </div>
+
+
+      <div className="oc-card">
+        <div className="oc-card-h">
+          <span className="ocean-card-title"><LogbookIcon size={14} /> <span className="oc-heading-mark">{t('v5.fcst.reportTitle', undefined, locale)}</span></span>
+          <span className="ocean-pill ocean-pill-sun">{t('reports.autoPinned', { n: targets.length }, locale)}</span>
+        </div>
+        <div className="oc-card-b">
+          <div className="ocean-pill ocean-pill-accent" style={{ alignSelf: 'flex-start' }}>
+            <Code2 size={12} /> {t('reports.evidenceSummary', { data: scientificRuns.length, figs: figRunsCount, code: codeRunsCount }, locale)}
+          </div>
+          <div className="ocean-field">
+            <details>
+              <summary>{t('live.targets')}</summary>
+              <div className="ocean-row" style={{marginBlock: 6}}>
+                <button type="button" className="ocean-btn ocean-btn-sm" onClick={() => setSelection(null)}>{t('live.resetTargets')}</button>
+                <button type="button" className="ocean-btn ocean-btn-sm" onClick={() => setSelection([])}>{t('live.clearTargets')}</button>
+              </div>
+              <div style={{maxHeight: 220, overflowY: 'auto'}}>
+                {scientificRuns.map(run => <label key={run.runId} style={{display: 'flex', gap: 6, alignItems: 'center', paddingBlock: 4}}>
+                  <input type="checkbox" checked={targetIds.includes(run.runId)} onChange={e =>
+                    setSelection(e.target.checked ? [...targetIds, run.runId] : targetIds.filter(id => id !== run.runId))} />
+                  <span style={{minWidth: 0, overflowWrap: 'anywhere'}}>{run.humanTitle}
+                    <small className="ocean-muted" style={{display: 'block'}}>{run.runId}</small>
+                  </span>
+                </label>)}
+              </div>
+            </details>
+            <label>{t('reports.briefTitle', undefined, locale)}</label>
+            <input className="ocean-input" value={reportTitle} onChange={e => setReportTitle(e.target.value)} placeholder={t('reports.briefPlaceholder', undefined, locale)} />
+          </div>
+          <div className="ocean-row">
+            <button type="button" className="ocean-btn ocean-btn-primary" disabled={!!state.busyAction || !targets.length} onClick={() => void compileOneClickReport()}>
+              {t('v5.fcst.ctaReport', undefined, locale)}
+            </button>
+          </div>
+          {reportRes?.artifact_urls?.report_html && (
+            <div className="ocean-row" style={{ gap: 6 }}>
+              <div className="ocean-muted" style={{width: '100%', overflowWrap: 'anywhere'}}>
+                {t('live.last')} · {reportRes.summary?.title} · {reportRes.summary?.manifest_count}
+              </div>
+              {reportRes.summary?.all_verified === false && <div className="ocean-warning-box">{t('live.integrityFailed')}</div>}
+              {reportRes.summary?.code_evidence_count > 0 && (
+                <span className="ocean-pill ocean-pill-lilac"><Code2 size={11} /> {t('reports.codeEvidenceReady', { n: reportRes.summary.code_evidence_count }, locale)}</span>
+              )}
+              <a className="ocean-btn ocean-btn-sm ocean-btn-blue" href={reportRes.artifact_urls.report_html} target="_blank" rel="noreferrer">
+                <ExternalLink size={12} /> {t('reports.openHtml', undefined, locale)}
+              </a>
+              {reportRes.artifact_urls.report_md && (
+                <a className="ocean-btn ocean-btn-sm" href={reportRes.artifact_urls.report_md} download="ocean-research-brief.md">
+                  {t('reports.exportMd', undefined, locale)}
+                </a>
+              )}
             </div>
           )}
         </div>

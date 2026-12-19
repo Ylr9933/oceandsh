@@ -35,7 +35,7 @@ export function createRuntimeBootstrap(subprocess) {
         ready: Boolean(res.summary?.ready),
         executable: exe,
         bootstrap: { ...state },
-        health: res.summary,
+        health: { ...res.summary, api_key_configured: !!process.env.OCEANGRAPH_API_KEY?.trim() },
       };
     } catch (error) {
       return {

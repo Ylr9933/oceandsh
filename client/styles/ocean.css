@@ -507,7 +507,11 @@ body[data-ds-dark-theme] .oc-heading-mark {
 }
 
 .oc-param {
-  display: inline-flex;
+  display: inline-block;
+  max-width: 100%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  line-height: 20px;
   align-items: center;
   height: 22px;
   padding: 0 8px;
@@ -706,9 +710,9 @@ body[data-ds-dark-theme] .oc-chip.is-on.tone-ink { background: var(--oc-accent);
   gap: 9px;
 }
 
-@media (max-width: 520px) {
+@container (max-width: 550px) {
   .oc-ds-cardgrid {
-    grid-template-columns: 1fr;
+    grid-template-columns: minmax(0, 1fr);
   }
 }
 
@@ -724,6 +728,24 @@ body[data-ds-dark-theme] .oc-chip.is-on.tone-ink { background: var(--oc-accent);
   cursor: pointer;
   transition: transform 0.14s var(--oc-spring), border-color 0.12s ease, box-shadow 0.12s ease, background 0.12s ease;
 }
+
+.oc-ds-card-top, .oc-ds-card-foot {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+}
+.oc-ds-card-foot { flex-wrap: wrap; }
+.oc-ds-card-size { flex-shrink: 0; color: var(--oc-ink-3); font-size: 11px; }
+.oc-ds-card-name, .oc-var-tag {
+  min-width: 0;
+  max-width: 100%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.oc-ds-card-name { font-size: 12px; font-weight: 600; }
+.oc-var-tag { font-size: 11px; color: var(--oc-ink-3); }
 
 .oc-ds-card:hover {
   border-color: var(--oc-border);
@@ -744,9 +766,9 @@ body[data-ds-dark-theme] .oc-chip.is-on.tone-ink { background: var(--oc-accent);
   gap: 8px;
 }
 
-@media (max-width: 480px) {
+@container (max-width: 480px) {
   .oc-var-grid {
-    grid-template-columns: 1fr;
+    grid-template-columns: minmax(0, 1fr);
   }
 }
 
@@ -1236,6 +1258,11 @@ body[data-ds-dark-theme] .ocean-segmented button[aria-pressed='true'] {
 }
 
 /* ---- Crisp Pop-Editorial Tables ---- */
+.ocean-table-wrap {
+  overflow-x: auto;
+  max-width: 100%;
+  min-width: 0;
+}
 .ocean-table {
   width: 100%;
   border-collapse: collapse;
@@ -2143,4 +2170,43 @@ body[data-ds-dark-theme] .ocean-tool-thumb {
 
 .oc-ds-card.is-derived {
   border-style: dashed;
+}
+
+/* Run history stays accessible while the scientist scrolls through a result. */
+.ocean-studio { container-type: inline-size; }
+.oc-log { flex: none; background: var(--oc-surface-alt); border-bottom: 1px solid var(--oc-border-soft); font-size: 11.5px; }
+.oc-log-head, .oc-log-toggle, .oc-log label { display: flex; align-items: center; gap: 6px; white-space: nowrap; }
+.oc-log-head { padding: 0 12px; gap: 14px; }
+.oc-log-toggle { border: 0; padding: 9px 0; color: var(--oc-ink); background: transparent; font: inherit; flex: 1; min-width: 0; cursor: pointer; }
+.oc-log-toggle span { color: var(--oc-ink-2); overflow: hidden; text-overflow: ellipsis; }
+.oc-log-toggle svg { flex: none; }
+.oc-log label, .oc-log summary { cursor: pointer; }
+.oc-log input { margin: 0; accent-color: var(--oc-teal); }
+.oc-log-list { overflow: auto; max-height: min(34vh, 340px); padding: 0 12px; overflow-wrap: anywhere; }
+.oc-log-row { display: grid; gap: 5px; padding: 9px 0; border-top: 1px solid var(--oc-border-soft); }
+.oc-log-row time, .oc-log-row summary { font-size: 11px; color: var(--oc-ink-2); }
+.oc-log-row pre { white-space: pre-wrap; font: 11px/1.5 var(--oc-mono); }
+.ocean-studio :is(button, input, a, summary):focus-visible { outline: 2px solid var(--oc-accent); outline-offset: 2px; }
+.ocean-figure-bar { flex-wrap: wrap; }
+.ocean-figure-bar .ocean-row { flex-wrap: wrap !important; }
+.ocean-figure-viewport { justify-content: safe center; }
+.ocean-figure-viewport img { flex-shrink: 0; }
+@container (max-width: 520px) {
+  .ocean-map-hud-tr { top: 43px; left: 8px; right: auto; }
+  .ocean-map-hud-bl { right: 8px; flex-wrap: wrap; }
+  .oc-context-bar { border-radius: 18px; }
+  .oc-context-main { align-items: flex-start; }
+}
+@container (max-width: 490px) {
+  .ocean-crumbs-here, .ocean-crumbs-sep, .ocean-kbd, .ocean-tab-badge { display: none; }
+  .ocean-tab { padding-inline: 3px; gap: 3px; }
+  .oc-card-h { flex-wrap: wrap; }
+  .ocean-studio-topbar { gap: 4px; padding-inline: 8px; }
+  .ocean-grid-2 { grid-template-columns: minmax(0,1fr); }
+}
+@container (max-width: 390px) {
+  .ocean-tab svg, .ocean-brand-mark { display: none; }
+  .ocean-tab { font-size: 11px; }
+  .ocean-crumbs-root { font-size: 11px; }
+  .oc-tile-grid.cols-3 { grid-template-columns: 1fr; }
 }

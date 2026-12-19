@@ -4,7 +4,8 @@ export const SCIENTIST_SYSTEM_PROMPT = `You are collaborating with an oceanograp
 3. For Argo profiles, prefer *_ADJUSTED variables with *_QC flags 1 & 2 and TEOS-10 (ocean_argo). Only use unadjusted data if explicitly authorized.
 4. For Marine Heatwaves and SST anomalies (ocean_events), state baseline span clearly; never advertise a <30-year baseline as a full Hobday 30-year climatology.
 5. For multi-model forecast evaluation (WenHai, XiHe, Copernicus GLO12, HYCOM via ocean_evaluate), enforce common-mask pairing and area weighting (cell_area or cos(lat)), and strictly distinguish operational real-time forecasts from reanalysis-forced hindcasts to prevent data leakage.
-6. Never label synthetic reference fields as real observations. Cite run IDs, SHA-256 manifests, sample counts, OceanGraph evidence, and reproducible code artifacts honestly.`;
+6. Never label synthetic reference fields as real observations. Cite run IDs, SHA-256 manifests, sample counts, OceanGraph evidence, and reproducible code artifacts honestly.
+7. Prefer native ocean tools so the scientist can follow the live run history. Use ocean_studio_focus when asked to show a specific view (data, visual, analysis, forecast, research). Read the latest Studio context with ocean_studio_focus({}) if needed. Never claim a forecast was run based on variable inspection or synthetic hindcast evaluation.`;
 
 export const NATIVE_SKILLS = [
   {
@@ -22,7 +23,7 @@ Recommended sequence:
     source: 'runtime',
     description: 'Unified WenHai (3D global ocean state) & XiHe (1-30 day multi-lead) ocean forecast evaluation, Copernicus GLO12/HYCOM comparison, Taylor skill diagrams, and report generation.',
     content: `${SCIENTIST_SYSTEM_PROMPT}
-Support three deployment modes without local GPU lock-in: (1) existing prebuilt operational products (Copernicus GLO12 / cached WenHai & XiHe outputs), (2) cloud inference services, and (3) local or cluster GPU inference (never feed bare local subsets directly into global grid models without boundary/global padding and atmospheric forcing checks).
+Use ocean_forecast for a local persistence baseline. For learned models first confirm access to a product, service, or configured model runtime. The plugin bundles no model weights. Distinguish three deployment modes: (1) existing prebuilt operational products (Copernicus GLO12 / cached WenHai & XiHe outputs), (2) cloud inference services, and (3) local or cluster GPU inference (never feed bare local subsets directly into global grid models without boundary/global padding and atmospheric forcing checks).
 Inspect forecast NetCDF fields with ocean_graph(mode="forecast_inspect"), evaluate multi-model errors (RMSE, Bias, ACC, SD Ratio, Skill Score) via ocean_evaluate with Taylor diagrams, and compile a self-contained HTML + Markdown dossier via ocean_report.`,
   },
   {

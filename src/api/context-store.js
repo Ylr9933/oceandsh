@@ -12,8 +12,10 @@ export function createContextStore(initialCwd = '') {
     basemap: 'bathymetry',
     nasaSstEnabled: false,
     nasaSstDate: '2024-05-01',
-    activeTab: 'observatory',
-    activeSubLab: 'plots',
+    activeTab: 'data',
+    plotKind: 'map',
+    followAgent: true,
+    activeSubLab: 'schema',
     activePath: '',
     activeVariable: 'sst',
     activeTimeIndex: 0,
@@ -58,6 +60,17 @@ export function createContextStore(initialCwd = '') {
       }
     }
     if (Object.keys(clean).length === 0) return get();
+    if (Object.hasOwn(clean, 'activePath') && clean.activePath !== context.activePath) {
+      clean.inspectMeta ??= null;
+      clean.activeTimeIndex ??= 0;
+      clean.activeDepthIndex ??= 0;
+      clean.mapOverlayUrl ??= '';
+      clean.mapOverlayBounds ??= null;
+    }
+    if (Object.hasOwn(clean, 'bbox') && (!Array.isArray(clean.bbox) || clean.bbox.length !== 4 ||
+      !clean.bbox.every(Number.isFinite) || clean.bbox[0] >= clean.bbox[2] ||
+      clean.bbox[1] >= clean.bbox[3] || clean.bbox[0] < -180 || clean.bbox[2] > 360 ||
+      clean.bbox[1] < -90 || clean.bbox[3] > 90)) throw new Error('Invalid study bounds.');
     context = {
       ...context,
       ...clean,
@@ -73,10 +86,11 @@ export function createContextStore(initialCwd = '') {
       lastSyncLabel: source === 'agent' ? `Updated from Agent (${runEntry?.humanTitle || action})` : '',
     };
 
+    if (source === 'agent' && !context.followAgent) return get();
     if (runEntry?.cwd) patch.cwd = runEntry.cwd;
     if (action === 'sample' && result.summary?.primary_path) {
       patch.activePath = result.summary.primary_path;
-    } else if ((action === 'download' || action === 'float' || action === 'subset') && result.artifacts?.dataset_nc) {
+    } else if ((action === 'forecast' || action === 'download' || action === 'float' || action === 'subset') && result.artifacts?.dataset_nc) {
       patch.activePath = result.artifacts.dataset_nc;
     } else if (action === 'inspect') {
       patch.inspectMeta = result;
@@ -89,6 +103,23 @@ export function createContextStore(initialCwd = '') {
       patch.activePath = args.path;
     }
 
+    if (source === 'agent') {
+      const views = {
+        plot: 'visual', forecast: 'visual', evaluate: 'forecast', report: 'research', code: 'research',
+        reproduce: 'research', run_code: 'research', oceangraph: 'research',
+        argo: 'analysis', events: 'analysis', summary: 'analysis', inspect: 'analysis', quality: 'analysis',
+        sample: 'data', download: 'data', float_search: 'data', subset: 'data', float: 'analysis',
+      };
+      if (views[action]) patch.activeTab = views[action];
+      if (patch.activeTab === 'analysis') patch.activeSubLab = action === 'events' ? 'extremes' : ['argo','float'].includes(action) ? 'argo' : 'schema';
+    }
+    if (args.variable) patch.activeVariable = args.variable;
+    if (action === 'plot') {
+      patch.plotKind = args.kind || 'map';
+      patch.activeTimeIndex = args.time_index ?? 0;
+      patch.activeDepthIndex = args.depth_index ?? 0;
+    }
+    if (['forecast', 'download', 'sample'].includes(action)) patch.plotKind = 'map';
     const sb = result.metadata?.spatial_bounds || result.summary?.spatial_bounds;
     if (sb && Number.isFinite(sb.west) && Number.isFinite(sb.south) && Number.isFinite(sb.east) && Number.isFinite(sb.north)) {
       const isPoint = Math.abs(sb.east - sb.west) < 0.01 && Math.abs(sb.north - sb.south) < 0.01;
@@ -142,6 +173,7 @@ export function createContextStore(initialCwd = '') {
       `- Active Study ROI [west, south, east, north]: [${context.bbox.join(', ')}] (preset: ${context.selectedBasinId})`,
       `- Map Layers: basemap=${context.basemap}, NASA_MUR_SST=${context.nasaSstEnabled ? `ON (${context.nasaSstDate})` : 'OFF'}`,
     ];
+    lines.push(`- Studio view: ${context.activeTab} / ${context.activeTab === 'visual' ? context.plotKind : context.activeSubLab}`);
     if (context.cwd) lines.push(`- Canonical Workspace Root: ${context.cwd}`);
     if (context.activePath) lines.push(`- Active Dataset in Studio: ${context.activePath}`);
     if (context.activeVariable) {

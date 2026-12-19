@@ -1,4 +1,5 @@
-import { oceanApi, patchSharedContext } from '../api/client';
+import { t } from '../i18n';
+import { apiUrl, setApiSession, oceanApi, patchSharedContext } from '../api/client';
 import {
   getPreferredSlotForDataset,
   pickDefaultDatasetForScope,
@@ -16,9 +17,9 @@ export function normalizeStudioTab(tab?: string | null): 'data' | 'visual' | 'an
     case 'explore':
       return 'analysis';
     case 'forecast':
+      return 'forecast';
     case 'reports':
     case 'brief':
-      return 'forecast';
     case 'research':
       return 'research';
     case 'data':
@@ -76,7 +77,18 @@ export interface WorkspaceDataset {
   header?: DatasetHeaderInfo;
 }
 
+export interface Activity {
+  id: string;
+  createdAt: string;
+  action: string;
+  source: string;
+  status: string;
+  error?: string;
+}
+
 export interface OceanRunEntry {
+  source: string;
+  params?: Record<string, any>;
   runId: string;
   action: string;
   status: string;
@@ -142,6 +154,9 @@ export interface StudioState {
   inspectMeta: any | null;
   datasets: WorkspaceDataset[];
   runs: OceanRunEntry[];
+  activity: Activity[];
+  followAgent: boolean;
+  plotKind: 'map' | 'currents' | 'section' | 'timeseries';
   pinnedRunIds: string[];
   featuredFigureUrl: string;
   featuredPdfUrl: string;
@@ -160,11 +175,13 @@ export interface StudioState {
 type Listener = () => void;
 
 const listeners = new Set<Listener>();
-let sseStarted = false;
+let events: EventSource | undefined;
+let generation = 0;
+let scanId = 0;
 let syncTimer: ReturnType<typeof setTimeout> | null = null;
 let pendingSyncPayload: Record<string, any> = {};
 
-let state: StudioState = {
+const initialState: StudioState = {
   activeTab: 'data',
   activeSubLab: 'schema',
   activeResearchSub: 'oceangraph',
@@ -196,6 +213,9 @@ let state: StudioState = {
   inspectMeta: null,
   datasets: [],
   runs: [],
+  activity: [],
+  followAgent: true,
+  plotKind: 'map',
   pinnedRunIds: [],
   featuredFigureUrl: '',
   featuredPdfUrl: '',
@@ -210,6 +230,8 @@ let state: StudioState = {
   error: null,
   toast: null,
 };
+
+let state = initialState;
 
 function emit() {
   for (const fn of listeners) fn();
@@ -239,6 +261,9 @@ const SYNC_KEYS: (keyof StudioState)[] = [
   'activeTimeIndex',
   'activeDepthIndex',
   'activeTab',
+  'plotKind',
+  'followAgent',
+  'activeSubLab',
 ];
 
 function scheduleContextPush(partial: Partial<StudioState>) {
@@ -250,21 +275,31 @@ function scheduleContextPush(partial: Partial<StudioState>) {
       hasKeys = true;
     }
   }
-  if (!hasKeys && Object.keys(pendingSyncPayload).length === 0) return;
+  if (!hasKeys) return;
   if (syncTimer) clearTimeout(syncTimer);
-  syncTimer = setTimeout(() => {
-    const flush = { ...pendingSyncPayload };
-    pendingSyncPayload = {};
-    syncTimer = null;
-    if (Object.keys(flush).length > 0) {
-      void patchSharedContext(flush);
-    }
-  }, 160);
+  syncTimer = setTimeout(flushContext, 120);
+}
+
+export function flushContext() {
+  if (syncTimer) clearTimeout(syncTimer);
+  const patch = pendingSyncPayload;
+  pendingSyncPayload = {};
+  if (Object.keys(patch).length) return patchSharedContext(patch);
+}
+
+export function disconnectStudio() {
+  generation++;
+  scanId++;
+  events?.close();
+  events = undefined;
+  if (syncTimer) clearTimeout(syncTimer);
+  pendingSyncPayload = {};
 }
 
 export function patchStudio(partial: Partial<StudioState>, options: { syncToHost?: boolean } = {}) {
   const prevTab = state.activeTab;
   state = { ...state, ...partial };
+  if (partial.bbox && !partial.discoveredFloats) state.discoveredFloats = [];
   if (partial.activeTab && partial.activeTab !== prevTab && !partial.toast) {
     state.toast = null;
   }
@@ -281,148 +316,201 @@ export function showToast(message: string) {
   }, 3200);
 }
 
-function applyHostContextSnapshot(ctxSnap: any) {
-  if (!ctxSnap || typeof ctxSnap !== 'object') return;
-  const patch: Partial<StudioState> = {};
-  const fromAgent = ctxSnap.updatedBy === 'agent';
+const slotsByAction: Record<string, ScopedSlot> = {
+  inspect: 'schema', summary: 'schema', quality: 'schema', argo: 'argo',
+  events: 'extremes', forecast: 'visual', plot: 'visual', evaluate: 'forecast', float: 'argo',
+  download: 'visual', subset: 'schema', sample: 'visual',
+};
 
-  if (ctxSnap.cwd && ctxSnap.cwd !== state.cwd) {
-    patch.cwd = ctxSnap.cwd;
-    void refreshWorkspace(ctxSnap.cwd);
-  }
-  if (ctxSnap.activePath && (fromAgent || !state.activePath)) patch.activePath = ctxSnap.activePath;
-  if (ctxSnap.inspectMeta && (fromAgent || !state.inspectMeta)) patch.inspectMeta = ctxSnap.inspectMeta;
-  if (ctxSnap.activeVariable && fromAgent) patch.activeVariable = ctxSnap.activeVariable;
-  if (Array.isArray(ctxSnap.discoveredFloats) && ctxSnap.discoveredFloats.length > 0 && fromAgent) {
-    patch.discoveredFloats = ctxSnap.discoveredFloats;
-  }
-  if (ctxSnap.featuredFigureUrl && (fromAgent || !state.featuredFigureUrl)) {
-    patch.featuredFigureUrl = ctxSnap.featuredFigureUrl;
-    patch.featuredPdfUrl = ctxSnap.featuredPdfUrl || '';
-    patch.featuredRunId = ctxSnap.featuredRunId || '';
-    patch.featuredCaption = ctxSnap.featuredCaption || '';
-  }
-  if (ctxSnap.mapOverlayUrl && ctxSnap.mapOverlayBounds) {
-    patch.mapOverlayUrl = ctxSnap.mapOverlayUrl;
-    patch.mapOverlayBounds = ctxSnap.mapOverlayBounds;
-    if (ctxSnap.mapOverlayMeta !== undefined) patch.mapOverlayMeta = ctxSnap.mapOverlayMeta;
-  }
-  if (fromAgent) {
-    if (Array.isArray(ctxSnap.bbox) && ctxSnap.bbox.length === 4) patch.bbox = ctxSnap.bbox;
-    if (ctxSnap.selectedBasinId) patch.selectedBasinId = ctxSnap.selectedBasinId;
-    if (ctxSnap.activeTab) patch.activeTab = ctxSnap.activeTab;
-    if (ctxSnap.activeSubLab) patch.activeSubLab = ctxSnap.activeSubLab;
-    if (ctxSnap.basemap) patch.basemap = ctxSnap.basemap;
-    if (ctxSnap.nasaSstEnabled !== undefined) patch.nasaSstEnabled = Boolean(ctxSnap.nasaSstEnabled);
-    if (ctxSnap.nasaSstDate) patch.nasaSstDate = ctxSnap.nasaSstDate;
-    if (ctxSnap.lastSyncLabel) patch.lastSyncLabel = ctxSnap.lastSyncLabel;
-  }
+function asResult(run: OceanRunEntry) {
+  return {
+    ...run, artifact_urls: run.artifactUrls, _path: run.inputPath || run.primaryDatasetPath,
+    manifest: { run_id: run.runId, manifest_path: run.manifestPath, params: run.params },
+  };
+}
 
-  if (Object.keys(patch).length > 0) {
-    patchStudio(patch, { syncToHost: false });
+export function openRun(run: OceanRunEntry, fromAgent = false) {
+  const slot = slotsByAction[run.action];
+  const path = run.primaryDatasetPath || run.inputPath;
+  const patch: Partial<StudioState> = {
+    activeTab: ['plot', 'forecast'].includes(run.action) ? 'visual'
+      : run.action === 'evaluate' ? 'forecast'
+      : ['inspect', 'summary', 'quality', 'argo', 'events', 'float'].includes(run.action) ? 'analysis'
+      : ['report', 'code', 'run_code', 'reproduce', 'oceangraph'].includes(run.action) ? 'research' : 'data',
+    lastResults: { ...state.lastResults, [run.action]: asResult(run) },
+    activeResearchSub: ['run_code', 'code'].includes(run.action) ? 'code'
+      : run.action === 'reproduce' ? 'reproduce' : run.action === 'oceangraph' ? 'oceangraph' : 'dossier',
+    error: null,
+  };
+  if (slot && path) {
+    patch.activePath = path;
+    patch.scopedPaths = { ...state.scopedPaths, [slot]: path };
+    patch.inspectMeta = state.scopedInspectCache[path] || null;
+    if (slot === 'schema' || slot === 'extremes' || slot === 'argo') patch.activeSubLab = slot;
+    if (path !== state.activePath) {
+      patch.mapOverlayUrl = '';
+      patch.activeTimeIndex = patch.activeDepthIndex = 0;
+    }
+    if (run.summary.variable || run.params?.variable) patch.activeVariable = run.summary.variable || run.params?.variable;
+    if (slot === 'visual') {
+      patch.plotKind = run.summary.kind || 'map';
+      patch.activeTimeIndex = run.params?.time_index ?? 0;
+      patch.activeDepthIndex = run.params?.depth_index ?? 0;
+    }
+  }
+  const sb = run.summary.spatial_bounds;
+  if (run.artifactUrls?.overlay_png && sb) {
+    patch.mapOverlayUrl = run.artifactUrls.overlay_png;
+    patch.mapOverlayBounds = [sb.west, sb.south, sb.east, sb.north];
+    patch.mapOverlayMeta = run.summary.overlay_meta;
+  }
+  patchStudio(patch, { syncToHost: !fromAgent });
+  if (path && slot) void ensureInspectLoaded(path);
+}
+
+function applySnapshot(snapshot: any, run?: OceanRunEntry) {
+  const runs: OceanRunEntry[] = [...(snapshot.runs || [])];
+  for (const pin of snapshot.pinned || []) {
+    if (!runs.some(r => r.runId === pin.runId)) runs.push(pin);
+  }
+  const lastResults = { ...state.lastResults };
+  for (const r of runs) {
+    if (state.followAgent || r.source !== 'agent') lastResults[r.action] ??= asResult(r);
+  }
+  if (run && (run.source !== 'agent' || state.followAgent)) lastResults[run.action] = asResult(run);
+  patchStudio({
+    runs, lastResults, activity: snapshot.activity || [],
+    pinnedRunIds: (snapshot.pinned || []).map((r: OceanRunEntry) => r.runId),
+  }, { syncToHost: false });
+  if (run?.source === 'agent') {
+    if (state.followAgent) openRun(run, true);
+    const missing = run.primaryDatasetPath && slotsByAction[run.action] && !state.datasets.some(d => d.path === run.primaryDatasetPath);
+    if (missing || run.cwd !== state.cwd || ['sample', 'download', 'float', 'subset', 'quality', 'forecast'].includes(run.action)) {
+      void refreshWorkspace(run.cwd);
+    }
   }
 }
 
-export function initLiveSync() {
-  if (sseStarted || typeof window === 'undefined' || typeof EventSource === 'undefined') return;
-  sseStarted = true;
-  try {
-    const es = new EventSource('/api/oceandsh/events');
-    es.onopen = () => patchStudio({ liveConnected: true }, { syncToHost: false });
-    es.addEventListener('context', (ev: MessageEvent) => {
-      try {
-        applyHostContextSnapshot(JSON.parse(ev.data));
-      } catch {
-        // Ignore malformed SSE payload
-      }
-    });
-    es.addEventListener('runs', (ev: MessageEvent) => {
-      try {
-        const payload = JSON.parse(ev.data);
-        patchStudio({
-          runs: payload.runs || [],
-          pinnedRunIds: (payload.pinned || []).map((r: OceanRunEntry) => r.runId),
-        }, { syncToHost: false });
-      } catch {
-        // Ignore malformed payload
-      }
-    });
-    es.addEventListener('run', (ev: MessageEvent) => {
-      try {
-        const payload = JSON.parse(ev.data);
-        const run = payload.run as OceanRunEntry | undefined;
-        const result = payload.result;
-        const patch: Partial<StudioState> = {
-          runs: payload.runs || state.runs,
-          pinnedRunIds: (payload.pinned || []).map((r: OceanRunEntry) => r.runId),
-        };
-        if (run?.action && result) {
-          patch.lastResults = { ...state.lastResults, [run.action]: result };
-        }
-        if (run?.cwd && run.cwd !== state.cwd) {
-          void refreshWorkspace(run.cwd);
-        } else if (run && ['sample', 'download', 'float', 'subset', 'quality'].includes(run.action)) {
-          void refreshWorkspace(state.cwd);
-        }
-        patchStudio(patch, { syncToHost: false });
-      } catch {
-        // Ignore malformed run SSE frame
-      }
-    });
-    es.onerror = () => patchStudio({ liveConnected: false }, { syncToHost: false });
-  } catch {
-    // Fallback gracefully to manual refresh if EventSource unavailable
+function applyContext(snap: any, initial = false) {
+  if (!snap) return;
+  const focus = snap.updatedBy === 'focus';
+  if (initial || focus) {
+    const patch: Partial<StudioState> = {};
+    for (const key of SYNC_KEYS) {
+      if (key !== 'cwd' && key !== 'sessionId' && snap[key] != null) Object.assign(patch, { [key]: snap[key] });
+    }
+    if (patch.activePath) {
+      const slot = patch.activeTab === 'visual' ? 'visual' : patch.activeTab === 'forecast' ? 'forecast'
+        : patch.activeSubLab === 'argo' || patch.activeSubLab === 'extremes' ? patch.activeSubLab : 'schema';
+      patch.scopedPaths = { ...state.scopedPaths, [slot]: patch.activePath };
+      patch.inspectMeta = state.scopedInspectCache[patch.activePath] || null;
+    }
+    patchStudio(patch, { syncToHost: false });
+    if (focus && patch.activePath) {
+      void ensureInspectLoaded(patch.activePath);
+      if (!state.datasets.some(d => d.path === patch.activePath)) void refreshWorkspace(snap.cwd);
+    }
   }
+  if (initial || (snap.updatedBy === 'agent' && state.followAgent)) {
+    patchStudio({
+      discoveredFloats: snap.discoveredFloats || [],
+      mapOverlayUrl: snap.mapOverlayUrl || '', mapOverlayMeta: snap.mapOverlayMeta,
+      mapOverlayBounds: snap.mapOverlayBounds,
+    }, { syncToHost: false });
+  }
+}
+
+function initLiveSync() {
+  if (events || typeof EventSource === 'undefined') return;
+  const stream = events = new EventSource(apiUrl('events'));
+  stream.onopen = () => patchStudio({ liveConnected: true }, { syncToHost: false });
+  stream.onerror = () => patchStudio({ liveConnected: false }, { syncToHost: false });
+  const receive = (name: string, fn: (value: any) => void) => {
+    stream.addEventListener(name, (ev: MessageEvent) => {
+      if (events !== stream) return;
+      fn(JSON.parse(ev.data));
+    });
+  };
+  receive('context', value => applyContext(value));
+  receive('runs', value => {
+    // An EventSource reconnect can deliver a snapshot after missed tool completions.
+    const latest = value.runs?.[0];
+    const missed = state.runs.length && latest?.source === 'agent'
+      && !state.runs.some(r => r.runId === latest.runId) && latest.createdAt >= state.runs[0].createdAt;
+    applySnapshot(value, missed ? latest : undefined);
+  });
+  receive('run', value => applySnapshot(value, value.run));
+  receive('activity', activity => patchStudio({ activity }, { syncToHost: false }));
+}
+
+export function connectStudio(sessionId?: string, cwd = '') {
+  if (sessionId !== state.sessionId || (cwd && cwd !== state.cwd)) {
+    void flushContext();
+    events?.close();
+    events = undefined;
+    generation++;
+    scanId++;
+    setApiSession(sessionId);
+    state = { ...initialState, sessionId, cwd };
+    emit();
+  }
+  const epoch = generation;
+  initLiveSync();
+  void oceanApi('context').then(ctx => {
+    if (epoch !== generation) return;
+    if (!state.activePath && !state.datasets.length && ctx.updatedBy !== 'init') {
+      applyContext(ctx, true);
+      const last = state.runs[0];
+      if (state.followAgent && last?.source === 'agent' && ctx.updatedBy === 'agent') openRun(last, true);
+    }
+    const scan = refreshWorkspace(cwd || ctx.cwd);
+    void refreshStatusAndCatalog();
+    return scan;
+  }).catch(err => { if (epoch === generation) patchStudio({ error: err.message }); });
 }
 
 export async function refreshStatusAndCatalog() {
-  initLiveSync();
+  const epoch = generation;
   try {
-    const [statusInfo, runsPayload, sharedCtx] = await Promise.all([
-      oceanApi('status'),
-      oceanApi('runs'),
-      oceanApi('context').catch(() => null),
-    ]);
-    const patch: Partial<StudioState> = {
-      statusInfo,
-      runs: runsPayload.runs || [],
-      pinnedRunIds: (runsPayload.pinned || []).map((r: OceanRunEntry) => r.runId),
-    };
-    if (!state.catalog && statusInfo?.ready) {
-      const cat = await oceanApi('run', { body: { action: 'catalog' } });
-      patch.catalog = cat.catalog || null;
+    const statusInfo = await oceanApi('status');
+    if (epoch !== generation) return;
+    patchStudio({ statusInfo }, { syncToHost: false });
+    if (!state.liveConnected || !state.runs.length) {
+      const snapshot = await oceanApi('runs');
+      if (epoch === generation) applySnapshot(snapshot);
     }
-    patchStudio(patch, { syncToHost: false });
-    if (sharedCtx) applyHostContextSnapshot(sharedCtx);
+    if (!state.catalog && statusInfo.ready && epoch === generation) {
+      const cat = await oceanApi('run', { body: { action: 'catalog' } });
+      if (epoch === generation) patchStudio({ catalog: cat.catalog });
+    }
   } catch (err: any) {
-    patchStudio({ error: err.message }, { syncToHost: false });
+    if (epoch === generation) patchStudio({ error: err.message });
   }
 }
 
-function ensureInspectLoaded(path: string, slot?: ScopedSlot) {
-  if (!path || state.scopedInspectCache[path]?.metadata) return;
-  void oceanApi('run', {
-    body: {
-      action: 'inspect',
-      path,
-      silent: true,
-      cwd: state.cwd || undefined,
-    },
-  }).then(meta => {
-    if (!meta?.metadata) return;
-    const nextCache = { ...state.scopedInspectCache, [path]: meta };
-    const nextPatch: Partial<StudioState> = { scopedInspectCache: nextCache };
-    if (state.activePath === path || (slot === 'schema' && state.scopedPaths.schema === path)) {
-      nextPatch.inspectMeta = meta;
-    }
-    const vars = meta.metadata.variables?.filter((v: any) => !String(v.name).toUpperCase().endsWith('_QC')) || [];
-    if (state.activePath === path && vars.length > 0 && !vars.some((v: any) => v.name === state.activeVariable)) {
-      nextPatch.activeVariable = vars[0].name;
-    }
-    patchStudio(nextPatch, { syncToHost: false });
-  }).catch(() => {
-    // Non-fatal if metadata inspection fails transiently
-  });
+const inspecting = new Map<string, Promise<any>>();
+function ensureInspectLoaded(path: string) {
+  if (!path || state.scopedInspectCache[path]?.metadata) return state.scopedInspectCache[path];
+  const epoch = generation;
+  const key = epoch + ':' + path;
+  if (inspecting.has(key)) return inspecting.get(key);
+  const task = oceanApi('run', { body: { action: 'inspect', path, silent: true, cwd: state.cwd } })
+    .then(meta => {
+      if (!meta?.metadata || epoch !== generation) return null;
+      const patch: Partial<StudioState> = { scopedInspectCache: { ...state.scopedInspectCache, [path]: meta } };
+      if (state.activePath === path) {
+        patch.inspectMeta = meta;
+        const vars = meta.metadata.variables || [];
+        if (vars.length && !vars.some((v: any) => v.name === state.activeVariable)) patch.activeVariable = vars[0].name;
+      }
+      patchStudio(patch);
+      return meta;
+    }).catch(err => {
+      if (epoch === generation && state.activePath === path) patchStudio({ error: err.message });
+      return null;
+    }).finally(() => inspecting.delete(key));
+  inspecting.set(key, task);
+  return task;
 }
 
 function reconcileScopedPaths(datasets: WorkspaceDataset[], current: ScopedPaths): ScopedPaths {
@@ -435,7 +523,7 @@ function reconcileScopedPaths(datasets: WorkspaceDataset[], current: ScopedPaths
     return pickDefaultDatasetForScope(datasets, scope);
   };
   return {
-    visual: pick(current.visual, 'visual_map'),
+    visual: pick(current.visual, state.plotKind === 'timeseries' ? 'visual_timeseries' : 'visual_map'),
     schema: pick(current.schema, 'analysis_schema'),
     argo: pick(current.argo, 'analysis_argo'),
     extremes: pick(current.extremes, 'analysis_extremes'),
@@ -452,46 +540,15 @@ export async function selectScopedDataset(slot: ScopedSlot, path: string) {
   const patch: Partial<StudioState> = {
     scopedPaths: nextScoped,
     activePath: path,
-    ...(cached ? { inspectMeta: cached } : {}),
+    inspectMeta: cached,
   };
-  if (firstVar) patch.activeVariable = firstVar;
-  if (slot === 'schema' && state.lastResults.summary?._path && state.lastResults.summary._path !== path) {
-    const nextResults = { ...state.lastResults };
-    delete nextResults.summary;
-    patch.lastResults = nextResults;
-  }
-  if (slot === 'visual' && state.lastResults.plot?._path && state.lastResults.plot._path !== path) {
-    const nextResults = { ...state.lastResults };
-    delete nextResults.plot;
-    patch.lastResults = nextResults;
+  if (path !== state.activePath) {
+    patch.activeTimeIndex = patch.activeDepthIndex = 0;
+    patch.mapOverlayUrl = '';
+    if (firstVar) patch.activeVariable = firstVar;
   }
   patchStudio(patch);
-  if (cached?.metadata) return cached;
-  try {
-    const meta = await oceanApi('run', {
-      body: {
-        action: 'inspect',
-        path,
-        silent: true,
-        cwd: state.cwd || undefined,
-      },
-    });
-    if (meta?.metadata) {
-      const nextCache = { ...state.scopedInspectCache, [path]: meta };
-      const nextPatch: Partial<StudioState> = { scopedInspectCache: nextCache };
-      if (state.scopedPaths[slot] === path || state.activePath === path) {
-        nextPatch.inspectMeta = meta;
-        const vars = meta.metadata.variables?.filter((v: any) => !String(v.name).toUpperCase().endsWith('_QC')) || [];
-        if (vars.length > 0 && !vars.some((v: any) => v.name === state.activeVariable)) {
-          nextPatch.activeVariable = vars[0].name;
-        }
-      }
-      patchStudio(nextPatch, { syncToHost: false });
-    }
-    return meta;
-  } catch {
-    return null;
-  }
+  return ensureInspectLoaded(path);
 }
 
 export async function selectActiveDataset(path: string) {
@@ -502,9 +559,11 @@ export async function selectActiveDataset(path: string) {
 }
 
 export async function refreshWorkspace(cwd?: string) {
+  const request = ++scanId;
   const target = cwd ?? state.cwd;
   try {
     const data = await oceanApi('workspace', { body: { cwd: target || undefined } });
+    if (request !== scanId) return;
     const nextDatasets: WorkspaceDataset[] = data.datasets || [];
     const nextScoped = reconcileScopedPaths(nextDatasets, state.scopedPaths);
     const nextPatch: Partial<StudioState> = {
@@ -515,21 +574,33 @@ export async function refreshWorkspace(cwd?: string) {
     const chosenPath = state.activePath && nextDatasets.some(d => d.path === state.activePath)
       ? state.activePath
       : (nextScoped.visual || nextScoped.schema || nextDatasets[0]?.path || '');
-    if (chosenPath && chosenPath !== state.activePath) {
-      nextPatch.activePath = chosenPath;
+    const cache = { ...state.scopedInspectCache };
+    for (const old of state.datasets) {
+      if (!nextDatasets.some(d => d.path === old.path && d.modifiedAt === old.modifiedAt)) delete cache[old.path];
     }
-    patchStudio(nextPatch, { syncToHost: false });
-    if (nextScoped.schema) ensureInspectLoaded(nextScoped.schema, 'schema');
-    if (nextScoped.visual && nextScoped.visual !== nextScoped.schema) ensureInspectLoaded(nextScoped.visual, 'visual');
-    if (chosenPath && chosenPath !== nextScoped.schema && chosenPath !== nextScoped.visual) {
-      ensureInspectLoaded(chosenPath);
+    nextPatch.scopedInspectCache = cache;
+    nextPatch.activePath = chosenPath;
+    nextPatch.inspectMeta = cache[chosenPath] || null;
+    if (chosenPath && !state.activePath) {
+      nextPatch.activeVariable = nextDatasets.find(d => d.path === chosenPath)?.header?.variables[0]?.name || 'sst';
+    }
+    patchStudio(nextPatch);
+    if (chosenPath) void ensureInspectLoaded(chosenPath);
+    if (nextScoped.visual) void ensureInspectLoaded(nextScoped.visual);
+    if (!state.liveConnected || !state.runs.length) {
+      const snapshot = await oceanApi('runs');
+      if (request === scanId) applySnapshot(snapshot);
     }
   } catch (err: any) {
-    patchStudio({ error: err.message }, { syncToHost: false });
+    if (request === scanId) patchStudio({ error: err.message }, { syncToHost: false });
   }
 }
 
 export async function executeStudioAction(action: string, params: Record<string, any> = {}) {
+  if (state.busyAction) return null;
+  const epoch = generation;
+  await flushContext();
+  if (epoch !== generation || state.busyAction) return null;
   patchStudio({ busyAction: action, error: null }, { syncToHost: false });
   try {
     const result = await oceanApi('run', {
@@ -541,12 +612,15 @@ export async function executeStudioAction(action: string, params: Record<string,
       },
     });
 
-    const runsPayload = await oceanApi('runs');
-    const taggedResult = { ...result, _path: params.path || state.activePath };
+    if (epoch !== generation) return null;
+    if (result.run) {
+      const runs = [result.run, ...state.runs.filter(r => r.runId !== result.run.runId)];
+      patchStudio({ runs });
+    }
+    const taggedResult = { ...result, _path: params.path || result.run?.primaryDatasetPath };
     const nextPatch: Partial<StudioState> = {
       busyAction: null,
-      runs: runsPayload.runs || [],
-      pinnedRunIds: (runsPayload.pinned || []).map((r: OceanRunEntry) => r.runId),
+
       lastResults: { ...state.lastResults, [action]: taggedResult },
     };
 
@@ -560,15 +634,22 @@ export async function executeStudioAction(action: string, params: Record<string,
         forecast: files.forecast_hindcast || state.scopedPaths.forecast,
       };
       nextPatch.scopedPaths = nextScoped;
+      nextPatch.activeTimeIndex = nextPatch.activeDepthIndex = 0;
+      nextPatch.activeVariable = 'sst';
+      nextPatch.plotKind = 'map';
       if (result.summary.primary_path) nextPatch.activePath = result.summary.primary_path;
       patchStudio(nextPatch, { syncToHost: false });
       await refreshWorkspace(state.cwd);
       return result;
     }
-    if (action === 'download' && result.artifacts?.dataset_nc) {
+    if (['download', 'forecast'].includes(action) && result.artifacts?.dataset_nc) {
       const p = result.artifacts.dataset_nc;
       nextPatch.activePath = p;
       nextPatch.scopedPaths = { ...state.scopedPaths, visual: p, schema: p };
+      nextPatch.activeTimeIndex = nextPatch.activeDepthIndex = 0;
+      nextPatch.activeVariable = result.summary.variable;
+      nextPatch.plotKind = 'map';
+      nextPatch.mapOverlayUrl = '';
       patchStudio(nextPatch, { syncToHost: false });
       await refreshWorkspace(state.cwd);
       return result;
@@ -589,6 +670,7 @@ export async function executeStudioAction(action: string, params: Record<string,
       await refreshWorkspace(state.cwd);
       return result;
     }
+    if (action === 'quality') void refreshWorkspace(state.cwd);
     if (action === 'inspect') {
       nextPatch.inspectMeta = result;
       if (result.summary?.path) {
@@ -622,17 +704,20 @@ export async function executeStudioAction(action: string, params: Record<string,
     patchStudio(nextPatch, { syncToHost: false });
     return result;
   } catch (err: any) {
-    patchStudio({ busyAction: null, error: err.message }, { syncToHost: false });
+    if (epoch === generation) patchStudio({ busyAction: null, error: err.message }, { syncToHost: false });
     return null;
   }
 }
 
 export async function togglePinRun(runId: string, pinned?: boolean) {
   const targetPinned = pinned ?? !state.pinnedRunIds.includes(runId);
-  const res = await oceanApi('pin', { body: { runId, pinned: targetPinned } });
+  const epoch = generation;
+  const res = await oceanApi('pin', { body: { runId, pinned: targetPinned } })
+    .catch(err => { showToast(err.message); return null; });
+  if (!res || epoch !== generation) return;
   patchStudio({
     pinnedRunIds: (res.pinned || []).map((r: OceanRunEntry) => r.runId),
     runs: state.runs.map(r => (r.runId === runId ? { ...r, pinned: targetPinned } : r)),
   }, { syncToHost: false });
-  showToast(targetPinned ? 'Saved finding to Research Brief.' : 'Removed finding from Research Brief.');
+  showToast(t(targetPinned ? 'live.pinned' : 'live.unpinned'));
 }

@@ -147,7 +147,7 @@ export async function executePythonAction(subprocess, action, params = {}, optio
     throw new Error(`Invalid JSON from Python engine: ${trimmed.slice(0, 300)}`);
   }
 
-  if (parsed.status === 'error' || exitCode !== 0) {
+  if ((parsed.status === 'error' && !parsed.manifest) || exitCode !== 0) {
     const msg = parsed.error?.message || parsed.error || `Scientific action '${action}' failed.`;
     const err = new Error(msg);
     err.code = parsed.error?.type || 'ENGINE_ERROR';

@@ -47,7 +47,7 @@ function getDateWindow(preset: 'may2024' | 'summer2024' | 'year2023' | 'recent30
   if (preset === 'summer2024') return ['2024-06-01', '2024-08-31'];
   if (preset === 'year2023') return ['2023-01-01', '2023-12-31'];
   const end = new Date();
-  const start = new Date(end.getTime() - 30 * 86400 * 1000);
+  const start = new Date(end.getTime() - 29 * 86400 * 1000);
   return [start.toISOString().slice(0, 10), end.toISOString().slice(0, 10)];
 }
 
@@ -61,6 +61,9 @@ export function DataModule({ state, ctx }: { state: StudioState; ctx: any }) {
   const [customDatesOpen, setCustomDatesOpen] = useState(false);
   const [repoFilter, setRepoFilter] = useState<RepoFilter>('core');
 
+  const days = 1 + (Date.parse(endDate) - Date.parse(startDate)) / 86400000;
+  const [west, south, east, north] = state.bbox;
+  const estimate = Math.ceil((east-west)*4) * Math.ceil((north-south)*4) * 4 * days;
   const ready = Boolean(state.statusInfo?.ready);
   const activePreset = DEFAULT_BASINS.find(b => b.id === state.selectedBasinId);
   const workspaceTitle = useMemo(() => {
@@ -105,7 +108,9 @@ export function DataModule({ state, ctx }: { state: StudioState; ctx: any }) {
     const primary = res?.summary?.primary_path;
     if (primary) {
       await selectScopedDataset('visual', primary);
-      await executeStudioAction('plot', { path: primary, kind: 'map', variable: 'sst' });
+      const plot = await executeStudioAction('plot', { path: primary, kind: 'map', variable: 'sst' });
+      if (!plot) return;
+      patchStudio({ activeTab: 'visual', plotKind: 'map', activeVariable: 'sst', activeTimeIndex: 0, activeDepthIndex: 0 });
       showToast(t('atlas.toastBenchmark', undefined, locale));
     }
   }
@@ -116,12 +121,12 @@ export function DataModule({ state, ctx }: { state: StudioState; ctx: any }) {
       return;
     }
     if (sourceChoice === 'oisst') {
-      if (!startDate || !endDate) {
-        showToast(t('data.toastNeedDates', undefined, locale));
+      if (!startDate || !endDate || startDate > endDate) {
+        showToast(t('live.invalidDates', undefined, locale));
         return;
       }
       const r = await executeStudioAction('download', {
-        source: 'noaa_oisst_v21',
+        dataset: 'noaa_oisst_v21',
         bbox: state.bbox,
         start: startDate,
         end: endDate,
@@ -147,14 +152,14 @@ export function DataModule({ state, ctx }: { state: StudioState; ctx: any }) {
     const dl = await executeStudioAction('float', {
       dac: fl.dac || 'coriolis',
       wmo: fl.wmo,
-      cycle: fl.cycle || 1,
+      cycle: fl.cycle ?? 1,
       mode: fl.mode === 'A' ? 'R' : fl.mode,
     });
     const fpath = dl?.summary?.output_path || dl?.summary?.path || dl?.artifacts?.dataset_nc;
     if (fpath) {
       await selectScopedDataset('argo', fpath);
-      await executeStudioAction('argo', { path: fpath, profile_index: 0, allow_raw: fl.mode !== 'D' });
       patchStudio({ activeTab: 'analysis', activeSubLab: 'argo' });
+      if (fl.mode !== 'D' || !await executeStudioAction('argo', { path: fpath, profile_index: 0 })) return;
       showToast(t('atlas.toastArgoAnalyzed', { wmo: fl.wmo, cycle: fl.cycle }, locale));
     }
   }
@@ -162,7 +167,7 @@ export function DataModule({ state, ctx }: { state: StudioState; ctx: any }) {
   async function jumpToModule(ds: WorkspaceDataset, target: 'visual' | 'analysis' | 'forecast') {
     if (target === 'visual') {
       await selectScopedDataset('visual', ds.path);
-      patchStudio({ activeTab: 'visual' });
+      patchStudio({ activeTab: 'visual', plotKind: getDatasetRole(ds) === 'timeseries' ? 'timeseries' : 'map' });
     } else if (target === 'forecast') {
       await selectScopedDataset('forecast', ds.path);
       patchStudio({ activeTab: 'forecast' });
@@ -210,7 +215,7 @@ export function DataModule({ state, ctx }: { state: StudioState; ctx: any }) {
 
   return (
     <div style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>
-      {!ready && <RuntimeGate statusInfo={state.statusInfo} onReady={() => { void refreshStatusAndCatalog(); void refreshWorkspace(); }} />}
+      {state.statusInfo && !ready && <RuntimeGate statusInfo={state.statusInfo} onReady={() => { void refreshStatusAndCatalog(); void refreshWorkspace(); }} />}
 
       {/* Context Sync Bar */}
       <div className="oc-context-bar">
@@ -323,15 +328,16 @@ export function DataModule({ state, ctx }: { state: StudioState; ctx: any }) {
                   </button>
                 ))}
               </div>
+              <div className="ocean-muted">{days > 0 ? startDate + ' → ' + endDate + ' · ' + t('live.estimate') + ' ≈ ' + formatDatasetSize(estimate) : t('live.invalidDates')}</div>
               {customDatesOpen && (
                 <div className="ocean-row">
                   <div className="ocean-field">
                     <label>{t('data.startDate', undefined, locale)}</label>
-                    <input type="text" className="ocean-input ocean-mono" value={startDate} onChange={e => setStartDate(e.target.value)} placeholder="YYYY-MM-DD" />
+                    <input type="date" aria-label={t('data.startDate')} className="ocean-input ocean-mono" value={startDate} onChange={e => setStartDate(e.target.value)} placeholder="YYYY-MM-DD" />
                   </div>
                   <div className="ocean-field">
                     <label>{t('data.endDate', undefined, locale)}</label>
-                    <input type="text" className="ocean-input ocean-mono" value={endDate} onChange={e => setEndDate(e.target.value)} placeholder="YYYY-MM-DD" />
+                    <input type="date" aria-label={t('data.endDate')} className="ocean-input ocean-mono" value={endDate} onChange={e => setEndDate(e.target.value)} placeholder="YYYY-MM-DD" />
                   </div>
                 </div>
               )}
@@ -342,13 +348,14 @@ export function DataModule({ state, ctx }: { state: StudioState; ctx: any }) {
             <button
               type="button"
               className="ocean-btn ocean-btn-primary"
-              disabled={(sourceChoice !== 'skill' && !ready) || Boolean(state.busyAction)}
+              disabled={(sourceChoice === 'oisst' && !(days > 0)) || (sourceChoice !== 'skill' && !ready) || Boolean(state.busyAction)}
               onClick={() => void runOneClickAcquire()}
             >
               {sourceChoice === 'benchmark' ? <Play size={12} /> : <Download size={12} />} {ctaLabel}
             </button>
           </div>
 
+          {sourceChoice === 'argo' && state.lastResults.float_search && <div className="ocean-warning-box">{state.lastResults.float_search.summary.source} · {state.discoveredFloats.length}</div>}
           {sourceChoice === 'argo' && state.discoveredFloats.length > 0 && (
             <div className="oc-chip-group">
               {state.discoveredFloats.slice(0, 6).map(fl => (
@@ -415,7 +422,14 @@ export function DataModule({ state, ctx }: { state: StudioState; ctx: any }) {
                     const isEval = isValidHindcastDataset(ds);
                     const canPlot = slots.includes('visual');
                     return (
-                      <div key={ds.path} className={`oc-ds-card ${isSelected ? 'is-on' : ''} ${derived ? 'is-derived' : ''}`} onClick={() => void selectActiveDataset(ds.path)}>
+                      <div key={ds.path} className={`oc-ds-card ${isSelected ? 'is-on' : ''} ${derived ? 'is-derived' : ''}`} tabIndex={0}
+                        onKeyDown={e => {
+                          if (e.target === e.currentTarget && (e.key === 'Enter' || e.key === ' ')) {
+                            e.preventDefault();
+                            void selectActiveDataset(ds.path);
+                          }
+                        }}
+                        onClick={() => void selectActiveDataset(ds.path)}>
                         <div className="oc-ds-card-top">
                           <span className="oc-ds-card-name ocean-mono" title={ds.relativePath || ds.name}>{getDatasetDisplayName(ds)}</span>
                           <span className="oc-ds-card-size">{formatDatasetSize(ds.bytes)}</span>
