@@ -9,7 +9,7 @@ from urllib.error import HTTPError, URLError
 from urllib.parse import quote, urlencode
 from urllib.request import Request, urlopen
 
-from ..core.provenance import create_run_dir, write_manifest
+from ..core.provenance import create_data_dir, create_run_dir, write_manifest
 from ..core.validation import open_netcdf_dataset, validate_bbox, validate_date_range
 
 
@@ -68,7 +68,8 @@ def download_erddap(params: dict[str, Any], cwd: str | Path | None = None) -> di
     url = f"{cfg['base']}?{quote(query, safe='[]():')}"
 
     run_dir = create_run_dir(cwd=cwd)
-    out_nc = run_dir / f"{dataset_id}_{variable}_{d_start.isoformat()}_{d_end.isoformat()}.nc"
+    data_dir = create_data_dir("noaa", cwd=cwd)
+    out_nc = data_dir / f"{dataset_id}_{variable}_{d_start.isoformat()}_{d_end.isoformat()}.nc"
     payload = _fetch_bytes(url, timeout=120)
     out_nc.write_bytes(payload)
 
@@ -90,6 +91,7 @@ def download_erddap(params: dict[str, Any], cwd: str | Path | None = None) -> di
         "end": d_end.isoformat(),
         "dimensions": dims,
         "bytes": out_nc.stat().st_size,
+        "path": str(out_nc.resolve()),
         "output_path": str(out_nc.resolve()),
     }
     manifest = write_manifest(
@@ -99,7 +101,7 @@ def download_erddap(params: dict[str, Any], cwd: str | Path | None = None) -> di
         outputs=[out_nc],
         summary=summary,
         warnings=warnings,
-        source_meta={"url": url, "provider": "NOAA CoastWatch ERDDAP"},
+        source_meta={"url": url, "provider": "NOAA CoastWatch ERDDAP", "origin": "noaa"},
     )
     return {
         "action": "download",
@@ -198,7 +200,8 @@ def fetch_argo_float(params: dict[str, Any], cwd: str | Path | None = None) -> d
         raise RuntimeError(f"Unable to fetch Argo profile {dac}/{wmo} cycle {cycle} ({mode}): {'; '.join(errors)}")
 
     run_dir = create_run_dir(cwd=cwd)
-    out_nc = run_dir / filename
+    data_dir = create_data_dir("argo", cwd=cwd)
+    out_nc = data_dir / filename
     out_nc.write_bytes(payload)
 
     ds = open_netcdf_dataset(out_nc)
@@ -218,6 +221,7 @@ def fetch_argo_float(params: dict[str, Any], cwd: str | Path | None = None) -> d
         "mode": mode,
         "n_prof": n_prof,
         "n_levels": n_levels,
+        "path": str(out_nc.resolve()),
         "output_path": str(out_nc.resolve()),
     }
     manifest = write_manifest(
@@ -227,7 +231,7 @@ def fetch_argo_float(params: dict[str, Any], cwd: str | Path | None = None) -> d
         outputs=[out_nc],
         summary=summary,
         warnings=warnings,
-        source_meta={"url": used_url, "provider": "Argo GDAC"},
+        source_meta={"url": used_url, "provider": "Argo GDAC", "origin": "argo"},
     )
     return {
         "action": "float",

@@ -8,7 +8,7 @@ from typing import Any
 import numpy as np
 import xarray as xr
 
-from ..core.provenance import create_run_dir, write_manifest
+from ..core.provenance import create_data_dir, create_run_dir, write_manifest
 from ..core.validation import save_netcdf_dataset
 from ..plotting.coastlines import compute_land_mask
 
@@ -17,6 +17,7 @@ def generate_sample(params: dict[str, Any] | None = None, cwd: str | Path | None
     """Generate a physically consistent synthetic oceanography benchmark suite."""
     params = params or {}
     run_dir = create_run_dir(cwd=cwd)
+    bench_dir = create_data_dir("benchmark", cwd=cwd)
     rng = np.random.default_rng(42)
 
     # 1. South China Sea spatial, 3D thermal & geostrophic current field
@@ -107,7 +108,7 @@ def generate_sample(params: dict[str, Any] | None = None, cwd: str | Path | None
             "institution": "OceanDSH Benchmark Suite",
         },
     )
-    field_path = save_netcdf_dataset(field_ds, run_dir / "scs_synthetic_field.nc")
+    field_path = save_netcdf_dataset(field_ds, bench_dir / "scs_synthetic_field.nc")
 
     # 2. Smooth C-infinity South China Sea Argo profile (NPTW subsurface salinity max + NPIW min, strictly N^2 > 0)
     pres = np.array([
@@ -138,7 +139,7 @@ def generate_sample(params: dict[str, Any] | None = None, cwd: str | Path | None
         },
         attrs={"title": "SYNTHETIC South China Sea Argo Profile (NOT real observations)", "Conventions": "Argo-3.1"},
     )
-    argo_path = save_netcdf_dataset(argo_ds, run_dir / "scs_synthetic_argo.nc")
+    argo_path = save_netcdf_dataset(argo_ds, bench_dir / "scs_synthetic_argo.nc")
 
     # 3. Synthetic 32-year daily SST + DO series with AR(1) red-noise weather persistence & realistic asymmetric MHW
     n_days = 365 * 32
@@ -177,7 +178,7 @@ def generate_sample(params: dict[str, Any] | None = None, cwd: str | Path | None
         coords={"time": t_days},
         attrs={"title": "SYNTHETIC 32-year Daily SST & Oxygen Series (NOT real observations)", "Conventions": "CF-1.10"},
     )
-    mhw_path = save_netcdf_dataset(mhw_ds, run_dir / "scs_synthetic_mhw.nc")
+    mhw_path = save_netcdf_dataset(mhw_ds, bench_dir / "scs_synthetic_mhw.nc")
 
     # 4. Synthetic multi-model forecast hindcast aligned grid with realistic spatial correlation structure
     area = np.cos(np.deg2rad(lat2)) * (111.0 * 0.25) ** 2
@@ -204,7 +205,7 @@ def generate_sample(params: dict[str, Any] | None = None, cwd: str | Path | None
         },
         attrs={"title": "SYNTHETIC Multi-Model Hindcast Comparison (NOT real observations)", "Conventions": "CF-1.10"},
     )
-    eval_path = save_netcdf_dataset(eval_ds, run_dir / "scs_synthetic_hindcast.nc")
+    eval_path = save_netcdf_dataset(eval_ds, bench_dir / "scs_synthetic_hindcast.nc")
 
     warnings = ["All generated datasets are synthetic benchmark fields for onboarding and algorithm checks; never report them as real observations."]
     summary = {
@@ -223,6 +224,7 @@ def generate_sample(params: dict[str, Any] | None = None, cwd: str | Path | None
         outputs=[field_path, argo_path, mhw_path, eval_path],
         summary=summary,
         warnings=warnings,
+        source_meta={"origin": "benchmark", "provider": "OceanDSH Synthetic Benchmark"},
     )
     return {
         "action": "sample",

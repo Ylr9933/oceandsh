@@ -366,47 +366,112 @@ def _classify_header(ds: xr.Dataset, path: Path) -> dict[str, Any]:
 
     var_names = [v["name"] for v in vars_meta]
     low_vars = {v.lower() for v in var_names}
+    flag_suffixes = ("_qartod_flag", "_range_fail", "_spike_fail", "_flatline_fail", "_qc_flag")
+    flag_vars = [v for v in var_names if v.lower().endswith(flag_suffixes)]
+    non_flag_vars = [v for v in vars_meta if not v["name"].lower().endswith(flag_suffixes)]
+
+    stem_low = path.stem.lower()
+    attrs_title = str(ds.attrs.get("title") or "").lower()
+    is_derived_qc = bool(
+        stem_low.startswith("qc_")
+        or "oceandsh_qc_source" in ds.attrs
+        or "qartod qc screening" in attrs_title
+        or (len(flag_vars) > 0 and len(non_flag_vars) <= 1)
+    )
+    is_derived_subset = bool(
+        not is_derived_qc
+        and (stem_low.startswith("subset_") or "oceandsh_subset_source" in ds.attrs)
+    )
+    is_derived = is_derived_qc or is_derived_subset
+    flag_only = bool(len(var_names) > 0 and len(non_flag_vars) == 0)
+
     has_currents = bool(low_vars & {"u", "uo", "u_vel", "ugos"}) and bool(low_vars & {"v", "vo", "v_vel", "vgos"})
     has_time = bool(time_name and int(ds.sizes.get(time_name, 0)) > 1)
     has_depth = bool(vert_name and int(ds.sizes.get(vert_name, 0)) > 1 and not is_argo)
     has_latlon = bool(lat_name and lon_name)
 
-    spatial_vars = [v for v in vars_meta if lat_name in v["dims"] and lon_name in v["dims"]]
-    is_hindcast = (
-        any(v.lower().startswith("obs") for v in var_names) and any(v.lower().startswith("model") for v in var_names)
-    ) or (
-        len(spatial_vars) >= 2 and any("model" in v["name"].lower() or "forecast" in v["name"].lower() or "xihe" in v["name"].lower() or "hycom" in v["name"].lower() for v in spatial_vars)
+    spatial_vars = [v for v in non_flag_vars if lat_name in v["dims"] and lon_name in v["dims"]]
+    spatial_names = [v["name"].lower() for v in spatial_vars]
+    is_hindcast = bool(
+        not is_derived_qc
+        and not is_argo
+        and len(spatial_vars) >= 2
+        and (
+            (any(n.startswith("obs") for n in spatial_names) and any(n.startswith("model") for n in spatial_names))
+            or any(tok in n for n in spatial_names for tok in ("model_", "forecast", "xihe", "wenhai", "hycom"))
+        )
     )
 
     v_label = "1 var" if len(var_names) == 1 else f"{len(var_names)} vars"
-    if is_argo:
+    if is_derived_qc:
+        kind = "derived_qc"
+        role = "derived_qc"
+        qc_target = non_flag_vars[0]["name"] if non_flag_vars else (var_names[0] if var_names else "")
+        summary_badge = f"QC · {qc_target}" if qc_target else "QC Flags"
+    elif is_argo:
         kind = "argo"
+        role = "argo"
         mode_tag = "Adjusted" if has_argo_adj else "Real-time"
         summary_badge = f"Argo ({mode_tag})"
     elif is_hindcast:
         kind = "hindcast"
+        role = "hindcast"
         f_label = "1 field" if len(spatial_vars) == 1 else f"{len(spatial_vars)} fields"
         summary_badge = f"Hindcast · {f_label}"
     elif has_latlon and has_depth and has_time:
         kind = "grid_4d"
+        role = "derived_subset" if is_derived_subset else "grid"
         summary_badge = f"4D Grid · {v_label}"
     elif has_latlon and (has_depth or has_time):
         kind = "grid_3d"
+        role = "derived_subset" if is_derived_subset else "grid"
         summary_badge = f"3D Grid · {v_label}"
     elif has_latlon:
         kind = "grid_2d"
+        role = "derived_subset" if is_derived_subset else "grid"
         summary_badge = f"2D Grid · {v_label}"
     elif time_name:
         kind = "timeseries"
+        role = "derived_subset" if is_derived_subset else "timeseries"
         steps = int(ds.sizes.get(time_name, 0))
         summary_badge = f"Series · {steps} steps"
     else:
         kind = "tabular"
+        role = "derived_subset" if is_derived_subset else "other"
         summary_badge = f"Dataset · {v_label}"
+
+    # Hint origin from path or attributes
+    norm_path = str(path).replace("\\", "/").lower()
+    if is_derived_qc:
+        origin_hint = "derived_qc"
+    elif is_derived_subset:
+        origin_hint = "derived_subset"
+    elif "/data/ocean/benchmark/" in norm_path or "synthetic" in attrs_title or "synthetic" in stem_low:
+        origin_hint = "benchmark"
+    elif "/data/ocean/noaa/" in norm_path or stem_low.startswith(("noaa_oisst", "noaa_ersst")):
+        origin_hint = "noaa"
+    elif "/data/ocean/argo/" in norm_path or is_argo:
+        origin_hint = "argo"
+    else:
+        origin_hint = "local"
+
+    display_label = None
+    if is_derived_qc and non_flag_vars:
+        display_label = f"qc({non_flag_vars[0]['name']})"
+    elif is_derived_subset and non_flag_vars:
+        short_vars = ",".join(v["name"] for v in non_flag_vars[:2])
+        if len(non_flag_vars) > 2:
+            short_vars += f"+{len(non_flag_vars) - 2}"
+        display_label = f"subset({short_vars})"
 
     return {
         "path": str(path),
         "kind": kind,
+        "role": role,
+        "is_derived": is_derived,
+        "flag_only": flag_only,
+        "origin_hint": origin_hint,
+        "display_label": display_label,
         "summary_badge": summary_badge,
         "dimensions": {str(k): int(v) for k, v in ds.sizes.items()},
         "variables": vars_meta[:24],
@@ -426,7 +491,7 @@ def scan_dataset_headers(params: dict[str, Any], cwd: str | Path | None = None) 
     """Batch-read NetCDF headers for workspace indexing without reading heavy arrays or creating manifests."""
     raw_paths = params.get("paths") or []
     headers: dict[str, Any] = {}
-    for raw_p in raw_paths[:30]:
+    for raw_p in raw_paths[:40]:
         try:
             p = resolve_input_path(str(raw_p), cwd=cwd)
             if p.suffix.lower() not in {".nc", ".nc4", ".cdf", ".h5", ".hdf5"}:

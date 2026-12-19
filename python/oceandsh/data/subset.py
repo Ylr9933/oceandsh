@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import hashlib
 from pathlib import Path
 from typing import Any
 import numpy as np
@@ -96,7 +97,12 @@ def subset_dataset(params: dict[str, Any], cwd: str | Path | None = None) -> dic
             if dim_len == 0:
                 raise ValueError(f"Subset produced empty dimension '{dim_name}'. Expand bounds or verify coordinates.")
 
-        out_path = run_dir / f"subset_{path.stem}.nc"
+        var_tag = ""
+        if params.get("variables"):
+            var_tag = "_".join("".join(ch for ch in str(v).lower() if ch.isalnum()) for v in list(params["variables"])[:2] if v)
+        short_hash = hashlib.sha1(str(sorted(params.items())).encode("utf-8")).hexdigest()[:6]
+        suffix_parts = [p for p in (var_tag, short_hash) if p]
+        out_path = run_dir / f"subset_{path.stem}_{'_'.join(suffix_parts)}.nc"
         sub.attrs = {
             **sub.attrs,
             "oceandsh_subset_source": str(path),
@@ -122,6 +128,7 @@ def subset_dataset(params: dict[str, Any], cwd: str | Path | None = None) -> dic
         outputs=[out_path],
         summary=summary,
         warnings=warnings,
+        source_meta={"origin": "derived_subset", "source_file": path.name},
     )
     return {
         "action": "subset",
