@@ -61,6 +61,14 @@ def create_run_dir(cwd: str | Path | None = None, base_dir: str | Path | None = 
     return run_dir
 
 
+def create_data_dir(category: str, cwd: str | Path | None = None) -> Path:
+    """Return a categorized data directory under <cwd>/data/ocean/<category>."""
+    safe_cat = "".join(ch for ch in str(category).lower() if ch.isalnum() or ch in {"_", "-"}) or "general"
+    data_dir = (Path(cwd) if cwd else Path.cwd()) / "data" / "ocean" / safe_cat
+    data_dir.mkdir(parents=True, exist_ok=True)
+    return data_dir
+
+
 def write_manifest(
     run_dir: Path,
     action: str,

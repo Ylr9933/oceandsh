@@ -90,7 +90,15 @@ def test_qartod_qc_immutability_and_inversion(tmp_path: Path):
     assert qc["summary"]["checks"]["spike"] == 1
     assert qc["summary"]["fail_count"] == 2
     assert qc["summary"]["pass_pct"] > 99.0
-    assert Path(qc["artifacts"]["dataset_nc"]).is_file()
+    qc_nc = Path(qc["artifacts"]["dataset_nc"])
+    assert qc_nc.is_file()
+    assert qc_nc.name.startswith("qc_sst_")
+    # Verify QC output is classified as derived_qc, NEVER hindcast
+    qc_hdr = dispatch_action("scan_headers", {"paths": [str(qc_nc)]}, cwd=tmp_path)["headers"][str(qc_nc)]
+    assert qc_hdr["role"] == "derived_qc"
+    assert qc_hdr["is_derived"] is True
+    assert qc_hdr["kind"] != "hindcast"
+    assert "data/ocean/benchmark" in str(field_nc).replace("\\", "/")
 
     # Verify 3D temp(z=0) == sst identically (C1) and realistic 400m cooling
     with xr.open_dataset(field_nc) as fds:

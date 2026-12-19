@@ -211,7 +211,8 @@ def run_quality_control(params: dict[str, Any], cwd: str | Path | None = None) -
                 coords=da.coords,
                 attrs={"title": f"Non-destructive QARTOD QC screening for {path.name}", "source_file": str(path)},
             )
-            out_nc = save_netcdf_dataset(flagged_ds, run_dir / f"qc_{path.stem}.nc")
+            safe_var = "".join(ch for ch in var_name.lower() if ch.isalnum() or ch == "_") or "var"
+            out_nc = save_netcdf_dataset(flagged_ds, run_dir / f"qc_{safe_var}_{path.stem}.nc")
 
         fig_png: Path | None = None
         fig_pdf: Path | None = None
@@ -306,6 +307,7 @@ def run_quality_control(params: dict[str, Any], cwd: str | Path | None = None) -
         outputs=outputs,
         summary=summary,
         warnings=warnings,
+        source_meta={"origin": "derived_qc", "variable": var_name, "source_file": path.name},
     )
     artifacts: dict[str, str] = {}
     if out_nc:

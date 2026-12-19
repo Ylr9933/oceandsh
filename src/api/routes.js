@@ -73,7 +73,7 @@ export function createOceanApiHandlers({ subprocess, bootstrap, runsStore, conte
       const cacheKey = `${ds.path}:${ds.bytes}:${ds.modifiedAt}`;
       if (headerCache.has(cacheKey)) {
         ds.header = headerCache.get(cacheKey);
-      } else if (['.nc', '.nc4', '.cdf', '.h5', '.hdf5'].includes(ds.ext) && ncNeed.length < 25) {
+      } else if (['.nc', '.nc4', '.cdf', '.h5', '.hdf5'].includes(ds.ext) && ncNeed.length < 40) {
         ncNeed.push(ds);
       }
     }
@@ -96,6 +96,19 @@ export function createOceanApiHandlers({ subprocess, bootstrap, runsStore, conte
         }
       } catch {
         // Non-fatal when Python runtime is not bootstrapped yet
+      }
+    }
+    // Reconcile semantic role, origin, derived status, and disambiguated label after header enrichment
+    for (const ds of scanned.datasets || []) {
+      const h = ds.header;
+      if (!h) continue;
+      if (h.role) ds.role = h.role;
+      if (h.is_derived !== undefined) ds.isDerived = Boolean(h.is_derived || ds.isDerived);
+      if (ds.origin === 'local' && h.origin_hint && h.origin_hint !== 'local') {
+        ds.origin = h.origin_hint;
+      }
+      if (ds.displayLabel === ds.name && h.display_label) {
+        ds.displayLabel = h.display_label;
       }
     }
     return scanned;
