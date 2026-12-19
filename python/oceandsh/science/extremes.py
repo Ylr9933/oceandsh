@@ -29,6 +29,8 @@ def _hobday_climatology(
     pct: float,
 ) -> tuple[np.ndarray, np.ndarray, float, list[str]]:
     warnings: list[str] = []
+    if bool(baseline_start) != bool(baseline_end):
+        raise ValueError("Specify both baseline dates.")
     if baseline_start and baseline_end:
         b_mask = (dates >= pd.Timestamp(baseline_start)) & (dates <= pd.Timestamp(baseline_end))
     else:
@@ -36,6 +38,8 @@ def _hobday_climatology(
 
     b_dates = dates[b_mask]
     b_vals = values[b_mask]
+    if not np.isfinite(b_vals).any():
+        raise ValueError("No finite samples in the requested baseline.")
     span_years = (b_dates.max() - b_dates.min()).days / 365.25 if len(b_dates) else 0.0
     if span_years < 30.0:
         warnings.append(
@@ -43,10 +47,13 @@ def _hobday_climatology(
             "treat threshold percentiles as short-baseline diagnostics rather than a full 30-year climatology."
         )
 
-    doy = b_dates.day_of_year.to_numpy()
-    # Map leap day 366 -> 365 for smooth 365-day seasonal cycle
-    doy = np.where(doy == 366, 365, doy)
+    def seasonal_day(index):
+        # Align March-December by month and day in leap and ordinary years.
+        return index.day_of_year.to_numpy() - (index.is_leap_year & (index.month > 2)).astype(int)
 
+    leap = (b_dates.month == 2) & (b_dates.day == 29)
+    doy = seasonal_day(b_dates)[~leap]
+    b_vals = b_vals[~leap]
     clim_365 = np.zeros(365, dtype=float)
     thresh_365 = np.zeros(365, dtype=float)
     for d in range(1, 366):
@@ -54,52 +61,35 @@ def _hobday_climatology(
         circ_dist = np.minimum(diff, 365 - diff)
         win_vals = b_vals[(circ_dist <= 5) & np.isfinite(b_vals)]
         if win_vals.size == 0:
-            win_vals = b_vals[np.isfinite(b_vals)]
+            raise ValueError("Baseline lacks seasonal coverage. Provide a full year or use anomaly mode.")
         clim_365[d - 1] = float(np.mean(win_vals))
         thresh_365[d - 1] = float(np.percentile(win_vals, pct))
 
     clim_smooth = _circular_moving_mean(clim_365, 15)
     thresh_smooth = _circular_moving_mean(thresh_365, 15)
 
-    all_doy = np.where(dates.day_of_year.to_numpy() == 366, 365, dates.day_of_year.to_numpy())
+    all_doy = seasonal_day(dates)
     clim_series = clim_smooth[all_doy - 1]
     thresh_series = thresh_smooth[all_doy - 1]
+    feb29 = (dates.month == 2) & (dates.day == 29)
+    clim_series[feb29] = clim_smooth[58:60].mean()
+    thresh_series[feb29] = thresh_smooth[58:60].mean()
     return clim_series, thresh_series, span_years, warnings
 
 
 def _extract_contiguous_runs(exceed: np.ndarray, min_len: int, max_gap: int) -> list[tuple[int, int]]:
-    mask = exceed.copy()
-    n = len(mask)
-    # Merge short gaps <= max_gap between True runs
-    if max_gap > 0:
-        i = 0
-        while i < n:
-            if mask[i]:
-                j = i + 1
-                while j < n and mask[j]:
-                    j += 1
-                gap_end = j
-                while gap_end < n and not mask[gap_end] and (gap_end - j) <= max_gap:
-                    gap_end += 1
-                if gap_end < n and mask[gap_end] and (gap_end - j) <= max_gap:
-                    mask[j:gap_end] = True
-                    continue
-                i = j
-            else:
-                i += 1
-
+    # Qualify continuous events first. Two isolated short spikes are not an event.
+    if min_len < 1 or max_gap < 0:
+        raise ValueError("min_duration must be positive and max_gap non-negative.")
+    edges = np.flatnonzero(np.diff(np.r_[False, exceed, False]))
     runs: list[tuple[int, int]] = []
-    i = 0
-    while i < n:
-        if mask[i]:
-            j = i + 1
-            while j < n and mask[j]:
-                j += 1
-            if (j - i) >= min_len:
-                runs.append((i, j - 1))
-            i = j
+    for start, stop in edges.reshape(-1, 2).tolist():
+        if stop - start < min_len:
+            continue
+        if runs and start - runs[-1][1] - 1 <= max_gap:
+            runs[-1] = (runs[-1][0], stop - 1)
         else:
-            i += 1
+            runs.append((start, stop - 1))
     return runs
 
 
@@ -121,8 +111,12 @@ def detect_extremes(params: dict[str, Any], cwd: str | Path | None = None) -> di
     path = resolve_input_path(params["path"], cwd=cwd)
     mode = str(params.get("mode") or "mhw").strip().lower()
     var_name = str(params.get("variable") or ("o2" if mode == "hypoxia" else "sst")).strip()
-    min_duration = int(params.get("min_duration") or (5 if mode in {"mhw", "mcs"} else 3))
-    max_gap = int(params.get("max_gap") or 2)
+    if mode not in {"mhw", "mcs", "hypoxia", "sst_anomaly", "anomaly", "threshold"}:
+        raise ValueError(f"Unknown event mode: {mode}")
+    min_duration = int(params.get("min_duration", 5 if mode in {"mhw", "mcs"} else 3))
+    max_gap = int(params.get("max_gap", 2))
+    if min_duration < 1 or max_gap < 0:
+        raise ValueError("min_duration must be positive and max_gap non-negative.")
     run_dir = create_run_dir(cwd=cwd)
     warnings: list[str] = []
 
@@ -133,21 +127,31 @@ def detect_extremes(params: dict[str, Any], cwd: str | Path | None = None) -> di
         da = ds[var_name]
         units_attr = da.attrs.get("units")
         lat_name = find_coord_name(ds, LAT_ALIASES, {"latitude"})
+        time_name = find_coord_name(ds, TIME_ALIASES, {"time"})
+        if not time_name or time_name not in da.dims or time_name not in da.coords:
+            raise ValueError("Daily events require an explicit time coordinate on the selected variable.")
+        units = str(units_attr or "").lower().replace(" ", "").replace("^", "")
+        if mode == "hypoxia" and units not in {"mg/l", "mgl-1", "mgl⁻¹"}:
+            raise ValueError("Hypoxia requires oxygen in mg/L. Convert concentrations before detection.")
+        if mode in {"mhw", "mcs", "sst_anomaly", "anomaly"} and units not in {
+            "degree_celsius", "degrees_celsius", "degrees_c", "degree_c", "celsius", "degc", "°c", "k", "kelvin", "c"
+        }:
+            raise ValueError("Temperature diagnostics require Celsius or Kelvin units.")
         if da.ndim > 1:
-            spatial_dims = [d for d in da.dims if d.lower() not in TIME_ALIASES]
+            spatial_dims = [d for d in da.dims if d != time_name]
+            if any(d.lower() in {"z", "depth", "lev", "level", "deptht", "zlev"} and da.sizes[d] > 1 for d in spatial_dims):
+                raise ValueError("Select a single depth before detecting events.")
             da, is_weighted = weighted_spatial_mean(da, lat_name, spatial_dims)
             warnings.append(
                 f"Spatially averaged {spatial_dims} with {'cos(lat) area weights' if is_weighted else 'equal weights'} to obtain a 1D time series."
             )
 
-        time_name = find_coord_name(ds, TIME_ALIASES, {"time"})
-        if time_name and time_name in da.coords:
-            dates = pd.to_datetime([str(v)[:10] for v in da[time_name].values])
-        else:
-            dates = pd.date_range("2000-01-01", periods=da.size, freq="D")
-            warnings.append("No time coordinate found; synthesized daily index from 2000-01-01.")
-
+        dates = pd.to_datetime([str(v)[:10] for v in da[time_name].values])
+        if dates.hasnans or len(dates) < 2 or not np.all(np.diff(dates.values) == np.timedelta64(1, "D")):
+            raise ValueError("Events require consecutive daily observations. Check duplicates, gaps and frequency.")
         vals = np.asarray(da.values, dtype=float)
+        if not np.isfinite(vals).any():
+            raise ValueError("No finite values for event detection.")
         if mode in {"mhw", "mcs"}:
             pct = float(params.get("percentile") or (90.0 if mode == "mhw" else 10.0))
             clim, thresh, span_years, w = _hobday_climatology(
@@ -191,14 +195,17 @@ def detect_extremes(params: dict[str, Any], cwd: str | Path | None = None) -> di
                 "baseline_years": round(span_years, 2),
                 "percentile": pct,
                 "event_count": len(events),
+                "max_duration_days": max((e["duration_days"] for e in events), default=0),
                 "total_event_days": sum(e["duration_days"] for e in events),
                 "max_intensity_c": max((e["intensity_max_c"] for e in events), default=0.0),
                 "categories": cat_counts,
                 "events": list(reversed(events))[:20],
             }
         elif mode == "hypoxia":
-            thresh_val = float(params.get("threshold") or 2.0)
+            thresh_val = float(params.get("threshold", 2.0))
             direction = str(params.get("direction") or "below").lower()
+            if direction != "below":
+                raise ValueError("Hypoxia uses a lower limit. Use threshold mode for high concentrations.")
             clim = np.full_like(vals, float(np.nanmean(vals)))
             thresh = np.full_like(vals, thresh_val)
             exceed = (vals < thresh_val) if direction == "below" else (vals > thresh_val)
@@ -208,7 +215,7 @@ def detect_extremes(params: dict[str, Any], cwd: str | Path | None = None) -> di
             for s_idx, e_idx in runs:
                 seg = vals[s_idx : e_idx + 1]
                 min_v = float(np.nanmin(seg))
-                sev = "Anoxic (<0.1)" if min_v < 0.1 else ("Severe Hypoxia (<0.5)" if min_v < 0.5 else "Hypoxia (<2.0)")
+                sev = "Anoxic (<0.1)" if min_v < 0.1 else ("Severe Hypoxia (<0.5)" if min_v < 0.5 else "Hypoxia (<2.0)" if min_v < 2.0 else "Below custom threshold")
                 events.append({
                     "start": dates[s_idx].strftime("%Y-%m-%d"),
                     "end": dates[e_idx].strftime("%Y-%m-%d"),
@@ -219,16 +226,20 @@ def detect_extremes(params: dict[str, Any], cwd: str | Path | None = None) -> di
                 })
             summary = {
                 "mode": "hypoxia",
+                "units": units_attr,
                 "variable": var_name,
                 "threshold": thresh_val,
                 "direction": direction,
                 "event_count": len(events),
+                "max_duration_days": max((e["duration_days"] for e in events), default=0),
                 "total_event_days": sum(e["duration_days"] for e in events),
                 "min_observed": round(float(np.nanmin(vals)), 3),
                 "events": events[:20],
             }
         elif mode in {"sst_anomaly", "anomaly"}:
-            threshold_sigma = float(params.get("threshold_sigma") or params.get("threshold") or 1.5)
+            threshold_sigma = float(params.get("threshold_sigma", params.get("threshold", 1.5)))
+            if not np.isfinite(threshold_sigma) or threshold_sigma <= 0:
+                raise ValueError("threshold_sigma must be positive.")
             finite_vals = vals[np.isfinite(vals)]
             if finite_vals.size == 0:
                 raise ValueError(f"Variable '{var_name}' contains no finite values.")
@@ -287,6 +298,7 @@ def detect_extremes(params: dict[str, Any], cwd: str | Path | None = None) -> di
                 "event_count": len(events),
                 "warm_event_count": len(warm_runs),
                 "cold_event_count": len(cold_runs),
+                "max_duration_days": max((e["duration_days"] for e in events), default=0),
                 "total_event_days": sum(e["duration_days"] for e in events),
                 "mean_anomaly_c": round(float(np.mean(finite_anom)), 3) if finite_anom.size else 0.0,
                 "max_intensity_c": round(max((abs(e["peak_anomaly_c"]) for e in events), default=float(np.max(np.abs(finite_anom)))), 3),
@@ -296,17 +308,20 @@ def detect_extremes(params: dict[str, Any], cwd: str | Path | None = None) -> di
             }
         else:
             # Fixed threshold or anomaly index
-            thresh_val = float(params.get("threshold") or (float(np.nanmean(vals)) + 1.0))
+            thresh_val = float(params.get("threshold", float(np.nanmean(vals)) + 1.0))
+            direction = params.get("direction", "above")
+            if direction not in {"below", "above"}:
+                raise ValueError("Specify above or below for threshold direction.")
             clim = np.full_like(vals, float(np.nanmean(vals)))
             thresh = np.full_like(vals, thresh_val)
-            exceed = (vals > thresh_val) & np.isfinite(vals)
+            exceed = (vals < thresh_val if direction == "below" else vals > thresh_val) & np.isfinite(vals)
             runs = _extract_contiguous_runs(exceed, min_duration, max_gap)
             events = [
                 {
                     "start": dates[s].strftime("%Y-%m-%d"),
                     "end": dates[e].strftime("%Y-%m-%d"),
                     "duration_days": int(e - s + 1),
-                    "peak_value": round(float(np.nanmax(vals[s : e + 1])), 3),
+                    "peak_value": round(float((np.nanmin if direction == "below" else np.nanmax)(vals[s : e + 1])), 3),
                 }
                 for s, e in runs
             ]
@@ -314,7 +329,10 @@ def detect_extremes(params: dict[str, Any], cwd: str | Path | None = None) -> di
                 "mode": mode,
                 "variable": var_name,
                 "threshold": thresh_val,
+                "direction": direction,
+                "units": units_attr,
                 "event_count": len(events),
+                "max_duration_days": max((e["duration_days"] for e in events), default=0),
                 "total_event_days": sum(e["duration_days"] for e in events),
                 "events": events[:20],
             }

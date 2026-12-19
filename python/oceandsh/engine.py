@@ -13,6 +13,7 @@ from .data.inspect import inspect_dataset, scan_dataset_headers
 from .data.subset import subset_dataset
 from .data.synthetic import generate_sample
 from .plotting.fields import render_ocean_plot
+from .science.forecast import forecast_persistence
 from .science.argo import analyze_argo
 from .science.evaluation import evaluate_forecasts
 from .science.extremes import detect_extremes
@@ -80,6 +81,7 @@ ACTION_MAP: dict[str, Callable[[dict[str, Any], str | Path | None], dict[str, An
     "plot": render_ocean_plot,
     "argo": analyze_argo,
     "events": detect_extremes,
+    "forecast": forecast_persistence,
     "evaluate": evaluate_forecasts,
     "code": generate_code,
     "run_code": run_and_debug_code,

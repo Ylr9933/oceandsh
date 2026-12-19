@@ -40,7 +40,7 @@ def apply_editorial_style() -> None:
 def pick_cmap(var_name: str, requested: str | None = None):
     """Select an appropriate cmocean perceptual colormap."""
     if requested:
-        req = requested.strip().lower()
+        req = requested.strip().lower().removeprefix("cmo.")
         if hasattr(cmocean.cm, req):
             return getattr(cmocean.cm, req)
         return plt.get_cmap(requested)
@@ -66,8 +66,8 @@ def pick_cmap(var_name: str, requested: str | None = None):
 
 def cmap_key(var_name: str, requested: str | None = None) -> str:
     """Return short canonical perceptual colormap name for UI colorbar legends."""
-    if requested and hasattr(cmocean.cm, requested.strip().lower()):
-        return requested.strip().lower()
+    if requested and hasattr(cmocean.cm, requested.strip().lower().removeprefix("cmo.")):
+        return requested.strip().lower().removeprefix("cmo.")
     low = var_name.lower()
     if any(k in low for k in ("anom", "ssta", "sla", "ssh", "zos", "bias", "err")):
         return "balance"
@@ -120,7 +120,7 @@ def weighted_spatial_mean(da, lat_name: str | None, spatial_dims: list[str]):
         return da, False
     if lat_name and lat_name in spatial_dims and ds_coord_1d(da, lat_name):
         lat_vals = np.asarray(da.coords[lat_name].values, dtype=float)
-        w = np.maximum(0.05, np.cos(np.deg2rad(np.clip(lat_vals, -89.9, 89.9))))
+        w = np.cos(np.deg2rad(np.clip(lat_vals, -90, 90)))
         import xarray as xr
         w_da = xr.DataArray(w, coords={lat_name: da.coords[lat_name]}, dims=[lat_name])
         return da.weighted(w_da).mean(dim=spatial_dims, skipna=True), True

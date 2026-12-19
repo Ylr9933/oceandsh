@@ -136,6 +136,8 @@ def test_argo_teos10_and_strict_adjusted_gate(tmp_path: Path):
 
     # Raw-only Argo must fail unless allow_raw=True
     raw_ds = xr.Dataset({"PRES": (["N_LEVELS"], [10.0, 20.0, 30.0, 50.0]), "TEMP": (["N_LEVELS"], [25.0, 25.0, 22.0, 18.0]), "PSAL": (["N_LEVELS"], [34.0, 34.0, 34.5, 35.0])})
+    raw_ds["LATITUDE"] = 15.0
+    raw_ds["LONGITUDE"] = 115.0
     raw_path = tmp_path / "raw_argo.nc"
     raw_ds.to_netcdf(raw_path)
     try:
@@ -147,6 +149,13 @@ def test_argo_teos10_and_strict_adjusted_gate(tmp_path: Path):
     ok_raw = dispatch_action("argo", {"path": str(raw_path), "allow_raw": True, "plot": False}, cwd=tmp_path)
     assert ok_raw["summary"]["adjusted_used"] is False
     assert ok_raw["summary"]["ohc_0_300m_gj_m2"] is None
+    between = dispatch_action("argo", {"path": str(raw_path), "allow_raw": True, "plot": False,
+                                       "ref_pressure_dbar": 26.0}, cwd=tmp_path)
+    assert 26.0 < between["summary"]["mld_dbar"] < 30.0
+    unresolved = dispatch_action("argo", {"path": str(raw_path), "allow_raw": True, "plot": False,
+                                          "density_threshold": 100}, cwd=tmp_path)
+    assert unresolved["summary"]["mld_lower_bound"]
+    assert unresolved["summary"]["blt_m"] is None
     assert any("unadjusted" in w.lower() for w in ok_raw["warnings"])
 
     # Smooth synthetic Argo must pass QARTOD without spurious density inversions
@@ -170,6 +179,7 @@ def test_extremes_hobday_and_short_baseline_warning(tmp_path: Path):
     # Short 2-year baseline triggers explicit Hobday warning
     dates = np.array([np.datetime64((datetime(2022, 1, 1) + timedelta(days=i)).strftime("%Y-%m-%d")) for i in range(730)])
     short_ds = xr.Dataset({"sst": (["time"], 26.0 + np.sin(np.arange(730) * 2 * np.pi / 365))}, coords={"time": dates})
+    short_ds.sst.attrs["units"] = "degree_C"
     short_path = tmp_path / "short_sst.nc"
     short_ds.to_netcdf(short_path)
     short_mhw = dispatch_action("events", {"path": str(short_path), "mode": "mhw", "variable": "sst", "plot": False}, cwd=tmp_path)
@@ -204,11 +214,12 @@ def test_argo_discovery_georeferenced_fallback(tmp_path: Path, monkeypatch):
     monkeypatch.setattr(acq, "_fetch_bytes", lambda *a, **kw: (_ for _ in ()).throw(TimeoutError("offline")))
     res = dispatch_action("float_search", {"bbox": [105, 3, 122, 24], "limit": 6}, cwd=tmp_path)
     floats = res["floats"]
-    assert floats[0]["wmo"] == "2902821"
-    assert floats[0]["dac"] == "csio"
+    assert floats[0]["wmo"] == "2900391"
+    assert floats[0]["dac"] == "aoml"
     assert 3 <= floats[0]["lat"] <= 24 and 105 <= floats[0]["lon"] <= 122
-    atl = next(f for f in floats if f["wmo"] == "6902746")
-    assert atl["lat"] > 30.0 and atl["lon"] < 20.0
+    assert all(3 <= f["lat"] <= 24 and 105 <= f["lon"] <= 122 for f in floats)
+    atl = dispatch_action("float_search", {"bbox": [-62, 19, -59, 21]}, cwd=tmp_path)["floats"]
+    assert atl[0]["wmo"] == "6902746"
 
 
 def test_scan_headers_and_clean_calendar(tmp_path: Path):

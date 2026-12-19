@@ -8,6 +8,7 @@ from pathlib import Path
 import sys
 from typing import Any
 
+from .core.provenance import json_safe
 from .engine import dispatch_action
 
 
@@ -36,7 +37,7 @@ def main(argv: list[str] | None = None) -> int:
         action = str(req.pop("action", "") or "").strip()
         cwd = req.pop("cwd", None) or args.cwd or None
         result = dispatch_action(action, req, cwd=cwd)
-        sys.stdout.write(json.dumps(result, ensure_ascii=True, default=str) + "\n")
+        sys.stdout.write(json.dumps(json_safe(result), ensure_ascii=True, default=str, allow_nan=False) + "\n")
         return 0
     except Exception as exc:  # noqa: BLE001
         err_payload = {

@@ -14,9 +14,11 @@ from ..core.validation import open_netcdf_dataset, resolve_input_path
 CP0 = 3991.86795711963  # TEOS-10 specific heat capacity [J kg^-1 K^-1]
 
 
-def _pick_argo_var(ds, adj_name: str, raw_name: str, allow_raw: bool, warnings: list[str]) -> tuple[str, bool]:
+def _pick_argo_var(ds, adj_name: str, raw_name: str, allow_raw: bool, warnings: list[str], profile_index: int) -> tuple[str, bool]:
     if adj_name in ds:
         arr = np.asarray(ds[adj_name].values, dtype=float)
+        if arr.ndim == 2:
+            arr = arr[profile_index]
         if np.any(np.isfinite(arr)):
             return adj_name, True
     if not allow_raw:
@@ -48,18 +50,20 @@ def compute_argo_profile(params: dict[str, Any], cwd: str | Path | None = None) 
     profile_index = int(params.get("profile_index") or 0)
     allow_raw = bool(params.get("allow_raw", False))
     accepted_qc = {str(x).strip() for x in (params.get("accepted_qc") or ["1", "2"])}
-    ref_p = float(params.get("ref_pressure_dbar") or 10.0)
-    sigma_thresh = float(params.get("density_threshold") or 0.03)
-    temp_thresh = float(params.get("temp_threshold") or 0.2)
+    ref_p = float(params.get("ref_pressure_dbar", 10.0))
+    sigma_thresh = float(params.get("density_threshold", 0.03))
+    temp_thresh = float(params.get("temp_threshold", 0.2))
+    if not np.isfinite([ref_p, sigma_thresh, temp_thresh]).all() or min(sigma_thresh, temp_thresh) <= 0:
+        raise ValueError("Specify finite reference pressure and positive density and temperature thresholds.")
 
     run_dir = create_run_dir(cwd=cwd)
     warnings: list[str] = []
 
     ds = open_netcdf_dataset(path)
     try:
-        p_var, p_adj = _pick_argo_var(ds, "PRES_ADJUSTED", "PRES", allow_raw, warnings)
-        t_var, t_adj = _pick_argo_var(ds, "TEMP_ADJUSTED", "TEMP", allow_raw, warnings)
-        s_var, s_adj = _pick_argo_var(ds, "PSAL_ADJUSTED", "PSAL", allow_raw, warnings)
+        p_var, p_adj = _pick_argo_var(ds, "PRES_ADJUSTED", "PRES", allow_raw, warnings, profile_index)
+        t_var, t_adj = _pick_argo_var(ds, "TEMP_ADJUSTED", "TEMP", allow_raw, warnings, profile_index)
+        s_var, s_adj = _pick_argo_var(ds, "PSAL_ADJUSTED", "PSAL", allow_raw, warnings, profile_index)
 
         p_all = np.asarray(ds[p_var].values, dtype=float)
         t_all = np.asarray(ds[t_var].values, dtype=float)
@@ -80,8 +84,15 @@ def compute_argo_profile(params: dict[str, Any], cwd: str | Path | None = None) 
             qc_t = _qc_mask(ds, t_var, accepted_qc, t_all.shape)
             qc_s = _qc_mask(ds, s_var, accepted_qc, s_all.shape)
 
-        lat = float(np.asarray(ds["LATITUDE"].values).flat[profile_index]) if "LATITUDE" in ds else 15.0
-        lon = float(np.asarray(ds["LONGITUDE"].values).flat[profile_index]) if "LONGITUDE" in ds else 115.0
+        if "LATITUDE" not in ds or "LONGITUDE" not in ds:
+            raise ValueError("TEOS-10 requires station LATITUDE and LONGITUDE.")
+        lat = float(np.asarray(ds["LATITUDE"].values).flat[profile_index])
+        lon = float(np.asarray(ds["LONGITUDE"].values).flat[profile_index])
+        if not (-90 <= lat <= 90 and -180 <= lon <= 360):
+            raise ValueError("Invalid Argo station coordinates.")
+        for name in (p_var, t_var, s_var):
+            if f"{name}_QC" not in ds:
+                warnings.append(f"No {name}_QC flags. Finite data used without flag filtering.")
 
         valid = np.isfinite(p_raw) & np.isfinite(t_raw) & np.isfinite(s_raw) & qc_p & qc_t & qc_s & (p_raw >= 0.0)
         if int(np.sum(valid)) < 4:
@@ -93,6 +104,10 @@ def compute_argo_profile(params: dict[str, Any], cwd: str | Path | None = None) 
         order = np.argsort(p)
         p, t, sp = p[order], t[order], sp[order]
 
+        if np.any(np.diff(p) <= 0):
+            raise ValueError("Duplicate pressures after QC. Resolve duplicate levels before computing stratification.")
+        if ref_p < p[0] or ref_p >= p[-1]:
+            raise ValueError("Reference pressure must be inside the valid profile.")
         sa = gsw.SA_from_SP(sp, p, lon, lat)
         ct = gsw.CT_from_t(sa, t, p)
         sigma0 = gsw.sigma0(sa, ct)
@@ -101,30 +116,27 @@ def compute_argo_profile(params: dict[str, Any], cwd: str | Path | None = None) 
 
         n2, p_mid = gsw.Nsquared(sa, ct, p, lat=lat)
 
-        # Reference level at ref_pressure_dbar
-        ref_idx = int(np.argmin(np.abs(p - ref_p)))
-        sigma_ref = float(sigma0[ref_idx])
-        ct_ref = float(ct[ref_idx])
+        # Interpolate at the requested reference pressure, including the segment
+        # from that reference to the first deeper sample in the crossing search.
+        def crossing(profile, delta, absolute=False):
+            ref = np.interp(ref_p, p, profile)
+            start = np.searchsorted(p, ref_p, side="right")
+            p_prev, v_prev = ref_p, 0.0
+            for pressure, value in zip(p[start:], profile[start:]):
+                diff = value - ref
+                if diff >= delta or (absolute and diff <= -delta):
+                    target = np.copysign(delta, diff)
+                    fraction = (target - v_prev) / (diff - v_prev)
+                    return float(p_prev + fraction * (pressure - p_prev)), True
+                p_prev, v_prev = pressure, diff
+            return float(p[-1]), False
 
-        # MLD by linear interpolation of sigma0 >= sigma_ref + sigma_thresh below ref_idx
-        mld_dbar = float(p[-1])
-        for i in range(ref_idx + 1, len(p)):
-            if sigma0[i] >= sigma_ref + sigma_thresh:
-                ds0 = sigma0[i] - sigma0[i - 1]
-                frac = (sigma_ref + sigma_thresh - sigma0[i - 1]) / ds0 if abs(ds0) > 1e-12 else 0.0
-                mld_dbar = float(p[i - 1] + np.clip(frac, 0.0, 1.0) * (p[i] - p[i - 1]))
-                break
-
-        # Isothermal Layer Depth (|CT - CT_ref| >= temp_thresh)
-        ild_dbar = float(p[-1])
-        for i in range(ref_idx + 1, len(p)):
-            if abs(ct[i] - ct_ref) >= temp_thresh:
-                dt = abs(ct[i] - ct[i - 1])
-                frac = (temp_thresh - abs(ct[i - 1] - ct_ref)) / dt if dt > 1e-12 else 0.0
-                ild_dbar = float(p[i - 1] + np.clip(frac, 0.0, 1.0) * (p[i] - p[i - 1]))
-                break
-
-        blt_dbar = max(0.0, ild_dbar - mld_dbar)
+        mld_dbar, density_crossed = crossing(sigma0, sigma_thresh)
+        ild_dbar, temperature_crossed = crossing(ct, temp_thresh, absolute=True)
+        if not density_crossed:
+            warnings.append("Density threshold not reached. MLD is a lower bound at the last valid level.")
+        if not temperature_crossed:
+            warnings.append("Temperature threshold not reached. ILD is a lower bound at the last valid level.")
         mld_m = float(-gsw.z_from_p(mld_dbar, lat))
         ild_m = float(-gsw.z_from_p(ild_dbar, lat))
         blt_m = max(0.0, ild_m - mld_m)
@@ -141,7 +153,8 @@ def compute_argo_profile(params: dict[str, Any], cwd: str | Path | None = None) 
             z_grid = np.arange(0.0, max_depth + 1.0, 1.0)
             t_interp = np.interp(z_grid, z, ct)
             rho_interp = np.interp(z_grid, z, rho)
-            ohc_j = float(np.trapezoid(rho_interp * CP0 * t_interp, z_grid))
+            from scipy.integrate import trapezoid
+            ohc_j = float(trapezoid(rho_interp * CP0 * t_interp, z_grid))
             return round(ohc_j / 1e9, 4)
 
         ohc_300 = _ohc(300.0)
@@ -160,10 +173,13 @@ def compute_argo_profile(params: dict[str, Any], cwd: str | Path | None = None) 
             "valid_levels": int(p.size),
             "max_profile_depth_m": round(float(z[-1]), 1),
             "pressure_range_dbar": [round(float(p[0]), 2), round(float(p[-1]), 2)],
+            "ref_pressure_dbar": ref_p,
+            "mld_lower_bound": not density_crossed,
+            "ild_lower_bound": not temperature_crossed,
             "mld_dbar": round(mld_dbar, 2),
             "mld_m": round(mld_m, 2),
             "ild_m": round(ild_m, 2),
-            "blt_m": round(blt_m, 2),
+            "blt_m": round(blt_m, 2) if density_crossed and temperature_crossed else None,
             "thermocline_m": round(thermocline_m, 2),
             "surface_ct_c": round(float(ct[0]), 3),
             "surface_sa_gkg": round(float(sa[0]), 3),

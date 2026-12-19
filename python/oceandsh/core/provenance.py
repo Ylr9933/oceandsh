@@ -6,6 +6,7 @@ from datetime import datetime, timezone
 import hashlib
 import importlib.metadata
 import json
+import math
 from pathlib import Path
 import platform
 import uuid
@@ -69,6 +70,17 @@ def create_data_dir(category: str, cwd: str | Path | None = None) -> Path:
     return data_dir
 
 
+def json_safe(value: Any) -> Any:
+    """Represent undefined numerical diagnostics as JSON null for all clients."""
+    if isinstance(value, float) and not math.isfinite(value):
+        return None
+    if isinstance(value, dict):
+        return {key: json_safe(item) for key, item in value.items()}
+    if isinstance(value, (list, tuple)):
+        return [json_safe(item) for item in value]
+    return value
+
+
 def write_manifest(
     run_dir: Path,
     action: str,
@@ -118,7 +130,7 @@ def write_manifest(
         "software": collect_software_versions(),
     }
     manifest_path = run_dir / "manifest.json"
-    manifest_path.write_text(json.dumps(manifest, indent=2, default=str), encoding="utf-8")
+    manifest_path.write_text(json.dumps(json_safe(manifest), indent=2, default=str, allow_nan=False), encoding="utf-8")
     manifest["manifest_path"] = str(manifest_path.resolve())
     return manifest
 

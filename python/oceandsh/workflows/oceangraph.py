@@ -80,8 +80,7 @@ def oceangraph_bridge(params: dict[str, Any], cwd: str | Path | None = None) -> 
             sal_3d_var = next((v for v in vars_list if v.lower() in {"sal", "so", "sss", "psal", "salinity"} and ds[v].ndim >= 3), None)
             detected_fields = {"ssh": ssh_var, "sst": sst_var, "u": u_var, "v": v_var}
             detected_3d_fields = {"temp_3d": temp_3d_var, "sal_3d": sal_3d_var}
-            xihe_compatible = bool(ssh_var or sst_var or (u_var and v_var))
-            wenhai_compatible = bool(xihe_compatible or (temp_3d_var and sal_3d_var))
+            warnings.append("Field inventory only. Global grid, forcing and checkpoint compatibility have not been tested.")
             summary = {
                 "mode": mode,
                 "file": path.name,
@@ -89,8 +88,9 @@ def oceangraph_bridge(params: dict[str, Any], cwd: str | Path | None = None) -> 
                 "dimensions": {k: int(v) for k, v in ds.sizes.items()},
                 "detected_fields": detected_fields,
                 "detected_3d_fields": detected_3d_fields,
-                "xihe_compatible": xihe_compatible,
-                "wenhai_compatible": wenhai_compatible,
+                "xihe_compatible": None,
+                "wenhai_compatible": None,
+                "inference_verified": False,
                 "has_currents": bool(u_var and v_var),
                 "has_sst": bool(sst_var),
                 "has_ssh": bool(ssh_var),
@@ -118,6 +118,9 @@ def oceangraph_bridge(params: dict[str, Any], cwd: str | Path | None = None) -> 
         ev_path = resolve_input_path(params["evidence_path"], cwd=cwd)
         raw = json.loads(ev_path.read_text(encoding="utf-8"))
         items = raw if isinstance(raw, list) else raw.get("evidence") or raw.get("results") or []
+        terms = query.casefold().split()
+        items = [item for item in items if isinstance(item, dict)
+                 and all(term in json.dumps(item, ensure_ascii=False).casefold() for term in terms)]
         summary = {"mode": mode, "query": query, "count": len(items), "source": "local_evidence_file"}
         manifest = write_manifest(
             run_dir,

@@ -28,6 +28,10 @@ def render_argo_figures(
     mld_p = arrays["mld_dbar"]
     ild_p = arrays["ild_dbar"]
 
+    mld_prefix = "≥" if summary.get("mld_lower_bound") else ""
+    ild_prefix = "≥" if summary.get("ild_lower_bound") else ""
+    blt_label = f"{summary['blt_m']} m" if summary.get("blt_m") is not None else "unresolved"
+
     # 1. 4-panel hydrographic profile
     fig, axes = plt.subplots(1, 4, figsize=(12.6, 5.6), sharey=True)
     panels = [
@@ -38,9 +42,9 @@ def render_argo_figures(
     ]
     for ax, (x_v, y_v, xlabel, col) in zip(axes, panels):
         ax.plot(x_v, y_v, color=col, linewidth=1.9)
-        ax.axhline(mld_p, color="#0F172A", linestyle="--", linewidth=1.05, label=f"MLD ({mld_p:.1f} dbar)")
+        ax.axhline(mld_p, color="#0F172A", linestyle="--", linewidth=1.05, label=f"MLD ({mld_prefix}{mld_p:.1f} dbar)")
         if abs(ild_p - mld_p) > 2.0:
-            ax.axhline(ild_p, color="#D97706", linestyle=":", linewidth=1.05, label=f"ILD ({ild_p:.1f} dbar)")
+            ax.axhline(ild_p, color="#D97706", linestyle=":", linewidth=1.05, label=f"ILD ({ild_prefix}{ild_p:.1f} dbar)")
         ax.set_xlabel(xlabel)
     axes[0].invert_yaxis()
     axes[0].set_ylabel("Sea Pressure [dbar]")
@@ -50,7 +54,7 @@ def render_argo_figures(
     lon_s = f"{abs(summary['lon']):.2f}\u00b0{'E' if summary['lon'] >= 0 else 'W'}"
     fig.suptitle(
         f"Argo TEOS-10 Hydrographic Profile ({lat_s}, {lon_s}) — "
-        f"{summary['valid_levels']} valid levels | MLD {summary['mld_m']} m | BLT {summary['blt_m']} m",
+        f"{summary['valid_levels']} valid levels | MLD {mld_prefix}{summary['mld_m']} m | BLT {blt_label}",
         fontsize=12.0,
         fontweight="bold",
         y=0.985,

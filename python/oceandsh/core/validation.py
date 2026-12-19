@@ -32,7 +32,6 @@ def open_netcdf_dataset(path: str | Path, **kwargs: Any) -> xr.Dataset:
     for engine in engines:
         try:
             ds = xr.open_dataset(target, engine=engine, **kwargs)
-            ds.load()
             return ds
         except Exception as exc:  # noqa: BLE001
             last_err = exc

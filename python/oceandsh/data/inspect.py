@@ -188,7 +188,7 @@ def _inspect_csv(path: Path) -> dict[str, Any]:
 def inspect_dataset(params: dict[str, Any], cwd: str | Path | None = None) -> dict[str, Any]:
     """Inspect a NetCDF/CDF/CSV dataset and extract CF metadata, grid, vertical axis, and QC status."""
     path = resolve_input_path(params["path"], cwd=cwd)
-    run_dir = create_run_dir(cwd=cwd)
+    preview = bool(params.get("preview"))
     warnings: list[str] = []
 
     if path.suffix.lower() == ".csv":
@@ -228,7 +228,7 @@ def inspect_dataset(params: dict[str, Any], cwd: str | Path | None = None) -> di
             calendar = None
             if time_name and ds[time_name].size > 0:
                 t_da = ds[time_name]
-                raw_cal = t_da.attrs.get("calendar") or getattr(t_da.values.flat[0], "calendar", None)
+                raw_cal = t_da.encoding.get("calendar") or t_da.attrs.get("calendar") or getattr(t_da.values.flat[0], "calendar", None)
                 calendar = str(raw_cal) if raw_cal else None
                 try:
                     t_vals = [str(v)[:19] for v in t_da.values.flat]
@@ -246,7 +246,9 @@ def inspect_dataset(params: dict[str, Any], cwd: str | Path | None = None) -> di
                 units = attrs.get("units")
                 if not units and not vname.upper().endswith("_QC"):
                     warnings.append(f"Variable '{vname}' is missing CF 'units' attribute.")
-                if np.issubdtype(da.dtype, np.number):
+                if preview:
+                    stats = {"count": int(da.size), "missing_count": None, "missing_pct": None}
+                elif np.issubdtype(da.dtype, np.number):
                     stats = _summarize_numeric_array(np.asarray(da.values, dtype=float))
                 else:
                     stats = {"count": int(da.size), "missing_count": 0, "missing_pct": 0.0, "min": None, "max": None, "mean": None}
@@ -314,7 +316,7 @@ def inspect_dataset(params: dict[str, Any], cwd: str | Path | None = None) -> di
         "file": path.name,
         "path": str(path),
         "bytes": path.stat().st_size,
-        "sha256": sha256_file(path),
+        "sha256": None if preview else sha256_file(path),
         "grid_geometry": info["grid_geometry"],
         "vertical_kind": info["vertical_coordinate"]["kind"],
         "variable_count": len(info["variables"]),
@@ -323,8 +325,10 @@ def inspect_dataset(params: dict[str, Any], cwd: str | Path | None = None) -> di
         "time_coverage": info["time_coverage"],
         "calendar": info["calendar"],
     }
+    if preview:
+        return {"action": "inspect", "status": "ok", "summary": summary, "metadata": info, "warnings": dedup_warnings}
     manifest = write_manifest(
-        run_dir,
+        create_run_dir(cwd=cwd),
         "inspect",
         {"path": str(path)},
         inputs=[path],
@@ -491,7 +495,7 @@ def scan_dataset_headers(params: dict[str, Any], cwd: str | Path | None = None) 
     """Batch-read NetCDF headers for workspace indexing without reading heavy arrays or creating manifests."""
     raw_paths = params.get("paths") or []
     headers: dict[str, Any] = {}
-    for raw_p in raw_paths[:40]:
+    for raw_p in raw_paths[:90]:
         try:
             p = resolve_input_path(str(raw_p), cwd=cwd)
             if p.suffix.lower() not in {".nc", ".nc4", ".cdf", ".h5", ".hdf5"}:

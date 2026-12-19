@@ -303,40 +303,29 @@ def run_reproduction(params: dict[str, Any], cwd: str | Path | None = None) -> d
             "manifest": manifest,
         }
 
-    manifest_path = Path(str(params["manifest_path"]))
+    manifest_path = Path(cwd or ".") / params["manifest_path"]
     verification = verify_manifest(manifest_path)
     orig = verification["manifest"]
     if not verification["verified"]:
         warnings.append("One or more input/output SHA-256 hashes differed from the original manifest.")
 
     action = orig["action"]
+    if action not in {"summary", "quality", "argo", "events", "evaluate", "inspect"}:
+        raise ValueError(f"Unsupported numerical replay action: {action}")
     orig_params = dict(orig.get("params") or {})
-
+    metric_key = str(params.get("metric") or "").strip()
+    if not metric_key:
+        raise ValueError("Specify the exact metric to compare.")
     from ..engine import dispatch_action
 
     recomputed = dispatch_action(action, orig_params, cwd=cwd)
-    metric_key = str(params.get("metric") or "").strip()
-    if not metric_key:
-        raise ValueError("Specify 'metric' (e.g., 'mld_m' or 'models.model_xihe.rmse') to compare.")
-
     recomp_sum = recomputed.get("summary", {})
-    try:
-        actual_val = float(_get_dotted(recomp_sum, metric_key))
-    except Exception:  # noqa: BLE001
-        actual_val = None
-        for k in ("mld_m", "mean", "event_count", "max_intensity_c"):
-            if k in recomp_sum and recomp_sum[k] is not None:
-                actual_val = float(recomp_sum[k])
-                metric_key = k
-                break
-        if actual_val is None:
-            raise
-
+    actual_val = float(_get_dotted(recomp_sum, metric_key))
     expected_raw = params.get("expected")
     expected_val = float(expected_raw) if expected_raw not in (None, "") else None
-    tol = float(params.get("tolerance") or 0.05)
+    tol = float(params.get("tolerance", 0.05))
     abs_err = abs(actual_val - expected_val) if expected_val is not None else None
-    rel_err_pct = (100.0 * abs_err / abs(expected_val)) if (abs_err is not None and expected_val is not None and abs(expected_val) > 1e-12) else (0.0 if abs_err is not None else None)
+    rel_err_pct = (100.0 * abs_err / abs(expected_val)) if (abs_err is not None and expected_val is not None and abs(expected_val) > 1e-12) else (0.0 if abs_err == 0 else None)
     if expected_val is None or abs_err is None:
         verification_status = "baseline"
         passed = True
@@ -347,6 +336,9 @@ def run_reproduction(params: dict[str, Any], cwd: str | Path | None = None) -> d
         verification_status = "deviation"
         passed = False
 
+    if not verification["verified"]:
+        passed = False
+        verification_status = "hash_mismatch"
     warnings.append(
         "Quantitative replay verifies numerical consistency of one saved calculation; it does not substitute for full peer-reviewed paper replication."
     )

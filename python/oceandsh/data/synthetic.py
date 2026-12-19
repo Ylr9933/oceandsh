@@ -18,6 +18,9 @@ def generate_sample(params: dict[str, Any] | None = None, cwd: str | Path | None
     params = params or {}
     run_dir = create_run_dir(cwd=cwd)
     bench_dir = create_data_dir("benchmark", cwd=cwd)
+    # Never overwrite a previous benchmark or a locally edited copy.
+    if any(bench_dir.glob("scs_synthetic_*.nc")):
+        bench_dir = bench_dir / run_dir.name
     rng = np.random.default_rng(42)
 
     # 1. South China Sea spatial, 3D thermal & geostrophic current field

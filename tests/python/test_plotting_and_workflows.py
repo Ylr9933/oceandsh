@@ -147,5 +147,6 @@ def test_oceangraph_bridge_local_and_xihe(tmp_path: Path):
     xihe = dispatch_action("oceangraph", {"mode": "xihe_forecast_inspect", "path": sample["summary"]["files"]["spatial_field"]}, cwd=tmp_path)
     assert xihe["summary"]["has_sst"] is True
     assert xihe["summary"]["has_currents"] is True
-    assert xihe["summary"]["xihe_compatible"] is True
+    assert xihe["summary"]["xihe_compatible"] is None
+    assert not xihe["summary"]["inference_verified"]
     assert xihe["summary"]["detected_fields"] == {"ssh": "ssh", "sst": "sst", "u": "u", "v": "v"}

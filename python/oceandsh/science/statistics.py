@@ -61,7 +61,9 @@ def compute_summary(params: dict[str, Any], cwd: str | Path | None = None) -> di
         q5, q25, q50, q75, q95 = np.percentile(valid, [5, 25, 50, 75, 95])
 
         trend_info = None
-        if arr.ndim == 1 and valid.size >= 6:
+        if arr.ndim == 1 and valid.size >= 6 and np.ptp(valid) == 0:
+            warnings.append("Constant series. Trend correlation and significance are undefined.")
+        elif arr.ndim == 1 and valid.size >= 6:
             idx = np.arange(arr.size, dtype=float)[valid_mask]
             slope, intercept, r_val, p_val, stderr = stats.linregress(idx, valid)
             trend_info = {

@@ -36,7 +36,7 @@ def render_events_figure(
 
     fig, ax = plt.subplots(figsize=(9.4, 4.6))
     var_label = summary.get("variable", "sst")
-    units_str = format_units(summary.get("units") or ("mg L-1" if mode == "hypoxia" else "degree_C"))
+    units_str = format_units(summary.get("units") or "")
     curve_label = f"{var_label.upper()} Anomaly (ΔT)" if mode in {"sst_anomaly", "anomaly"} else var_label.upper()
     ax.plot(d_sub, v_sub, color="#0F172A", linewidth=1.15, label=curve_label)
 
@@ -65,7 +65,8 @@ def render_events_figure(
         ax.set_ylabel(f"{var_label.upper()} [{units_str}]" if units_str else var_label.upper())
     else:
         ax.plot(d_sub, t_sub, color="#DC2626", linestyle="--", linewidth=1.2, label="Threshold")
-        ax.fill_between(d_sub, t_sub, v_sub, where=(v_sub > t_sub) & np.isfinite(v_sub), color="#DC2626", alpha=0.3)
+        exceed = v_sub < t_sub if summary.get("direction") == "below" else v_sub > t_sub
+        ax.fill_between(d_sub, t_sub, v_sub, where=exceed & np.isfinite(v_sub), color="#DC2626", alpha=0.3)
         title = f"Ocean Anomaly Event Diagnostics ({summary['event_count']} events)"
         ax.set_ylabel(f"{var_label.upper()} [{units_str}]" if units_str else var_label.upper())
 

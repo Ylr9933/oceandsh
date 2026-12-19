@@ -31,7 +31,7 @@ def _weighted_stats(obs: np.ndarray, mod: np.ndarray, w: np.ndarray, clim: np.nd
     crmse = float(np.sqrt(np.sum(w_norm * ((mod_anom - obs_anom) ** 2))))
 
     denom = std_obs * std_mod
-    pearson_r = float(np.sum(w_norm * obs_anom * mod_anom) / denom) if denom > 1e-12 else 0.0
+    pearson_r = float(np.sum(w_norm * obs_anom * mod_anom) / denom) if denom > 1e-12 else None
     skill_score = float(1.0 - mse / max(std_obs ** 2, 1e-12))
 
     acc = None
@@ -50,10 +50,10 @@ def _weighted_stats(obs: np.ndarray, mod: np.ndarray, w: np.ndarray, clim: np.nd
         "centered_rmse": round(crmse, 5),
         "std_obs": round(std_obs, 5),
         "std_model": round(std_mod, 5),
-        "std_ratio": round(std_mod / max(std_obs, 1e-12), 4),
-        "pearson_r": round(pearson_r, 4),
+        "std_ratio": round(std_mod / std_obs, 4) if std_obs > 1e-12 else None,
+        "pearson_r": round(pearson_r, 4) if pearson_r is not None else None,
         "acc": acc,
-        "skill_score": round(skill_score, 4),
+        "skill_score": round(skill_score, 4) if std_obs > 1e-12 else None,
     }
 
 
@@ -79,17 +79,32 @@ def evaluate_forecasts(params: dict[str, Any], cwd: str | Path | None = None) ->
             if mv not in ds.data_vars:
                 raise ValueError(f"Model variable '{mv}' not found.")
 
-        obs_arr = np.asarray(ds[obs_var].values, dtype=float)
-        mod_arrays = {mv: np.asarray(ds[mv].values, dtype=float) for mv in model_vars}
-        for mv, marr in mod_arrays.items():
-            if marr.shape != obs_arr.shape:
-                raise ValueError(f"Shape mismatch: {mv} {marr.shape} vs {obs_var} {obs_arr.shape}. Align grids first.")
+        if obs_var in model_vars or len(set(model_vars)) != len(model_vars):
+            raise ValueError("Observation and model variables must be distinct.")
+        obs = ds[obs_var]
+        units = obs.attrs.get("units")
+        if "synthetic" in str(ds.attrs.get("title", "")).lower():
+            warnings.append("Synthetic hindcast benchmark. These scores do not measure real model skill.")
 
-        clim_arr = np.asarray(ds[clim_var].values, dtype=float) if clim_var and clim_var in ds.data_vars else None
+        def aligned(name, *, auxiliary=False, weight=False):
+            if name not in ds.data_vars:
+                raise ValueError(f"Variable '{name}' not found.")
+            field = ds[name]
+            if not set(field.dims) <= set(obs.dims) or (not auxiliary and set(field.dims) != set(obs.dims)):
+                raise ValueError(f"Dimension mismatch for {name}: {field.dims} vs {obs.dims}. Align grids first.")
+            if not weight:
+                other_units = field.attrs.get("units")
+                if units and other_units and units != other_units:
+                    raise ValueError(f"Unit mismatch for {name}: {other_units} vs {units}. Convert units first.")
+                if not units or not other_units:
+                    warnings.append(f"Missing units: check {name} against {obs_var} before interpreting scores.")
+            return np.asarray(field.broadcast_like(obs).transpose(*obs.dims).values, dtype=float)
 
-        # Weights
-        if weight_var and weight_var in ds.data_vars:
-            weights_full = np.asarray(ds[weight_var].values, dtype=float)
+        obs_arr = np.asarray(obs.values, dtype=float)
+        mod_arrays = {mv: aligned(mv) for mv in model_vars}
+        clim_arr = aligned(clim_var, auxiliary=True) if clim_var else None
+        if weight_var:
+            weights_full = aligned(weight_var, auxiliary=True, weight=True)
             weight_mode = f"variable:{weight_var}"
         else:
             lat_name = find_coord_name(ds, LAT_ALIASES, {"latitude"})
@@ -129,6 +144,7 @@ def evaluate_forecasts(params: dict[str, Any], cwd: str | Path | None = None) ->
         best_rmse_model = min(metrics_by_model, key=lambda k: metrics_by_model[k]["rmse"])
         summary = {
             "obs_var": obs_var,
+            "units": units,
             "weight_mode": weight_mode,
             "common_mask": common_mask,
             "best_rmse_model": best_rmse_model,
@@ -139,7 +155,9 @@ def evaluate_forecasts(params: dict[str, Any], cwd: str | Path | None = None) ->
 
     outputs: list[Path] = []
     artifacts: dict[str, str] = {}
-    if params.get("plot", True):
+    if any(m["pearson_r"] is None for m in metrics_by_model.values()):
+        warnings.append("Zero variance makes correlation undefined. Taylor diagram omitted.")
+    elif params.get("plot", True):
         from ..plotting.diagnostics import render_taylor_diagram
 
         fig_png, fig_pdf = render_taylor_diagram(metrics_by_model, run_dir)

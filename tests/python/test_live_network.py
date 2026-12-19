@@ -15,7 +15,7 @@ pytestmark = pytest.mark.skipif(
 )
 
 
-def test_live_noaa_oisst_and_argo_gdac(tmp_path: Path):
+def test_live_noaa_oisst(tmp_path: Path):
     noaa = dispatch_action(
         "download",
         {
@@ -31,6 +31,8 @@ def test_live_noaa_oisst_and_argo_gdac(tmp_path: Path):
     noaa_insp = dispatch_action("inspect", {"path": noaa["artifacts"]["dataset_nc"]}, cwd=tmp_path)
     assert noaa_insp["metadata"]["grid_geometry"] == "rectilinear_1d"
 
+
+def test_live_argo_gdac(tmp_path: Path):
     argo_dl = dispatch_action(
         "float",
         {"dac": "coriolis", "wmo": "6902746", "cycle": 1, "mode": "D"},

@@ -17,15 +17,20 @@ from .style import apply_editorial_style, apply_geo_ticks, cmap_key, format_unit
 def _select_slice(da, time_index: int = 0, depth_index: int = 0, time_name: str | None = None, vert_name: str | None = None):
     notes: list[str] = []
     if time_name and time_name in da.dims:
-        t_idx = min(max(0, time_index), da.sizes[time_name] - 1)
+        if not 0 <= time_index < da.sizes[time_name]:
+            raise ValueError(f"Time index {time_index} out of range.")
+        t_idx = time_index
         t_val = str(da[time_name].values[t_idx])[:19]
         da = da.isel({time_name: t_idx})
         notes.append(f"Time: {t_val}")
     if vert_name and vert_name in da.dims:
-        z_idx = min(max(0, depth_index), da.sizes[vert_name] - 1)
+        if not 0 <= depth_index < da.sizes[vert_name]:
+            raise ValueError(f"Depth index {depth_index} out of range.")
+        z_idx = depth_index
         z_val = float(da[vert_name].values[z_idx])
+        units = da[vert_name].attrs.get("units", "")
         da = da.isel({vert_name: z_idx})
-        notes.append(f"{vert_name}: {z_val:g} m")
+        notes.append(f"{vert_name}: {z_val:g} {units}")
     return da, notes
 
 
@@ -87,6 +92,8 @@ def render_ocean_plot(params: dict[str, Any], cwd: str | Path | None = None) -> 
     path = resolve_input_path(params["path"], cwd=cwd)
     kind = str(params.get("kind") or "map").strip().lower()
     var_name = str(params.get("variable") or "sst").strip()
+    if kind not in {"map", "currents", "section", "timeseries"}:
+        raise ValueError(f"Unsupported plot kind: {kind}")
     cmap_name = params.get("cmap")
     time_idx = int(params.get("time_index") or 0)
     depth_idx = int(params.get("depth_index") or 0)
@@ -115,6 +122,14 @@ def render_ocean_plot(params: dict[str, Any], cwd: str | Path | None = None) -> 
             if not (lat_name and lon_name):
                 raise ValueError("Current plot requires recognizable latitude and longitude coordinates.")
 
+            if u_var == v_var or set(ds[u_var].dims) != set(ds[v_var].dims):
+                raise ValueError("Select distinct current components on the same grid.")
+            u_unit = format_units(ds[u_var].attrs.get("units"))
+            if u_unit != format_units(ds[v_var].attrs.get("units")):
+                raise ValueError("Current components must have matching units.")
+            if params.get("bg_var") and params["bg_var"] not in ds.data_vars:
+                raise ValueError("Unknown background variable.")
+            var_name = f"{u_var}, {v_var}"
             u_da, notes = _select_slice(ds[u_var], time_idx, depth_idx, time_name, vert_name)
             v_da, _ = _select_slice(ds[v_var], time_idx, depth_idx, time_name, vert_name)
             u_arr = np.asarray(u_da.transpose(lat_name, lon_name).values, dtype=float)
@@ -137,7 +152,7 @@ def render_ocean_plot(params: dict[str, Any], cwd: str | Path | None = None) -> 
                 mesh = ax.pcolormesh(lons, lats, bg_arr, shading="auto", cmap=cmap, vmin=lo, vmax=hi, zorder=1)
                 units = format_units(ds[bg_var].attrs.get("units"))
                 cb_label = f"{bg_var} [{units}]" if units else bg_var
-                title = f"{ds[bg_var].attrs.get('long_name') or bg_var} & Surface Currents"
+                title = f"{ds[bg_var].attrs.get('long_name') or bg_var} & Currents"
                 overlay_path = _export_map_overlay(lons, lats, bg_arr, cmap, lo, hi, run_dir)
                 overlay_meta = {
                     "variable": bg_var,
@@ -150,9 +165,8 @@ def render_ocean_plot(params: dict[str, Any], cwd: str | Path | None = None) -> 
                 cmap = pick_cmap("speed", cmap_name)
                 lo, hi = 0.0, max(0.2, float(np.nanpercentile(speed[np.isfinite(speed)], 98)) if np.any(np.isfinite(speed)) else 1.0)
                 mesh = ax.pcolormesh(lons, lats, speed, shading="auto", cmap=cmap, vmin=lo, vmax=hi, zorder=1)
-                u_unit = format_units(ds[u_var].attrs.get("units") or "m s-1")
                 cb_label = f"Current Speed [{u_unit}]"
-                title = "Ocean Surface Geostrophic Velocity"
+                title = "Ocean Current Velocity"
                 overlay_path = _export_map_overlay(lons, lats, speed, cmap, lo, hi, run_dir)
                 overlay_meta = {
                     "variable": "speed",
@@ -187,7 +201,7 @@ def render_ocean_plot(params: dict[str, Any], cwd: str | Path | None = None) -> 
                 headlength=4.8,
                 zorder=4,
             )
-            ax.quiverkey(q, 0.87, 1.025, ref_speed, f"{ref_speed:.2f} m s\u207b\u00b9", labelpos="E", coordinates="axes")
+            ax.quiverkey(q, 0.87, 1.025, ref_speed, f"{ref_speed:.2f} {u_unit}", labelpos="E", coordinates="axes")
 
             apply_geo_ticks(ax, float(np.mean(lats)))
             ax.set_xlabel("Longitude")
@@ -225,7 +239,8 @@ def render_ocean_plot(params: dict[str, Any], cwd: str | Path | None = None) -> 
             cf = ax.contourf(x_vals, z_vals, arr, levels=20, cmap=cmap, extend="both")
             cs = ax.contour(x_vals, z_vals, arr, levels=8, colors="#1E293B", linewidths=0.55, alpha=0.55)
             ax.clabel(cs, inline=True, fontsize=7.5, fmt="%.1f")
-            ax.invert_yaxis()
+            if vert.get("positive") != "up":
+                ax.invert_yaxis()
             cbar = fig.colorbar(cf, ax=ax, pad=0.025)
             units = format_units(ds[var_name].attrs.get("units"))
             cbar.set_label(f"{var_name} [{units}]" if units else var_name)
@@ -245,6 +260,8 @@ def render_ocean_plot(params: dict[str, Any], cwd: str | Path | None = None) -> 
             if var_name not in ds.data_vars:
                 raise ValueError(f"Variable '{var_name}' not found.")
             da = ds[var_name]
+            if not time_name or time_name not in da.dims:
+                raise ValueError("Time series requires a time dimension on the selected variable.")
             notes: list[str] = []
             if vert_name and vert_name in da.dims and int(da.sizes.get(vert_name, 0)) > 1:
                 da, d_notes = _select_slice(da, 0, depth_idx, None, vert_name)
@@ -264,8 +281,9 @@ def render_ocean_plot(params: dict[str, Any], cwd: str | Path | None = None) -> 
             ax.plot(x_vals, y_vals, color="#0B4F6C", linewidth=1.7, marker="o" if y_vals.size <= 15 else None, markersize=4, label=var_name)
             if y_vals.size >= 15:
                 win = max(5, min(31, y_vals.size // 10))
-                kernel = np.ones(win) / win
-                smooth = np.convolve(np.nan_to_num(y_vals, nan=float(np.nanmean(y_vals))), kernel, mode="same")
+                # Do not pad boundary windows with zero or invent values in data gaps.
+                import pandas as pd
+                smooth = pd.Series(y_vals).rolling(win, center=True, min_periods=win).mean().to_numpy()
                 ax.plot(x_vals, smooth, color="#C85A32", linewidth=1.8, linestyle="--", label=f"{win}-step mean")
             tick_step = max(1, len(x_vals) // 8)
             ax.set_xticks(x_vals[::tick_step])
@@ -277,7 +295,7 @@ def render_ocean_plot(params: dict[str, Any], cwd: str | Path | None = None) -> 
             stem = "timeseries"
 
         else:
-            if var_name not in ds.data_vars:
+            if not params.get("variable") and var_name not in ds.data_vars:
                 var_name = next((v for v in ds.data_vars if not v.upper().endswith("_QC")), var_name)
             if var_name not in ds.data_vars:
                 raise ValueError(f"Variable '{var_name}' not found.")

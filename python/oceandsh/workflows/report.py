@@ -10,7 +10,6 @@ from pathlib import Path
 from typing import Any
 
 from ..core.provenance import create_run_dir, verify_manifest, write_manifest
-from .codegen import render_code_pair
 
 
 def _oceandsh_version() -> str:
@@ -27,7 +26,7 @@ def _encode_png_data_uri(path: Path) -> str:
 
 def build_report(params: dict[str, Any], cwd: str | Path | None = None) -> dict[str, Any]:
     """Verify pinned run manifests and compile Markdown + self-contained HTML scientific report."""
-    manifest_paths = [Path(p) for p in (params.get("manifests") or []) if str(p).strip()]
+    manifest_paths = [Path(cwd or ".") / p for p in (params.get("manifests") or []) if str(p).strip()]
     if not manifest_paths:
         raise ValueError("Provide at least one run manifest path in 'manifests' to compile a report.")
 
@@ -41,8 +40,7 @@ def build_report(params: dict[str, Any], cwd: str | Path | None = None) -> dict[
     warnings: list[str] = []
     all_verified = True
     code_evidence: list[dict[str, str]] = []
-    primary_input_path = ""
-    primary_action = "plot_sst"
+    recipes = []
 
     for s in explicit_snippets:
         if isinstance(s, dict) and str(s.get("code") or "").strip():
@@ -59,17 +57,12 @@ def build_report(params: dict[str, Any], cwd: str | Path | None = None) -> dict[
             warnings.append(f"Artifact integrity check failed for manifest {mp.name}.")
         verified_entries.append(res)
         m = res["manifest"]
-        if not primary_input_path and m.get("inputs"):
-            primary_input_path = str(m["inputs"][0].get("path") or "")
-        act = str(m.get("action") or "")
-        if act == "argo":
-            primary_action = "argo_mld_ts"
-        elif act == "events":
-            primary_action = "mhw_hobday"
-        elif act == "evaluate":
-            primary_action = "forecast_eval"
-        elif act == "plot" and (m.get("params") or {}).get("kind") == "currents":
-            primary_action = "plot_currents"
+        act = m.get("action")
+        if act in {"inspect", "plot", "quality", "summary", "events", "argo", "evaluate", "subset", "forecast"}:
+            args = dict(m.get("params") or {})
+            if m.get("inputs"):
+                args["path"] = m["inputs"][0]["path"]
+            recipes.append(f"dispatch_action({act!r}, {args!r})")
         for out in m.get("outputs", []):
             op = Path(str(out.get("path") or ""))
             if op.suffix.lower() in {".py", ".m"} and op.is_file():
@@ -79,12 +72,11 @@ def build_report(params: dict[str, Any], cwd: str | Path | None = None) -> dict[
                     "code": op.read_text(encoding="utf-8", errors="replace").strip(),
                 })
 
-    if not code_evidence:
-        synth = render_code_pair({"task": primary_action, "path": primary_input_path or "ocean_dataset.nc"}, cwd=cwd)
+    if recipes:
         code_evidence.append({
-            "title": f"Reproducible {primary_action} Workflow (Python)",
+            "title": "Replay recorded analysis parameters in OceanDSH",
             "language": "python",
-            "code": synth["python"].strip(),
+            "code": "from oceandsh.engine import dispatch_action\n\n" + "\n".join(recipes),
         })
 
     md_lines = [
@@ -110,6 +102,7 @@ def build_report(params: dict[str, Any], cwd: str | Path | None = None) -> dict[
             "",
             f"## {idx}. {heading}",
             "",
+            f"- **Run ID**: {run_id}",
             f"- **UTC Timestamp**: {m.get('created_utc')}",
             f"- **Reproducibility**: {'Verified' if entry['verified'] else 'Source files modified'}",
             "",
@@ -120,9 +113,12 @@ def build_report(params: dict[str, Any], cwd: str | Path | None = None) -> dict[
         for k, v in summary.items():
             if k in {"figure_png", "figure_pdf", "overlay_png", "python_path", "matlab_path", "report_md", "report_html"}:
                 continue
-            val_str = json.dumps(v) if isinstance(v, (dict, list)) else str(v)
-            md_lines.append(f"| `{k}` | `{val_str[:160]}` |")
-            rows_html.append(f"<tr><td>{html.escape(str(k).replace('_', ' ').title())}</td><td>{html.escape(val_str[:220])}</td></tr>")
+            if not isinstance(v, (dict, list)):
+                val_str = str(v)
+            else:
+                val_str = json.dumps(v, ensure_ascii=False)
+            md_lines.append(f"| `{k}` | `{val_str}` |")
+            rows_html.append(f"<tr><td>{html.escape(str(k).replace('_', ' ').title())}</td><td>{html.escape(val_str)}</td></tr>")
 
         figs_html = []
         for out in m.get("outputs", []):
@@ -144,6 +140,7 @@ def build_report(params: dict[str, Any], cwd: str | Path | None = None) -> dict[
 
         html_sections.append(
             f"<section class='card'><h2>{idx}. {html.escape(heading)} <span>{html.escape(m.get('created_utc', '')[:19])}</span></h2>"
+            f"<p>{html.escape(run_id)}</p>"
             f"<table><tbody>{''.join(rows_html)}</tbody></table>"
             f"{''.join(figs_html)}{warn_html}</section>"
         )
@@ -154,9 +151,15 @@ def build_report(params: dict[str, Any], cwd: str | Path | None = None) -> dict[
         for c in citations:
             c_title = c.get("title") or c.get("id") or "Untitled source"
             c_meta = f"{c.get('year', '')} {c.get('source', '')}".strip()
-            c_url = c.get("url") or ""
+            c_url = str(c.get("url") or "")
+            if not c_url and c.get("doi"):
+                c_url = f"https://doi.org/{c['doi']}"
+            link = ""
+            if c_url.lower().startswith(("https://", "http://")):
+                safe_url = html.escape(c_url, quote=True)
+                link = f" <a href='{safe_url}' rel='noreferrer'>{safe_url}</a>"
             md_lines.append(f"- **{c_title}** ({c_meta}) {c_url}".strip())
-            cit_items.append(f"<li><strong>{html.escape(str(c_title))}</strong> <small>{html.escape(c_meta)}</small></li>")
+            cit_items.append(f"<li><strong>{html.escape(str(c_title))}</strong> <small>{html.escape(c_meta)}</small>{link}</li>")
         html_sections.append(f"<section class='card'><h2>OceanGraph Literature Citations</h2><ul>{''.join(cit_items)}</ul></section>")
 
     if code_evidence:
@@ -185,6 +188,7 @@ def build_report(params: dict[str, Any], cwd: str | Path | None = None) -> dict[
 <title>{html.escape(title)}</title>
 <style>
   body {{ font-family: "Avenir Next Rounded", "Nunito", "PingFang SC", "Microsoft YaHei UI", -apple-system, sans-serif; color: #0b334f; background-color: #f2f9fb; background-image: radial-gradient(rgba(11, 51, 79, 0.11) 1.3px, transparent 1.3px); background-size: 24px 24px; margin: 0; padding: 32px; line-height: 1.58; }}
+  td {{ overflow-wrap: anywhere; }}
   .wrap {{ max-width: 980px; margin: 0 auto; }}
   header {{ background: #ffffff; border: 2px solid #0b334f; border-radius: 18px; box-shadow: 4px 4px 0 #0b334f; padding: 20px 24px; margin-bottom: 22px; }}
   h1 {{ margin: 0 0 8px; font-size: 24px; color: #0b334f; }}

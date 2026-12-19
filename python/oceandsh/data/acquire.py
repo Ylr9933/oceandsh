@@ -2,7 +2,13 @@
 
 from __future__ import annotations
 
+import hashlib
 import json
+import re
+from datetime import timedelta
+from tempfile import TemporaryDirectory
+
+import xarray as xr
 from pathlib import Path
 from typing import Any
 from urllib.error import HTTPError, URLError
@@ -10,7 +16,7 @@ from urllib.parse import quote, urlencode
 from urllib.request import Request, urlopen
 
 from ..core.provenance import create_data_dir, create_run_dir, write_manifest
-from ..core.validation import open_netcdf_dataset, validate_bbox, validate_date_range
+from ..core.validation import open_netcdf_dataset, save_netcdf_dataset, validate_bbox, validate_date_range
 
 
 ERDDAP_DATASETS: dict[str, dict[str, Any]] = {
@@ -37,6 +43,35 @@ def _fetch_bytes(url: str, timeout: int = 90) -> bytes:
     req = Request(url, headers={"User-Agent": "OceanDSH/0.2.0 (+https://github.com/oceandsh)"})
     with urlopen(req, timeout=timeout) as resp:  # noqa: S310
         return resp.read()
+
+
+def _daily_oisst(directory, target, variable, start, end, bounds):
+    """Bounded fallback for small requests when CoastWatch cannot serve a subset."""
+    west, south, east, north = bounds
+    pieces, urls = [], []
+    for offset in range((end - start).days + 1):
+        day = start + timedelta(days=offset)
+        name = f"oisst-avhrr-v02r01.{day:%Y%m%d}.nc"
+        url = f"https://www.ncei.noaa.gov/data/sea-surface-temperature-optimum-interpolation/v2.1/access/avhrr/{day:%Y%m}/{name}"
+        urls.append(url)
+        raw = directory / name
+        raw.write_bytes(_fetch_bytes(url, timeout=30))
+        with open_netcdf_dataset(raw) as ds:
+            if str(ds.time.values[0])[:10] != day.isoformat():
+                raise ValueError(f"Unexpected OISST observation date for {day}.")
+            field = ds[[variable]].sel(lat=slice(south, north))
+            lon = (field.lon - west) % 360 + west
+            field = field.assign_coords(lon=lon.assign_attrs(ds.lon.attrs)).sortby("lon")
+            field = field.sel(lon=slice(west, east))
+            if not field.sizes["lon"] or not field.sizes["lat"]:
+                raise ValueError("No OISST cell centers inside bounds. Expand the study area.")
+            pieces.append(field.load())
+    result = xr.concat(pieces, dim="time", combine_attrs="drop_conflicts")
+    result.attrs.update(geospatial_lon_min=float(result.lon.min()), geospatial_lon_max=float(result.lon.max()),
+                        geospatial_lat_min=float(result.lat.min()), geospatial_lat_max=float(result.lat.max()),
+                        time_coverage_start=str(result.time.values[0]), time_coverage_end=str(result.time.values[-1]))
+    save_netcdf_dataset(result, target)
+    return urls
 
 
 def download_erddap(params: dict[str, Any], cwd: str | Path | None = None) -> dict[str, Any]:
@@ -69,20 +104,35 @@ def download_erddap(params: dict[str, Any], cwd: str | Path | None = None) -> di
 
     run_dir = create_run_dir(cwd=cwd)
     data_dir = create_data_dir("noaa", cwd=cwd)
-    out_nc = data_dir / f"{dataset_id}_{variable}_{d_start.isoformat()}_{d_end.isoformat()}.nc"
-    payload = _fetch_bytes(url, timeout=120)
-    out_nc.write_bytes(payload)
+    key = hashlib.sha256(url.encode()).hexdigest()[:16]
+    out_nc = data_dir / f"{dataset_id}_{variable}_{d_start}_{d_end}_{key}.nc"
+    provider = "NOAA CoastWatch ERDDAP"
+    urls = [url]
+    warnings = []
+    # Validate in staging. A failed retry must not destroy an existing result.
+    with TemporaryDirectory(dir=data_dir, prefix=".partial-") as tmp:
+        staged = Path(tmp) / "subset.nc"
+        try:
+            if west_q >= east_q:
+                raise ValueError("Study area crosses the product longitude seam. Split into two requests.")
+            staged.write_bytes(_fetch_bytes(url, timeout=90))
+            with open_netcdf_dataset(staged) as ds:
+                if variable not in ds or not ds[variable].size:
+                    raise ValueError(f"Empty or missing variable {variable} in ERDDAP response.")
+                dims = dict(ds.sizes)
+            warnings.append("ERDDAP snaps bounds to nearest native grid centers. Inspect coordinates before averaging.")
+        except (URLError, OSError, ValueError, TimeoutError) as exc:
+            if dataset_id != "noaa_oisst_v21" or (d_end - d_start).days >= 7:
+                raise RuntimeError(f"ERDDAP subset unavailable ({exc}). For OISST retry with at most 7 days to enable NCEI fallback.") from exc
+            provider = "NOAA NCEI OISST v2.1"
+            urls = _daily_oisst(Path(tmp), staged, variable, d_start, d_end, (west, south, east, north))
+            with open_netcdf_dataset(staged) as ds:
+                dims = dict(ds.sizes)
+            warnings.append("CoastWatch unavailable. Subset NCEI daily files by native grid centers within the requested bounds.")
+        if out_nc.exists():
+            out_nc = out_nc.with_stem(f"{out_nc.stem}_{run_dir.name}")
+        staged.replace(out_nc)
 
-    # Verify downloaded NetCDF integrity
-    ds = open_netcdf_dataset(out_nc)
-    try:
-        dims = {k: int(v) for k, v in ds.sizes.items()}
-    finally:
-        ds.close()
-
-    warnings = [
-        "ERDDAP griddap snaps requested bbox bounds to nearest native grid centers; inspect coordinates before spatial averaging."
-    ]
     summary = {
         "dataset": cfg["title"],
         "variable": variable,
@@ -101,7 +151,7 @@ def download_erddap(params: dict[str, Any], cwd: str | Path | None = None) -> di
         outputs=[out_nc],
         summary=summary,
         warnings=warnings,
-        source_meta={"url": url, "provider": "NOAA CoastWatch ERDDAP", "origin": "noaa"},
+        source_meta={"url": urls[0], "urls": urls, "provider": provider, "origin": "noaa"},
     )
     return {
         "action": "download",
@@ -165,12 +215,15 @@ def fetch_argo_float(params: dict[str, Any], cwd: str | Path | None = None) -> d
     """Download an official Argo GDAC core profile NetCDF file with primary/mirror fallback."""
     dac = str(params.get("dac") or "coriolis").strip().lower()
     wmo = str(params.get("wmo") or "6902746").strip()
-    cycle = int(params.get("cycle") or 1)
+    cycle = int(params.get("cycle", 1))
+    if not re.fullmatch(r"[0-9]{5,8}", wmo) or not re.fullmatch(r"[a-z0-9_-]+", dac) or not 0 <= cycle <= 9999:
+        raise ValueError("Invalid Argo DAC, WMO or cycle number.")
     mode = str(params.get("mode") or "D").strip().upper()
     if mode not in {"D", "R", "A"}:
         raise ValueError("Argo mode must be 'D' (Delayed), 'R' (Real-time), or 'A' (Adjusted real-time).")
 
-    filename = f"{mode}{wmo}_{cycle:03d}.nc"
+    # Adjusted real-time data is distributed in R files.
+    filename = f"{'R' if mode == 'A' else mode}{wmo}_{cycle:03d}.nc"
     candidate_dacs = [dac]
     for alt in ("coriolis", "aoml", "csio", "jma", "csiro", "incois", "kma", "meds", "bodc"):
         if alt not in candidate_dacs:
@@ -202,14 +255,17 @@ def fetch_argo_float(params: dict[str, Any], cwd: str | Path | None = None) -> d
     run_dir = create_run_dir(cwd=cwd)
     data_dir = create_data_dir("argo", cwd=cwd)
     out_nc = data_dir / filename
-    out_nc.write_bytes(payload)
-
-    ds = open_netcdf_dataset(out_nc)
-    try:
-        n_prof = int(ds.sizes.get("N_PROF", 1))
-        n_levels = int(ds.sizes.get("N_LEVELS", 0))
-    finally:
-        ds.close()
+    with TemporaryDirectory(dir=data_dir, prefix=".partial-") as tmp:
+        staged = Path(tmp) / filename
+        staged.write_bytes(payload)
+        with open_netcdf_dataset(staged) as ds:
+            n_prof = int(ds.sizes.get("N_PROF", 1))
+            n_levels = int(ds.sizes.get("N_LEVELS", 0))
+            if not n_levels or not ({"PRES", "PRES_ADJUSTED"} & set(ds.variables)):
+                raise ValueError("Invalid Argo core profile.")
+        if out_nc.exists():
+            out_nc = out_nc.with_stem(f"{out_nc.stem}_{run_dir.name}")
+        staged.replace(out_nc)
 
     warnings = [
         "Verify per-variable *_QC flags and cite the International Argo Program (https://argo.ucsd.edu) when publishing."
@@ -276,7 +332,7 @@ def discover_argo_floats(params: dict[str, Any], cwd: str | Path | None = None) 
     erddap_url = (
         "https://coastwatch.pfeg.noaa.gov/erddap/tabledap/ArgoFloats.json?"
         f"platform_number,cycle_number,latitude,longitude,time,data_center"
-        f"&latitude>={south}&latitude<={north}{lon_clause}&orderByMax(%22time%22)"
+        f"&latitude>={south}&latitude<={north}{lon_clause}&orderByMax(%22platform_number,time%22)"
     )
     try:
         raw = json.loads(_fetch_bytes(erddap_url, timeout=18).decode("utf-8"))
@@ -299,7 +355,7 @@ def discover_argo_floats(params: dict[str, Any], cwd: str | Path | None = None) 
             floats.append({
                 "wmo": wmo,
                 "dac": dac,
-                "cycle": int(r[idx_cyc] or 1),
+                "cycle": int(r[idx_cyc]),
                 "mode": "D",
                 "lat": round(float(r[idx_lat]), 3),
                 "lon": round(float(r[idx_lon]), 3),
@@ -339,8 +395,8 @@ def discover_argo_floats(params: dict[str, Any], cwd: str | Path | None = None) 
                 "time": "Delayed-mode",
                 "region": f["region"],
             }
-            for f in ranked[:limit]
-        ]
+            for f in ranked if _in_bbox(f["lat"], f["lon"])
+        ][:limit]
 
     run_dir = create_run_dir(cwd=cwd)
     summary = {"bbox": [west, south, east, north], "count": len(floats), "source": source}
