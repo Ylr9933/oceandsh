@@ -1,14 +1,19 @@
 import { useEffect, useMemo, useState } from 'react';
 import { MessageSquare, Play } from 'lucide-react';
 import { sendToAgent } from '../../api/client';
+import { DatasetPicker } from '../../components/DatasetPicker';
 import { FigureStage } from '../../components/FigureStage';
 import { OceanHorizonMotif, OceanWaveIcon } from '../../components/Icons';
 import { t, useLocale } from '../../i18n';
-import { executeStudioAction, patchStudio, selectActiveDataset, showToast, StudioState, togglePinRun } from '../../state/studioStore';
+import { executeStudioAction, patchStudio, selectScopedDataset, showToast, StudioState, togglePinRun } from '../../state/studioStore';
+import { type DatasetScope, filterDatasetsForScope, getDatasetDisplayName, isFlagVariableName } from '../../utils/datasetCatalog';
 import { formatUnits } from '../../utils/formatters';
 
-function fileNameOnly(p?: string): string {
-  return p ? (p.split(/[\\/]/).pop() || p) : 'active_dataset.nc';
+function getVisualScope(kind: 'map' | 'currents' | 'section' | 'timeseries'): DatasetScope {
+  if (kind === 'currents') return 'visual_currents';
+  if (kind === 'section') return 'visual_section';
+  if (kind === 'timeseries') return 'visual_timeseries';
+  return 'visual_map';
 }
 
 export function VisualModule({ state, ctx }: { state: StudioState; ctx: any }) {
@@ -20,13 +25,30 @@ export function VisualModule({ state, ctx }: { state: StudioState; ctx: any }) {
   const [scalarBg] = useState('speed');
   const [cmapName, setCmapName] = useState('auto');
 
-  const vars = useMemo(() => {
-    const raw = state.inspectMeta?.metadata?.variables;
-    if (!Array.isArray(raw)) return [];
-    return raw.filter((v: any) => !String(v.name).toUpperCase().endsWith('_QC'));
-  }, [state.inspectMeta]);
+  const scope = getVisualScope(plotKind);
+  const { all: compatibleDatasets } = useMemo(
+    () => filterDatasetsForScope(state.datasets, scope),
+    [state.datasets, scope],
+  );
+  const targetDs = useMemo(
+    () => compatibleDatasets.find(d => d.path === state.scopedPaths.visual) || compatibleDatasets[0] || null,
+    [compatibleDatasets, state.scopedPaths.visual],
+  );
+  const targetPath = targetDs?.path || '';
+  const targetMeta = targetPath ? state.scopedInspectCache[targetPath]?.metadata : null;
 
-  const coordsMeta = state.inspectMeta?.metadata?.coordinates || {};
+  useEffect(() => {
+    if (targetPath && targetPath !== state.scopedPaths.visual) {
+      void selectScopedDataset('visual', targetPath);
+    }
+  }, [targetPath, state.scopedPaths.visual]);
+
+  const vars = useMemo(() => {
+    const raw = Array.isArray(targetMeta?.variables) ? targetMeta.variables : (targetDs?.header?.variables || []);
+    return raw.filter((v: any) => !isFlagVariableName(String(v.name)));
+  }, [targetMeta, targetDs]);
+
+  const coordsMeta = targetMeta?.coordinates || {};
   const timeValues = Array.isArray(coordsMeta.time_values) ? coordsMeta.time_values : [];
   const depthValues = Array.isArray(coordsMeta.depth_values) ? coordsMeta.depth_values : [];
   const selectedVarMeta = vars.find((v: any) => v.name === (plotVar || vars[0]?.name));
@@ -44,9 +66,8 @@ export function VisualModule({ state, ctx }: { state: StudioState; ctx: any }) {
     const foundV = vars.find((v: any) => /^(v|vo|v_vel|vgos)$/i.test(v.name));
     if (foundU) setUVar(foundU.name);
     if (foundV) setVVar(foundV.name);
-  }, [state.activePath, vars.length]);
+  }, [targetPath, vars.length]);
 
-  const dsIsProfile = state.datasets.find(d => d.path === state.activePath)?.header?.kind === 'argo';
   const plotRes = state.lastResults.plot;
   const currentImg = plotRes?.artifact_urls?.figure_png || state.featuredFigureUrl;
   const currentPdf = plotRes?.artifact_urls?.figure_pdf || state.featuredPdfUrl;
@@ -57,7 +78,7 @@ export function VisualModule({ state, ctx }: { state: StudioState; ctx: any }) {
     const res = await executeStudioAction('sample');
     const primary = res?.summary?.primary_path;
     if (primary) {
-      await selectActiveDataset(primary);
+      await selectScopedDataset('visual', primary);
       await executeStudioAction('plot', { path: primary, kind: 'map', variable: 'sst' });
     }
   }
@@ -66,12 +87,27 @@ export function VisualModule({ state, ctx }: { state: StudioState; ctx: any }) {
     const prompt = t('v5.visual.promptRefine', {
       kind: t(`fmt.plotKind.${plotKind}`, undefined, locale),
       variable: plotVar || 'sst',
-      file: fileNameOnly(state.activePath),
+      file: targetDs ? getDatasetDisplayName(targetDs) : 'active_dataset.nc',
       caption: currentCaption || plotKind,
     }, locale);
     const res = await sendToAgent(ctx, state.sessionId, prompt, { autoSend: true });
     showToast(res.sent ? t('toast.askedAgent', undefined, locale) : res.ok ? t('toast.stagedPrompt', undefined, locale) : (res.error || t('toast.noSession', undefined, locale)));
   }
+
+  const emptyTitleKey = plotKind === 'currents'
+    ? 'ds.empty.currentsTitle'
+    : plotKind === 'section'
+      ? 'ds.empty.sectionTitle'
+      : plotKind === 'timeseries'
+        ? 'ds.empty.seriesTitle'
+        : 'explore.noDatasetTitle';
+  const emptyDescKey = plotKind === 'currents'
+    ? 'ds.empty.currentsDesc'
+    : plotKind === 'section'
+      ? 'ds.empty.sectionDesc'
+      : plotKind === 'timeseries'
+        ? 'ds.empty.seriesDesc'
+        : 'explore.noDatasetDesc';
 
   return (
     <div style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>
@@ -90,14 +126,45 @@ export function VisualModule({ state, ctx }: { state: StudioState; ctx: any }) {
           <span className="ocean-card-title">
             <OceanWaveIcon size={14} /> <span className="oc-heading-mark">{t('v5.visual.title', undefined, locale)}</span>
           </span>
-          {state.activePath && <span className="ocean-pill ocean-pill-accent ocean-mono">{fileNameOnly(state.activePath)}</span>}
+          <span className="ocean-pill ocean-pill-accent">{t(`fmt.plotKind.${plotKind}`, undefined, locale)}</span>
         </div>
         <div className="oc-card-b">
-          {state.datasets.length === 0 ? (
+          <div className="oc-tile-grid">
+            {(
+              [
+                ['map', t('explore.kindMap', undefined, locale), t('explore.kindMapMeta', undefined, locale), ''],
+                ['currents', t('explore.kindCurrents', undefined, locale), t('explore.kindCurrentsMeta', undefined, locale), 'tone-mint'],
+                ['section', t('explore.kindSection', undefined, locale), t('explore.kindSectionMeta', undefined, locale), 'tone-sun'],
+                ['timeseries', t('explore.kindSeries', undefined, locale), t('explore.kindSeriesMeta', undefined, locale), 'tone-lilac'],
+              ] as const
+            ).map(([kindId, title, desc, tone]) => (
+              <button
+                key={kindId}
+                type="button"
+                className={`oc-mode-tile ${tone} ${plotKind === kindId ? 'is-on' : ''}`}
+                onClick={() => setPlotKind(kindId)}
+              >
+                <div className="oc-mode-tile-top"><span>{title}</span></div>
+                <span className="oc-mode-tile-sub">{desc}</span>
+              </button>
+            ))}
+          </div>
+
+          <DatasetPicker
+            label={t('ds.picker.visualLabel', undefined, locale)}
+            scope={scope}
+            datasets={state.datasets}
+            selectedPath={targetPath}
+            onSelect={p => void selectScopedDataset('visual', p)}
+            emptyActionLabel={t('ds.picker.loadBench', undefined, locale)}
+            onEmptyAction={() => void loadBenchmark()}
+          />
+
+          {!targetDs ? (
             <div className="oc-empty">
               <OceanHorizonMotif />
-              <h4>{t('explore.noDatasetTitle', undefined, locale)}</h4>
-              <p>{t('explore.noDatasetDesc', undefined, locale)}</p>
+              <h4>{t(emptyTitleKey, undefined, locale)}</h4>
+              <p>{t(emptyDescKey, undefined, locale)}</p>
               <div className="ocean-row" style={{ marginTop: 4 }}>
                 <button type="button" className="ocean-btn ocean-btn-primary" onClick={() => void loadBenchmark()}>
                   <Play size={12} /> {t('explore.loadBenchmark', undefined, locale)}
@@ -109,27 +176,6 @@ export function VisualModule({ state, ctx }: { state: StudioState; ctx: any }) {
             </div>
           ) : (
             <>
-              <div className="oc-tile-grid">
-                {(
-                  [
-                    ['map', t('explore.kindMap', undefined, locale), t('explore.kindMapMeta', undefined, locale), ''],
-                    ['currents', t('explore.kindCurrents', undefined, locale), t('explore.kindCurrentsMeta', undefined, locale), 'tone-mint'],
-                    ['section', t('explore.kindSection', undefined, locale), t('explore.kindSectionMeta', undefined, locale), 'tone-sun'],
-                    ['timeseries', t('explore.kindSeries', undefined, locale), t('explore.kindSeriesMeta', undefined, locale), 'tone-lilac'],
-                  ] as const
-                ).map(([kindId, title, desc, tone]) => (
-                  <button
-                    key={kindId}
-                    type="button"
-                    className={`oc-mode-tile ${tone} ${plotKind === kindId ? 'is-on' : ''}`}
-                    onClick={() => setPlotKind(kindId)}
-                  >
-                    <div className="oc-mode-tile-top"><span>{title}</span></div>
-                    <span className="oc-mode-tile-sub">{desc}</span>
-                  </button>
-                ))}
-              </div>
-
               {plotKind === 'currents' ? (
                 <div className="ocean-grid-2">
                   <div>
@@ -203,17 +249,13 @@ export function VisualModule({ state, ctx }: { state: StudioState; ctx: any }) {
                 ))}
               </div>
 
-              {(dsIsProfile || (plotKind === 'section' && !hasDepth)) && (
-                <div className="ocean-warning-box">{t('explore.warnNoDepth', undefined, locale)}</div>
-              )}
-
               <div className="ocean-row">
                 <button
                   type="button"
                   className="ocean-btn ocean-btn-primary"
-                  disabled={!state.activePath || Boolean(state.busyAction)}
+                  disabled={!targetPath || Boolean(state.busyAction)}
                   onClick={() => void executeStudioAction('plot', {
-                    path: state.activePath,
+                    path: targetPath,
                     kind: plotKind,
                     variable: plotVar || vars[0]?.name || 'sst',
                     time_index: state.activeTimeIndex,

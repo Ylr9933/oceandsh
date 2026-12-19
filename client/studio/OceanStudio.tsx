@@ -89,7 +89,17 @@ export function OceanStudio({ ctx, useTabInfo, useSessions, useWorkspaces, sessi
   }, [navRev, navParams]);
 
   const currentTab = normalizeStudioTab(state.activeTab);
-  const activeFileName = state.activePath ? state.activePath.split(/[\\/]/).pop() : '';
+  const tabScopedPath = currentTab === 'visual'
+    ? state.scopedPaths.visual
+    : currentTab === 'analysis'
+      ? (state.activeSubLab === 'argo' ? state.scopedPaths.argo : state.activeSubLab === 'extremes' ? state.scopedPaths.extremes : state.scopedPaths.schema)
+      : currentTab === 'forecast'
+        ? state.scopedPaths.forecast
+        : state.activePath;
+  const tabDs = tabScopedPath ? state.datasets.find(d => d.path === tabScopedPath) : null;
+  const activeFileName = tabDs?.displayLabel && tabDs.displayLabel !== tabDs.name
+    ? tabDs.displayLabel
+    : (tabScopedPath ? tabScopedPath.split(/[\\/]/).pop() : '');
   const isMac = typeof navigator !== 'undefined' && /Mac|iPhone|iPad/i.test(navigator.platform || '');
   const kbdShortcut = isMac ? '⌘K' : 'Ctrl+K';
 
@@ -179,38 +189,13 @@ export function OceanStudio({ ctx, useTabInfo, useSessions, useWorkspaces, sessi
                 {tab.id === 'forecast' && state.pinnedRunIds.length > 0 && (
                   <span className="ocean-tab-badge">{state.pinnedRunIds.length}</span>
                 )}
-                {tab.id === 'data' && state.datasets.length > 0 && (
-                  <span className="ocean-tab-badge">{state.datasets.length}</span>
+                {tab.id === 'data' && state.datasets.filter(d => !d.isDerived).length > 0 && (
+                  <span className="ocean-tab-badge">{state.datasets.filter(d => !d.isDerived).length}</span>
                 )}
               </button>
             );
           })}
         </nav>
-
-        {state.datasets.length > 0 && (
-          <div className="oc-dataset-ribbon" aria-label={t('studio.ribbonLabel', undefined, locale)}>
-            <span className="ocean-muted" style={{ fontSize: 11, fontWeight: 700, whiteSpace: 'nowrap', flexShrink: 0 }}>
-              {t('studio.ribbonLabel', undefined, locale)}
-            </span>
-            {state.datasets.map(ds => {
-              const on = ds.path === state.activePath;
-              const k = ds.header?.kind || ds.kind;
-              const dotCls = k === 'argo' ? 'is-argo' : k === 'hindcast' ? 'is-hindcast' : (k === 'timeseries' || k === 'tabular') ? 'is-series' : '';
-              return (
-                <button
-                  key={ds.path}
-                  type="button"
-                  className={`oc-ds-pill ${on ? 'is-on' : ''}`}
-                  title={ds.name}
-                  onClick={() => void selectActiveDataset(ds.path)}
-                >
-                  <span className={`oc-ds-dot ${dotCls}`} />
-                  <span className="ocean-mono">{ds.name}</span>
-                </button>
-              );
-            })}
-          </div>
-        )}
       </div>
 
       {state.toast && (

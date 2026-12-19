@@ -4,17 +4,23 @@ import { sendToAgent } from '../../api/client';
 import { SeagullIcon } from '../../components/Icons';
 import { t, useLocale } from '../../i18n';
 import { executeStudioAction, showToast, StudioState } from '../../state/studioStore';
-
-function fileNameOnly(p?: string): string {
-  return p ? (p.split(/[\\/]/).pop() || p) : 'active_dataset.nc';
-}
+import { getDatasetDisplayName } from '../../utils/datasetCatalog';
 
 export function ResearchModule({ state, ctx }: { state: StudioState; ctx: any }) {
   const locale = useLocale();
   const [question, setQuestion] = useState('');
   const [ogScope, setOgScope] = useState<'search_papers' | 'search_events' | 'search_evidence'>('search_evidence');
   const ogRes = state.lastResults.oceangraph;
-  const activeName = fileNameOnly(state.activePath);
+
+  const slotBadges = [
+    { key: 'visual', label: t('v5.data.slotGrid', undefined, locale), ds: state.datasets.find(d => d.path === state.scopedPaths.visual) },
+    { key: 'argo', label: t('v5.data.slotArgo', undefined, locale), ds: state.datasets.find(d => d.path === state.scopedPaths.argo) },
+    { key: 'extremes', label: t('v5.data.slotSeries', undefined, locale), ds: state.datasets.find(d => d.path === state.scopedPaths.extremes) },
+    { key: 'forecast', label: t('v5.data.slotForecast', undefined, locale), ds: state.datasets.find(d => d.path === state.scopedPaths.forecast) },
+  ].filter(item => Boolean(item.ds));
+
+  const primaryContextDs = slotBadges[0]?.ds || state.datasets.find(d => d.path === state.scopedPaths.schema) || null;
+  const activeName = primaryContextDs ? getDatasetDisplayName(primaryContextDs) : 'active_dataset.nc';
 
   async function launchDeepResearch(customQuestion?: string) {
     const q = (customQuestion ?? question).trim() || t('v5.res.q1Prompt', undefined, locale);
@@ -56,6 +62,20 @@ export function ResearchModule({ state, ctx }: { state: StudioState; ctx: any })
             <span>{t('v5.res.step3', undefined, locale)}</span>
             <span>→</span>
             <span>{t('v5.res.step4', undefined, locale)}</span>
+          </div>
+
+          <div className="oc-res-ctx-strip">
+            <span className="ocean-muted" style={{ fontWeight: 700 }}>{t('v5.res.contextReady', undefined, locale)}:</span>
+            <span className="oc-param" style={{ height: 20, fontSize: 10 }}><i>roi</i>[{state.bbox.join(',')}]</span>
+            {slotBadges.length > 0 ? (
+              slotBadges.map(s => (
+                <span key={s.key} className="oc-role-tag" title={s.ds?.name}>
+                  {s.label}: <span className="ocean-mono">{getDatasetDisplayName(s.ds)}</span>
+                </span>
+              ))
+            ) : (
+              <span className="ocean-muted" style={{ fontSize: 11 }}>{t('v5.res.contextEmpty', undefined, locale)}</span>
+            )}
           </div>
 
           <form onSubmit={handleSearchLit} className="oc-search-pill">
