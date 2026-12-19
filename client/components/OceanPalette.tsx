@@ -4,7 +4,8 @@ import { Compass, Database, FileSpreadsheet, Flame, LineChart, MessageSquare, Ra
 import { focusAgentChat } from '../api/client';
 import { DEFAULT_BASINS, getBasinDesc, getBasinLabel } from './BasinMap';
 import { formatHeaderBadge, t, useLocale } from '../i18n';
-import { patchStudio, selectActiveDataset, StudioState } from '../state/studioStore';
+import { patchStudio, selectScopedDataset, StudioState } from '../state/studioStore';
+import { getDatasetDisplayName, getPreferredSlotForDataset } from '../utils/datasetCatalog';
 
 interface PaletteItem {
   key: string;
@@ -110,18 +111,21 @@ export function OceanPalette({ state, ctx, onClose }: { state: StudioState; ctx:
 
     for (const ds of state.datasets) {
       const vars = ds.header?.variables?.map(v => v.name).join(' ') || '';
+      const displayName = getDatasetDisplayName(ds);
       all.push({
         key: `ds-${ds.path}`,
         group: gDatasets,
-        label: ds.name,
+        label: displayName,
         hint: formatHeaderBadge(ds.header, ds.kind, locale),
-        searchText: `${ds.name} ${vars} ${ds.header?.kind || ''}`,
+        searchText: `${displayName} ${ds.name} ${vars} ${ds.role || ds.header?.kind || ''}`,
         icon: FileSpreadsheet,
         run: () => {
-          void selectActiveDataset(ds.path);
-          if (ds.header?.kind === 'argo') patchStudio({ activeTab: 'analysis', activeSubLab: 'argo' });
-          else if (ds.header?.kind === 'hindcast') patchStudio({ activeTab: 'forecast' });
-          else if (ds.header?.kind === 'timeseries') patchStudio({ activeTab: 'analysis', activeSubLab: 'extremes' });
+          const slot = getPreferredSlotForDataset(ds);
+          void selectScopedDataset(slot, ds.path);
+          if (slot === 'argo') patchStudio({ activeTab: 'analysis', activeSubLab: 'argo' });
+          else if (slot === 'forecast') patchStudio({ activeTab: 'forecast' });
+          else if (slot === 'extremes') patchStudio({ activeTab: 'analysis', activeSubLab: 'extremes' });
+          else if (slot === 'visual') patchStudio({ activeTab: 'visual' });
           else patchStudio({ activeTab: 'analysis', activeSubLab: 'schema' });
         },
       });

@@ -12,12 +12,35 @@ import {
   refreshStatusAndCatalog,
   refreshWorkspace,
   selectActiveDataset,
+  selectScopedDataset,
   showToast,
   StudioState,
   WorkspaceDataset,
 } from '../../state/studioStore';
+import {
+  formatDatasetSize,
+  getCompatibleSlots,
+  getDatasetDisplayName,
+  getDatasetOrigin,
+  getDatasetRole,
+  isDatasetDerived,
+  isValidHindcastDataset,
+  type DatasetOrigin,
+} from '../../utils/datasetCatalog';
 
 type AcquireChoice = 'oisst' | 'argo' | 'benchmark' | 'skill';
+type RepoFilter = 'core' | 'grid' | 'argo' | 'timeseries' | 'hindcast' | 'derived';
+
+function getOriginBadge(origin: DatasetOrigin, locale: any): { label: string; cls: string } {
+  switch (origin) {
+    case 'noaa': return { label: t('ds.origin.noaa', undefined, locale), cls: 'oc-origin-pill is-noaa' };
+    case 'argo': return { label: t('ds.origin.argo', undefined, locale), cls: 'oc-origin-pill is-argo' };
+    case 'benchmark': return { label: t('ds.origin.benchmark', undefined, locale), cls: 'oc-origin-pill is-bench' };
+    case 'derived_qc': return { label: t('ds.origin.derivedQc', undefined, locale), cls: 'oc-origin-pill is-derived' };
+    case 'derived_subset': return { label: t('ds.origin.derivedSubset', undefined, locale), cls: 'oc-origin-pill is-derived' };
+    default: return { label: t('ds.origin.local', undefined, locale), cls: 'oc-origin-pill is-local' };
+  }
+}
 
 function getDateWindow(preset: 'may2024' | 'summer2024' | 'year2023' | 'recent30'): [string, string] {
   if (preset === 'may2024') return ['2024-05-01', '2024-05-15'];
@@ -36,6 +59,7 @@ export function DataModule({ state, ctx }: { state: StudioState; ctx: any }) {
   const [startDate, setStartDate] = useState('2024-05-01');
   const [endDate, setEndDate] = useState('2024-05-15');
   const [customDatesOpen, setCustomDatesOpen] = useState(false);
+  const [repoFilter, setRepoFilter] = useState<RepoFilter>('core');
 
   const ready = Boolean(state.statusInfo?.ready);
   const activePreset = DEFAULT_BASINS.find(b => b.id === state.selectedBasinId);
@@ -80,7 +104,7 @@ export function DataModule({ state, ctx }: { state: StudioState; ctx: any }) {
     const res = await executeStudioAction('sample');
     const primary = res?.summary?.primary_path;
     if (primary) {
-      await selectActiveDataset(primary);
+      await selectScopedDataset('visual', primary);
       await executeStudioAction('plot', { path: primary, kind: 'map', variable: 'sst' });
       showToast(t('atlas.toastBenchmark', undefined, locale));
     }
@@ -103,8 +127,9 @@ export function DataModule({ state, ctx }: { state: StudioState; ctx: any }) {
         end: endDate,
         variable: oisstVar,
       });
-      if (r?.summary?.path) {
-        await selectActiveDataset(r.summary.path);
+      const dlPath = r?.summary?.output_path || r?.summary?.path || r?.artifacts?.dataset_nc;
+      if (dlPath) {
+        await selectScopedDataset('visual', dlPath);
         showToast(t('data.toastDownloaded', undefined, locale));
       }
       return;
@@ -119,25 +144,55 @@ export function DataModule({ state, ctx }: { state: StudioState; ctx: any }) {
   }
 
   async function handleSelectFloat(fl: DiscoveredFloat) {
-    const dl = await executeStudioAction('float', { wmo: fl.wmo, mode: fl.mode === 'A' ? 'R' : fl.mode });
-    const fpath = dl?.summary?.path;
+    const dl = await executeStudioAction('float', {
+      dac: fl.dac || 'coriolis',
+      wmo: fl.wmo,
+      cycle: fl.cycle || 1,
+      mode: fl.mode === 'A' ? 'R' : fl.mode,
+    });
+    const fpath = dl?.summary?.output_path || dl?.summary?.path || dl?.artifacts?.dataset_nc;
     if (fpath) {
-      await selectActiveDataset(fpath);
+      await selectScopedDataset('argo', fpath);
       await executeStudioAction('argo', { path: fpath, profile_index: 0, allow_raw: fl.mode !== 'D' });
       patchStudio({ activeTab: 'analysis', activeSubLab: 'argo' });
       showToast(t('atlas.toastArgoAnalyzed', { wmo: fl.wmo, cycle: fl.cycle }, locale));
     }
   }
 
-  async function jumpToModule(ds: WorkspaceDataset, target: 'visual' | 'analysis') {
-    await selectActiveDataset(ds.path);
+  async function jumpToModule(ds: WorkspaceDataset, target: 'visual' | 'analysis' | 'forecast') {
     if (target === 'visual') {
+      await selectScopedDataset('visual', ds.path);
       patchStudio({ activeTab: 'visual' });
+    } else if (target === 'forecast') {
+      await selectScopedDataset('forecast', ds.path);
+      patchStudio({ activeTab: 'forecast' });
     } else {
-      const subLab = ds.header?.kind === 'argo' ? 'argo' : (ds.header?.kind === 'timeseries' ? 'extremes' : 'schema');
+      const role = getDatasetRole(ds);
+      const subLab = role === 'argo' ? 'argo' : (role === 'timeseries' ? 'extremes' : 'schema');
+      await selectScopedDataset(subLab, ds.path);
       patchStudio({ activeTab: 'analysis', activeSubLab: subLab });
     }
   }
+
+  const repoCounts = useMemo(() => {
+    const core = state.datasets.filter(d => !isDatasetDerived(d));
+    return {
+      core: core.length,
+      grid: core.filter(d => getDatasetRole(d) === 'grid').length,
+      argo: core.filter(d => getDatasetRole(d) === 'argo').length,
+      timeseries: core.filter(d => getDatasetRole(d) === 'timeseries').length,
+      hindcast: core.filter(d => isValidHindcastDataset(d)).length,
+      derived: state.datasets.filter(d => isDatasetDerived(d)).length,
+    };
+  }, [state.datasets]);
+
+  const visibleDatasets = useMemo(() => {
+    if (repoFilter === 'derived') return state.datasets.filter(d => isDatasetDerived(d));
+    const core = state.datasets.filter(d => !isDatasetDerived(d));
+    if (repoFilter === 'core') return core;
+    if (repoFilter === 'hindcast') return core.filter(d => isValidHindcastDataset(d));
+    return core.filter(d => getDatasetRole(d) === repoFilter);
+  }, [state.datasets, repoFilter]);
 
   async function focusWithDataset(path?: string) {
     if (path && path !== state.activePath) await selectActiveDataset(path);
@@ -307,13 +362,13 @@ export function DataModule({ state, ctx }: { state: StudioState; ctx: any }) {
         </div>
       </div>
 
-      {/* Workspace Datasets (Clean 2-Col Cards) */}
+      {/* Workspace Datasets (Categorized Repository) */}
       <div className="oc-card">
         <div className="oc-card-h">
           <span className="ocean-card-title">
             <FishIcon size={14} /> <span className="oc-heading-mark">{t('atlas.datasetsHeader', undefined, locale)}</span>
           </span>
-          <span className="oc-card-h-sub ocean-mono">{workspaceTitle} · {state.datasets.length}</span>
+          <span className="oc-card-h-sub ocean-mono">{workspaceTitle} · {repoCounts.core}{repoCounts.derived > 0 ? ` (+${repoCounts.derived})` : ''}</span>
         </div>
         <div className="oc-card-b">
           {state.datasets.length === 0 ? (
@@ -323,38 +378,79 @@ export function DataModule({ state, ctx }: { state: StudioState; ctx: any }) {
               <p>{t('atlas.emptyDesc', undefined, locale)}</p>
             </div>
           ) : (
-            <div className="oc-ds-cardgrid">
-              {state.datasets.map(ds => {
-                const isSelected = ds.path === state.activePath;
-                const vars = ds.header?.variables || [];
-                const sizeKb = ds.bytes > 1024 * 1024 ? `${(ds.bytes / (1024 * 1024)).toFixed(1)} MB` : `${Math.max(1, Math.round(ds.bytes / 1024))} KB`;
-                return (
-                  <div key={ds.path} className={`oc-ds-card ${isSelected ? 'is-on' : ''}`} onClick={() => void selectActiveDataset(ds.path)}>
-                    <div className="oc-ds-card-top">
-                      <span className="oc-ds-card-name ocean-mono" title={ds.name}>{ds.name}</span>
-                      <span className="oc-ds-card-size">{sizeKb}</span>
-                    </div>
-                    <div className="ocean-row" style={{ gap: 4 }}>
-                      <span className="ocean-pill ocean-pill-accent" style={{ height: 19, fontSize: 10 }}>{formatHeaderBadge(ds.header, ds.kind, locale)}</span>
-                      {vars.slice(0, 3).map(v => <span key={v.name} className="oc-var-tag ocean-mono">{v.name}</span>)}
-                    </div>
-                    <div className="oc-ds-card-foot" onClick={e => e.stopPropagation()}>
-                      <button type="button" className="ocean-btn ocean-btn-sm ocean-btn-ghost" onClick={() => void focusWithDataset(ds.path)}>
-                        <MessageSquare size={11} /> {t('topbar.chat', undefined, locale)}
-                      </button>
-                      <div className="ocean-row" style={{ gap: 4 }}>
-                        <button type="button" className="ocean-btn ocean-btn-sm" onClick={() => void jumpToModule(ds, 'visual')}>
-                          {t('v5.data.toVisual', undefined, locale)}
-                        </button>
-                        <button type="button" className="ocean-btn ocean-btn-sm ocean-btn-blue" onClick={() => void jumpToModule(ds, 'analysis')}>
-                          {t('v5.data.toAnalysis', undefined, locale)}
-                        </button>
+            <>
+              <div className="oc-chip-group">
+                {(
+                  [
+                    ['core', t('ds.filter.core', { n: repoCounts.core }, locale), ''],
+                    ['grid', t('ds.filter.grid', { n: repoCounts.grid }, locale), ''],
+                    ['argo', t('ds.filter.argo', { n: repoCounts.argo }, locale), 'tone-mint'],
+                    ['timeseries', t('ds.filter.series', { n: repoCounts.timeseries }, locale), 'tone-sun'],
+                    ['hindcast', t('ds.filter.hindcast', { n: repoCounts.hindcast }, locale), 'tone-lilac'],
+                    ['derived', t('ds.filter.derived', { n: repoCounts.derived }, locale), ''],
+                  ] as const
+                ).map(([fid, flbl, tone]) => (
+                  <button
+                    key={fid}
+                    type="button"
+                    className={`oc-chip ${repoFilter === fid ? `is-on ${tone}` : ''}`}
+                    onClick={() => setRepoFilter(fid)}
+                  >
+                    {flbl}
+                  </button>
+                ))}
+              </div>
+              {visibleDatasets.length === 0 ? (
+                <div className="ocean-muted" style={{ fontSize: 12, padding: '8px 4px' }}>
+                  {t('ds.empty.filteredNone', undefined, locale)}
+                </div>
+              ) : (
+                <div className="oc-ds-cardgrid">
+                  {visibleDatasets.map(ds => {
+                    const isSelected = ds.path === state.activePath;
+                    const vars = ds.header?.variables || [];
+                    const originBadge = getOriginBadge(getDatasetOrigin(ds), locale);
+                    const slots = getCompatibleSlots(ds);
+                    const derived = isDatasetDerived(ds);
+                    const isEval = isValidHindcastDataset(ds);
+                    const canPlot = slots.includes('visual');
+                    return (
+                      <div key={ds.path} className={`oc-ds-card ${isSelected ? 'is-on' : ''} ${derived ? 'is-derived' : ''}`} onClick={() => void selectActiveDataset(ds.path)}>
+                        <div className="oc-ds-card-top">
+                          <span className="oc-ds-card-name ocean-mono" title={ds.relativePath || ds.name}>{getDatasetDisplayName(ds)}</span>
+                          <span className="oc-ds-card-size">{formatDatasetSize(ds.bytes)}</span>
+                        </div>
+                        <div className="ocean-row" style={{ gap: 4 }}>
+                          <span className={originBadge.cls}>{originBadge.label}</span>
+                          <span className="ocean-pill ocean-pill-accent" style={{ height: 19, fontSize: 10 }}>{formatHeaderBadge(ds.header, ds.kind, locale)}</span>
+                          {vars.slice(0, 2).map(v => <span key={v.name} className="oc-var-tag ocean-mono">{v.name}</span>)}
+                        </div>
+                        <div className="oc-ds-card-foot" onClick={e => e.stopPropagation()}>
+                          <button type="button" className="ocean-btn ocean-btn-sm ocean-btn-ghost" onClick={() => void focusWithDataset(ds.path)}>
+                            <MessageSquare size={11} /> {t('topbar.chat', undefined, locale)}
+                          </button>
+                          <div className="ocean-row" style={{ gap: 4 }}>
+                            {isEval && (
+                              <button type="button" className="ocean-btn ocean-btn-sm" onClick={() => void jumpToModule(ds, 'forecast')}>
+                                {t('v5.data.toForecast', undefined, locale)}
+                              </button>
+                            )}
+                            {canPlot && (
+                              <button type="button" className="ocean-btn ocean-btn-sm" onClick={() => void jumpToModule(ds, 'visual')}>
+                                {t('v5.data.toVisual', undefined, locale)}
+                              </button>
+                            )}
+                            <button type="button" className="ocean-btn ocean-btn-sm ocean-btn-blue" onClick={() => void jumpToModule(ds, 'analysis')}>
+                              {t('v5.data.toAnalysis', undefined, locale)}
+                            </button>
+                          </div>
+                        </div>
                       </div>
-                    </div>
-                  </div>
-                );
-              })}
-            </div>
+                    );
+                  })}
+                </div>
+              )}
+            </>
           )}
         </div>
       </div>

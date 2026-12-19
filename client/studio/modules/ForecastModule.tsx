@@ -1,14 +1,12 @@
 import { useMemo, useState } from 'react';
 import { CheckCircle2, Code2, ExternalLink, MessageSquare, Play } from 'lucide-react';
 import { sendToAgent } from '../../api/client';
+import { DatasetPicker } from '../../components/DatasetPicker';
 import { FigureStage } from '../../components/FigureStage';
 import { LogbookIcon, NauticalCompassIcon } from '../../components/Icons';
 import { t, useLocale } from '../../i18n';
-import { executeStudioAction, selectActiveDataset, showToast, StudioState, togglePinRun } from '../../state/studioStore';
-
-function fileNameOnly(p?: string): string {
-  return p ? (p.split(/[\\/]/).pop() || p) : 'active_dataset.nc';
-}
+import { executeStudioAction, selectScopedDataset, showToast, StudioState, togglePinRun } from '../../state/studioStore';
+import { filterDatasetsForScope, getDatasetDisplayName, isFlagVariableName } from '../../utils/datasetCatalog';
 
 export function ForecastModule({ state, ctx }: { state: StudioState; ctx: any }) {
   const locale = useLocale();
@@ -18,9 +16,13 @@ export function ForecastModule({ state, ctx }: { state: StudioState; ctx: any })
   const [runMode, setRunMode] = useState<'product' | 'cloud' | 'cluster'>('product');
   const [reportTitle, setReportTitle] = useState('');
 
-  const hindcastDs = useMemo(
-    () => state.datasets.find(d => d.header?.kind === 'hindcast' || /hindcast/i.test(d.name)) || state.datasets.find(d => (d.header?.variables?.length || 0) >= 2 && d.header?.kind !== 'argo') || null,
+  const validHindcasts = useMemo(
+    () => filterDatasetsForScope(state.datasets, 'forecast_eval').all,
     [state.datasets],
+  );
+  const hindcastDs = useMemo(
+    () => validHindcasts.find(d => d.path === state.scopedPaths.forecast) || validHindcasts[0] || null,
+    [validHindcasts, state.scopedPaths.forecast],
   );
 
   const evalRes = state.lastResults.evaluate;
@@ -40,17 +42,30 @@ export function ForecastModule({ state, ctx }: { state: StudioState; ctx: any })
     }
   }
 
+  async function loadReferenceHindcast() {
+    const sampleRes = await executeStudioAction('sample');
+    const hc = sampleRes?.summary?.files?.forecast_hindcast;
+    if (hc) await selectScopedDataset('forecast', hc);
+    return hc || '';
+  }
+
   async function runOneClickEvaluation() {
     let target = hindcastDs;
     if (!target) {
-      const sampleRes = await executeStudioAction('sample');
-      const hc = sampleRes?.summary?.files?.forecast_hindcast;
-      if (hc) await selectActiveDataset(hc);
-      target = hc ? { path: hc, name: 'scs_synthetic_hindcast.nc', header: { variables: [{ name: 'obs_sst' }, { name: 'model_wenhai' }, { name: 'model_xihe' }, { name: 'model_hycom' }, { name: 'climatology_sst' }, { name: 'cell_area' }] } } as any : null;
+      const hc = await loadReferenceHindcast();
+      target = hc
+        ? {
+          path: hc,
+          name: 'scs_synthetic_hindcast.nc',
+          header: { variables: [{ name: 'obs_sst' }, { name: 'model_wenhai' }, { name: 'model_xihe' }, { name: 'model_hycom' }, { name: 'climatology_sst' }, { name: 'cell_area' }] },
+        } as any
+        : null;
     }
     if (!target) return;
 
-    const availNames = (target.header?.variables || []).map((v: any) => v.name);
+    const availNames = (target.header?.variables || [])
+      .map((v: any) => String(v.name))
+      .filter((n: string) => !isFlagVariableName(n));
     const obsVar = availNames.find((n: string) => /^obs/i.test(n)) || availNames[0];
     const picked: string[] = [];
     if (selectedModels.includes('wenhai')) {
@@ -67,6 +82,7 @@ export function ForecastModule({ state, ctx }: { state: StudioState; ctx: any })
     }
     const fallbackMods = availNames.filter((n: string) => n !== obsVar && !/clim|area|mask/i.test(n));
     const modelVars = picked.length > 0 ? picked : fallbackMods.slice(0, 3);
+    if (!obsVar || modelVars.length === 0) return;
     const climVar = availNames.find((n: string) => /clim/i.test(n));
     const weightVar = availNames.find((n: string) => /area|weight/i.test(n));
 
@@ -88,7 +104,7 @@ export function ForecastModule({ state, ctx }: { state: StudioState; ctx: any })
       lead: leadDays,
       vars: fcstVars.join(', '),
       mode: modeLabel,
-      file: fileNameOnly(hindcastDs?.path || state.activePath),
+      file: hindcastDs ? getDatasetDisplayName(hindcastDs) : 'hindcast.nc',
     }, locale);
     const res = await sendToAgent(ctx, state.sessionId, prompt, { autoSend: true });
     showToast(res.sent ? t('toast.askedAgent', undefined, locale) : res.ok ? t('toast.stagedPrompt', undefined, locale) : (res.error || t('toast.noSession', undefined, locale)));
@@ -118,7 +134,7 @@ export function ForecastModule({ state, ctx }: { state: StudioState; ctx: any })
           runId={evalRes.manifest?.run_id}
           pinned={Boolean(evalRes.manifest?.run_id && state.pinnedRunIds.includes(evalRes.manifest.run_id))}
           onPin={evalRes.manifest?.run_id ? () => void togglePinRun(evalRes.manifest.run_id) : undefined}
-          onDiscuss={() => void sendToAgent(ctx, state.sessionId, t('prompt.skillCompare', { file: fileNameOnly(hindcastDs?.path), best: evalRes.summary?.best_rmse_model || 'model_wenhai' }, locale), { autoSend: true })}
+          onDiscuss={() => void sendToAgent(ctx, state.sessionId, t('prompt.skillCompare', { file: hindcastDs ? getDatasetDisplayName(hindcastDs) : 'hindcast.nc', best: evalRes.summary?.best_rmse_model || 'model_wenhai' }, locale), { autoSend: true })}
         />
       )}
 
@@ -129,6 +145,21 @@ export function ForecastModule({ state, ctx }: { state: StudioState; ctx: any })
           <span className="ocean-pill ocean-pill-ok">{t('v5.fcst.badge', undefined, locale)}</span>
         </div>
         <div className="oc-card-b">
+          <DatasetPicker
+            label={t('ds.picker.forecastLabel', undefined, locale)}
+            scope="forecast_eval"
+            datasets={state.datasets}
+            selectedPath={hindcastDs?.path || ''}
+            onSelect={p => void selectScopedDataset('forecast', p)}
+            emptyActionLabel={t('ds.empty.forecastLoad', undefined, locale)}
+            onEmptyAction={() => void loadReferenceHindcast()}
+          />
+          {!hindcastDs && (
+            <div className="ocean-warning-box">
+              <strong>{t('ds.empty.forecastTitle', undefined, locale)}</strong>
+              <span style={{ fontSize: 11.5 }}>{t('ds.empty.forecastDesc', undefined, locale)}</span>
+            </div>
+          )}
           <div>
             <div className="oc-chip-label">{t('v5.fcst.modelsLabel', undefined, locale)}</div>
             <div className="oc-tile-grid cols-3">

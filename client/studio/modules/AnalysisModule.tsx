@@ -1,22 +1,19 @@
 import { useEffect, useMemo, useState } from 'react';
 import { BarChart3, Flame, LineChart, MessageSquare, Minus, Play, Plus, Sparkles } from 'lucide-react';
 import { sendToAgent } from '../../api/client';
+import { DatasetPicker } from '../../components/DatasetPicker';
 import { FigureStage } from '../../components/FigureStage';
 import { BuoyIcon, FishIcon, OceanHorizonMotif } from '../../components/Icons';
 import { MetricStrip } from '../../components/MetricStrip';
-import { formatHeaderBadge, t, useLocale } from '../../i18n';
-import { executeStudioAction, patchStudio, selectActiveDataset, showToast, StudioState, togglePinRun } from '../../state/studioStore';
+import { t, useLocale } from '../../i18n';
+import { executeStudioAction, patchStudio, selectScopedDataset, showToast, StudioState, togglePinRun } from '../../state/studioStore';
+import { filterDatasetsForScope, getDatasetDisplayName, isFlagVariableName } from '../../utils/datasetCatalog';
 import { formatCalendar, formatGeometry, formatUnits, formatVerticalKind } from '../../utils/formatters';
-
-function fileNameOnly(p?: string): string {
-  return p ? (p.split(/[\\/]/).pop() || p) : 'active_dataset.nc';
-}
 
 export function AnalysisModule({ state, ctx }: { state: StudioState; ctx: any }) {
   const locale = useLocale();
   const lens = state.activeSubLab === 'argo' || state.activeSubLab === 'extremes' ? state.activeSubLab : 'schema';
 
-  const [argoPath, setArgoPath] = useState('');
   const [argoScheme, setArgoScheme] = useState<'deboyer' | 'shallow' | 'canonical'>('deboyer');
   const [argoRefP, setArgoRefP] = useState(10);
   const [argoDelta, setArgoDelta] = useState(0.03);
@@ -24,19 +21,38 @@ export function AnalysisModule({ state, ctx }: { state: StudioState; ctx: any })
   const [allowRawArgo, setAllowRawArgo] = useState(false);
   const [showTsFigure, setShowTsFigure] = useState(false);
 
-  const [extremesPath, setExtremesPath] = useState('');
   const [eventMode, setEventMode] = useState<'mhw' | 'mcs' | 'hypoxia' | 'sst_anomaly'>('mhw');
   const [eventVar, setEventVar] = useState('sst');
   const [sigmaThresh, setSigmaThresh] = useState(1.5);
 
-  const meta = state.inspectMeta?.metadata;
-  const vars = useMemo(() => (Array.isArray(meta?.variables) ? meta.variables.filter((v: any) => !String(v.name).toUpperCase().endsWith('_QC')) : []), [meta]);
-  const summaryRes = state.lastResults.summary;
+  const schemaDatasets = useMemo(() => filterDatasetsForScope(state.datasets, 'analysis_schema').all, [state.datasets]);
+  const schemaTargetDs = useMemo(
+    () => schemaDatasets.find(d => d.path === state.scopedPaths.schema) || schemaDatasets[0] || null,
+    [schemaDatasets, state.scopedPaths.schema],
+  );
+  const schemaPath = schemaTargetDs?.path || '';
+  const schemaMeta = schemaPath ? (state.scopedInspectCache[schemaPath]?.metadata || (state.inspectMeta?.summary?.path === schemaPath ? state.inspectMeta.metadata : null)) : null;
+  const vars = useMemo(
+    () => (Array.isArray(schemaMeta?.variables) ? schemaMeta.variables.filter((v: any) => !String(v.name).toUpperCase().endsWith('_QC')) : []),
+    [schemaMeta],
+  );
+
+  useEffect(() => {
+    if (lens === 'schema' && schemaPath && !schemaMeta) {
+      void selectScopedDataset('schema', schemaPath);
+    }
+  }, [lens, schemaPath, schemaMeta]);
+
+  const rawSummaryRes = state.lastResults.summary;
+  const summaryRes = rawSummaryRes && (!rawSummaryRes._path || rawSummaryRes._path === schemaPath) ? rawSummaryRes : null;
   const argoRes = state.lastResults.argo;
   const eventsRes = state.lastResults.events;
 
-  const argoDatasets = useMemo(() => state.datasets.filter(d => d.header?.kind === 'argo'), [state.datasets]);
-  const argoTargetDs = useMemo(() => (argoPath && argoDatasets.find(d => d.path === argoPath)) || argoDatasets.find(d => d.path === state.activePath) || argoDatasets[0] || null, [argoPath, argoDatasets, state.activePath]);
+  const argoDatasets = useMemo(() => filterDatasetsForScope(state.datasets, 'analysis_argo').all, [state.datasets]);
+  const argoTargetDs = useMemo(
+    () => argoDatasets.find(d => d.path === state.scopedPaths.argo) || argoDatasets[0] || null,
+    [argoDatasets, state.scopedPaths.argo],
+  );
   const argoRawOnly = Boolean(argoTargetDs?.header?.has_argo_raw && !argoTargetDs?.header?.has_argo_adjusted);
 
   useEffect(() => {
@@ -44,12 +60,15 @@ export function AnalysisModule({ state, ctx }: { state: StudioState; ctx: any })
     setArgoIdx(0);
   }, [argoTargetDs?.path]);
 
-  const extremesDatasets = useMemo(() => {
-    const nonArgo = state.datasets.filter(d => d.header?.kind !== 'argo' && d.kind !== 'argo');
-    return nonArgo.length > 0 ? nonArgo : state.datasets;
-  }, [state.datasets]);
-  const extremesTargetDs = useMemo(() => (extremesPath && extremesDatasets.find(d => d.path === extremesPath)) || extremesDatasets.find(d => d.header?.kind === 'timeseries') || extremesDatasets.find(d => d.path === state.activePath) || extremesDatasets[0] || null, [extremesPath, extremesDatasets, state.activePath]);
-  const extremesVars = useMemo(() => extremesTargetDs?.header?.variables || vars, [extremesTargetDs, vars]);
+  const extremesDatasets = useMemo(() => filterDatasetsForScope(state.datasets, 'analysis_extremes').all, [state.datasets]);
+  const extremesTargetDs = useMemo(
+    () => extremesDatasets.find(d => d.path === state.scopedPaths.extremes) || extremesDatasets[0] || null,
+    [extremesDatasets, state.scopedPaths.extremes],
+  );
+  const extremesVars = useMemo(() => {
+    const raw = extremesTargetDs?.header?.variables || [];
+    return raw.filter((v: any) => !isFlagVariableName(String(v.name)));
+  }, [extremesTargetDs]);
 
   useEffect(() => {
     if (extremesVars.length === 0) return;
@@ -76,10 +95,14 @@ export function AnalysisModule({ state, ctx }: { state: StudioState; ctx: any })
   }
 
   async function loadBench() {
-    const res = await executeStudioAction('sample');
-    const primary = res?.summary?.primary_path;
-    if (primary) await selectActiveDataset(primary);
+    await executeStudioAction('sample');
   }
+
+  const activeTargetLabel = lens === 'argo'
+    ? (argoTargetDs ? getDatasetDisplayName(argoTargetDs) : '')
+    : lens === 'extremes'
+      ? (extremesTargetDs ? getDatasetDisplayName(extremesTargetDs) : '')
+      : (schemaTargetDs ? getDatasetDisplayName(schemaTargetDs) : '');
 
   const activeFigImg = lens === 'argo'
     ? (showTsFigure && argoRes?.artifact_urls?.ts_figure_png ? argoRes.artifact_urls.ts_figure_png : argoRes?.artifact_urls?.figure_png)
@@ -107,7 +130,7 @@ export function AnalysisModule({ state, ctx }: { state: StudioState; ctx: any })
           runId={activeFigRunId}
           pinned={Boolean(activeFigRunId && state.pinnedRunIds.includes(activeFigRunId))}
           onPin={activeFigRunId ? () => void togglePinRun(activeFigRunId) : undefined}
-          onDiscuss={() => void askAgent(t('prompt.exploreFigure', { caption: lens, file: fileNameOnly(state.activePath) }, locale))}
+          onDiscuss={() => void askAgent(t('prompt.exploreFigure', { caption: lens, file: activeTargetLabel || 'dataset.nc' }, locale))}
         />
       )}
 
@@ -116,10 +139,19 @@ export function AnalysisModule({ state, ctx }: { state: StudioState; ctx: any })
         <div className="oc-card">
           <div className="oc-card-h">
             <span className="ocean-card-title"><FishIcon size={14} /> <span className="oc-heading-mark">{t('data.varInventoryTitle', undefined, locale)}</span></span>
-            {state.activePath && <span className="ocean-pill ocean-pill-accent ocean-mono">{fileNameOnly(state.activePath)}</span>}
+            {schemaMeta && <span className="ocean-pill ocean-pill-accent ocean-mono">{vars.length}</span>}
           </div>
           <div className="oc-card-b">
-            {!meta ? (
+            <DatasetPicker
+              label={t('ds.picker.schemaLabel', undefined, locale)}
+              scope="analysis_schema"
+              datasets={state.datasets}
+              selectedPath={schemaPath}
+              onSelect={p => void selectScopedDataset('schema', p)}
+              emptyActionLabel={t('ds.picker.loadBench', undefined, locale)}
+              onEmptyAction={() => void loadBench()}
+            />
+            {!schemaMeta ? (
               <div className="oc-empty">
                 <OceanHorizonMotif />
                 <h4>{t('data.emptyTitle', undefined, locale)}</h4>
@@ -132,9 +164,9 @@ export function AnalysisModule({ state, ctx }: { state: StudioState; ctx: any })
               <>
                 <MetricStrip
                   items={[
-                    { label: t('data.kpi.gridType', undefined, locale), value: formatGeometry(meta.grid_geometry, locale) },
-                    { label: t('data.kpi.verticalAxis', undefined, locale), value: formatVerticalKind(meta.vertical_coordinate?.kind, locale) },
-                    { label: t('data.kpi.calendar', undefined, locale), value: formatCalendar(meta.calendar, locale) },
+                    { label: t('data.kpi.gridType', undefined, locale), value: formatGeometry(schemaMeta.grid_geometry, locale) },
+                    { label: t('data.kpi.verticalAxis', undefined, locale), value: formatVerticalKind(schemaMeta.vertical_coordinate?.kind, locale) },
+                    { label: t('data.kpi.calendar', undefined, locale), value: formatCalendar(schemaMeta.calendar, locale) },
                     { label: t('data.kpi.variables', undefined, locale), value: vars.length },
                   ]}
                 />
@@ -153,18 +185,40 @@ export function AnalysisModule({ state, ctx }: { state: StudioState; ctx: any })
                         <span className={`ocean-pill ${v.missing_count > 0 ? 'ocean-pill-warn' : 'ocean-pill-ok'}`} style={{ height: 19, fontSize: 10 }}>{v.missing_pct}%</span>
                       </div>
                       <div className="ocean-row" style={{ gap: 4, paddingTop: 2 }}>
-                        <button type="button" className="ocean-btn ocean-btn-sm ocean-btn-primary" disabled={Boolean(state.busyAction)} onClick={() => void executeStudioAction('summary', { path: state.activePath, variable: v.name })}>
+                        <button type="button" className="ocean-btn ocean-btn-sm ocean-btn-primary" disabled={Boolean(state.busyAction)} onClick={() => void executeStudioAction('summary', { path: schemaPath, variable: v.name })}>
                           <BarChart3 size={11} /> {t('data.varCardStats', undefined, locale)}
                         </button>
-                        <button type="button" className="ocean-btn ocean-btn-sm" onClick={() => { patchStudio({ activeTab: 'visual', activeVariable: v.name }); void executeStudioAction('plot', { path: state.activePath, kind: 'map', variable: v.name }); }}>
-                          <LineChart size={11} /> {t('data.varCardPlot', undefined, locale)}
-                        </button>
+                        {!schemaTargetDs?.isDerived && (
+                          <button type="button" className="ocean-btn ocean-btn-sm" onClick={() => { void selectScopedDataset('visual', schemaPath); patchStudio({ activeTab: 'visual', activeVariable: v.name }); void executeStudioAction('plot', { path: schemaPath, kind: 'map', variable: v.name }); }}>
+                            <LineChart size={11} /> {t('data.varCardPlot', undefined, locale)}
+                          </button>
+                        )}
                       </div>
                     </div>
                   ))}
                 </div>
                 {summaryRes?.summary && (
                   <div className="oc-sub-divider">
+                    <div className="ocean-row" style={{ justifyContent: 'space-between', marginBottom: 6 }}>
+                      <span className="ocean-pill ocean-pill-sun ocean-mono">
+                        {t('v5.analysis.statsFor', undefined, locale)} {summaryRes.summary.variable}
+                      </span>
+                      <button
+                        type="button"
+                        className="ocean-btn ocean-btn-sm"
+                        onClick={() => void askAgent(t('prompt.dataSummary', {
+                          file: activeTargetLabel || 'dataset.nc',
+                          variable: summaryRes.summary.variable,
+                          mean: summaryRes.summary.area_weighted_mean ?? summaryRes.summary.mean,
+                          std: summaryRes.summary.area_weighted_std ?? summaryRes.summary.std,
+                          p05: summaryRes.summary.p05 ?? '—',
+                          p95: summaryRes.summary.p95 ?? '—',
+                          missing: summaryRes.summary.missing_cells ?? 0,
+                        }, locale))}
+                      >
+                        <MessageSquare size={11} /> {t('data.discussAgent', undefined, locale)}
+                      </button>
+                    </div>
                     <MetricStrip
                       items={[
                         { label: t('data.kpi.weightedMean', undefined, locale), value: summaryRes.summary.area_weighted_mean ?? summaryRes.summary.mean, unit: formatUnits(summaryRes.summary.units) },
@@ -189,6 +243,15 @@ export function AnalysisModule({ state, ctx }: { state: StudioState; ctx: any })
             {argoDatasets.length > 0 && <span className={`ocean-pill ${argoRawOnly ? 'ocean-pill-warn' : 'ocean-pill-ok'}`}>{argoRawOnly ? t('argo.realtimeOnly', undefined, locale) : t('argo.adjustedReady', undefined, locale)}</span>}
           </div>
           <div className="oc-card-b">
+            <DatasetPicker
+              label={t('ds.picker.argoLabel', undefined, locale)}
+              scope="analysis_argo"
+              datasets={state.datasets}
+              selectedPath={argoTargetDs?.path || ''}
+              onSelect={p => void selectScopedDataset('argo', p)}
+              emptyActionLabel={t('ds.picker.loadBench', undefined, locale)}
+              onEmptyAction={() => void loadBench()}
+            />
             {argoDatasets.length === 0 ? (
               <div className="oc-empty">
                 <OceanHorizonMotif />
@@ -202,11 +265,6 @@ export function AnalysisModule({ state, ctx }: { state: StudioState; ctx: any })
             ) : (
               <>
                 <div className="oc-chip-group">
-                  {argoDatasets.map(d => (
-                    <button key={d.path} type="button" className={`oc-chip ${argoTargetDs?.path === d.path ? 'is-on tone-mint' : ''}`} onClick={() => setArgoPath(d.path)}>
-                      <span className="ocean-mono">{d.name}</span>
-                    </button>
-                  ))}
                   {(['deboyer', 'shallow', 'canonical'] as const).map(sid => (
                     <button key={sid} type="button" className={`oc-chip ${argoScheme === sid ? 'is-on' : ''}`} onClick={() => applyArgoScheme(sid)}>
                       {t(sid === 'deboyer' ? 'argo.schemeDeBoyer' : sid === 'shallow' ? 'argo.schemeShallow' : 'argo.schemeThermocline', undefined, locale)}
@@ -250,7 +308,7 @@ export function AnalysisModule({ state, ctx }: { state: StudioState; ctx: any })
                         <button type="button" aria-pressed={!showTsFigure} onClick={() => setShowTsFigure(false)}>{t('argo.panel4', undefined, locale)}</button>
                         <button type="button" aria-pressed={showTsFigure} onClick={() => setShowTsFigure(true)}>{t('argo.tsDiagram', undefined, locale)}</button>
                       </div>
-                      <button type="button" className="ocean-btn ocean-btn-sm" onClick={() => void askAgent(t('prompt.argoInterpret', { file: fileNameOnly(argoTargetDs?.path), lat: argoRes.summary.lat, lon: argoRes.summary.lon, mld: argoRes.summary.mld_m, ild: argoRes.summary.ild_m, blt: argoRes.summary.blt_m, thermocline: argoRes.summary.thermocline_m, ohc: argoRes.summary.ohc_0_300m_gj_m2 ?? '—' }, locale))}>
+                      <button type="button" className="ocean-btn ocean-btn-sm" onClick={() => void askAgent(t('prompt.argoInterpret', { file: activeTargetLabel || 'argo.nc', lat: argoRes.summary.lat, lon: argoRes.summary.lon, mld: argoRes.summary.mld_m, ild: argoRes.summary.ild_m, blt: argoRes.summary.blt_m, thermocline: argoRes.summary.thermocline_m, ohc: argoRes.summary.ohc_0_300m_gj_m2 ?? '—' }, locale))}>
                         <MessageSquare size={12} /> {t('argo.interpretBtn', undefined, locale)}
                       </button>
                     </div>
@@ -276,23 +334,29 @@ export function AnalysisModule({ state, ctx }: { state: StudioState; ctx: any })
         <div className="oc-card">
           <div className="oc-card-h">
             <span className="ocean-card-title"><Flame size={14} /> <span className="oc-heading-mark">{t('ext.title', undefined, locale)}</span></span>
-            {extremesTargetDs && <span className="ocean-pill ocean-pill-sun ocean-mono">{extremesTargetDs.name}</span>}
+            {extremesDatasets.length > 0 && <span className="ocean-pill ocean-pill-sun">{extremesDatasets.length}</span>}
           </div>
           <div className="oc-card-b">
-            {state.datasets.length === 0 ? (
-              <div className="oc-empty"><OceanHorizonMotif /><h4>{t('ext.emptyTitle', undefined, locale)}</h4><p>{t('ext.emptyDesc', undefined, locale)}</p></div>
+            <DatasetPicker
+              label={t('ds.picker.extremesLabel', undefined, locale)}
+              scope="analysis_extremes"
+              datasets={state.datasets}
+              selectedPath={extremesTargetDs?.path || ''}
+              onSelect={p => void selectScopedDataset('extremes', p)}
+              emptyActionLabel={t('ds.picker.loadBench', undefined, locale)}
+              onEmptyAction={() => void loadBench()}
+            />
+            {extremesDatasets.length === 0 ? (
+              <div className="oc-empty">
+                <OceanHorizonMotif />
+                <h4>{t('ext.emptyTitle', undefined, locale)}</h4>
+                <p>{t('ext.emptyDesc', undefined, locale)}</p>
+                <div className="ocean-row" style={{ marginTop: 4 }}>
+                  <button type="button" className="ocean-btn ocean-btn-primary" onClick={() => void loadBench()}><Play size={12} /> {t('atlas.loadBenchmark', undefined, locale)}</button>
+                </div>
+              </div>
             ) : (
               <>
-                {extremesDatasets.length > 1 && (
-                  <div className="oc-chip-group">
-                    {extremesDatasets.map(d => (
-                      <button key={d.path} type="button" className={`oc-chip ${extremesTargetDs?.path === d.path ? 'is-on' : ''}`} onClick={() => setExtremesPath(d.path)}>
-                        <span className="ocean-mono">{d.name}</span>
-                        <span className="oc-chip-sub">{formatHeaderBadge(d.header, d.kind, locale)}</span>
-                      </button>
-                    ))}
-                  </div>
-                )}
                 <div className="oc-tile-grid">
                   {(
                     [

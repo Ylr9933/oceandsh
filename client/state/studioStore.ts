@@ -1,4 +1,9 @@
 import { oceanApi, patchSharedContext } from '../api/client';
+import {
+  getPreferredSlotForDataset,
+  pickDefaultDatasetForScope,
+  type ScopedSlot,
+} from '../utils/datasetCatalog';
 
 export type StudioTabId = 'data' | 'visual' | 'analysis' | 'forecast' | 'research' | 'observatory' | 'reports';
 
@@ -32,7 +37,12 @@ export interface DatasetHeaderVariable {
 
 export interface DatasetHeaderInfo {
   path?: string;
-  kind: 'argo' | 'hindcast' | 'grid_4d' | 'grid_3d' | 'grid_2d' | 'timeseries' | 'tabular' | 'unreadable' | string;
+  kind: 'argo' | 'hindcast' | 'grid_4d' | 'grid_3d' | 'grid_2d' | 'timeseries' | 'tabular' | 'derived_qc' | 'unreadable' | string;
+  role?: 'grid' | 'argo' | 'timeseries' | 'hindcast' | 'derived_qc' | 'derived_subset' | 'other' | string;
+  is_derived?: boolean;
+  flag_only?: boolean;
+  origin_hint?: 'local' | 'noaa' | 'argo' | 'benchmark' | 'derived_qc' | 'derived_subset' | string;
+  display_label?: string | null;
   summary_badge: string;
   dimensions?: Record<string, number>;
   variables: DatasetHeaderVariable[];
@@ -55,6 +65,14 @@ export interface WorkspaceDataset {
   bytes: number;
   modifiedAt: string;
   kind: string;
+  role?: string;
+  origin?: string;
+  isDerived?: boolean;
+  displayLabel?: string;
+  runAction?: string;
+  runCreatedAt?: string;
+  runVariable?: string;
+  sourceFile?: string;
   header?: DatasetHeaderInfo;
 }
 
@@ -90,6 +108,14 @@ export interface DiscoveredFloat {
   region?: string;
 }
 
+export interface ScopedPaths {
+  visual: string;
+  schema: string;
+  argo: string;
+  extremes: string;
+  forecast: string;
+}
+
 export interface StudioState {
   activeTab: StudioTabId;
   activeSubLab: 'schema' | 'argo' | 'extremes' | 'plots' | 'quality' | 'evaluate';
@@ -108,6 +134,8 @@ export interface StudioState {
   mapOverlayMeta: { variable?: string; units?: string; vmin?: number; vmax?: number; cmap?: string } | null;
   discoveredFloats: DiscoveredFloat[];
   activePath: string;
+  scopedPaths: ScopedPaths;
+  scopedInspectCache: Record<string, any>;
   activeVariable: string;
   activeTimeIndex: number;
   activeDepthIndex: number;
@@ -154,6 +182,14 @@ let state: StudioState = {
   mapOverlayMeta: null,
   discoveredFloats: [],
   activePath: '',
+  scopedPaths: {
+    visual: '',
+    schema: '',
+    argo: '',
+    extremes: '',
+    forecast: '',
+  },
+  scopedInspectCache: {},
   activeVariable: 'sst',
   activeTimeIndex: 0,
   activeDepthIndex: 0,
@@ -363,22 +399,74 @@ export async function refreshStatusAndCatalog() {
   }
 }
 
-export async function selectActiveDataset(path: string) {
+function ensureInspectLoaded(path: string, slot?: ScopedSlot) {
+  if (!path || state.scopedInspectCache[path]?.metadata) return;
+  void oceanApi('run', {
+    body: {
+      action: 'inspect',
+      path,
+      silent: true,
+      cwd: state.cwd || undefined,
+    },
+  }).then(meta => {
+    if (!meta?.metadata) return;
+    const nextCache = { ...state.scopedInspectCache, [path]: meta };
+    const nextPatch: Partial<StudioState> = { scopedInspectCache: nextCache };
+    if (state.activePath === path || (slot === 'schema' && state.scopedPaths.schema === path)) {
+      nextPatch.inspectMeta = meta;
+    }
+    const vars = meta.metadata.variables?.filter((v: any) => !String(v.name).toUpperCase().endsWith('_QC')) || [];
+    if (state.activePath === path && vars.length > 0 && !vars.some((v: any) => v.name === state.activeVariable)) {
+      nextPatch.activeVariable = vars[0].name;
+    }
+    patchStudio(nextPatch, { syncToHost: false });
+  }).catch(() => {
+    // Non-fatal if metadata inspection fails transiently
+  });
+}
+
+function reconcileScopedPaths(datasets: WorkspaceDataset[], current: ScopedPaths): ScopedPaths {
+  const validSet = new Set(datasets.map(d => d.path));
+  const pick = (cur: string, scope: Parameters<typeof pickDefaultDatasetForScope>[1]) => {
+    if (cur && validSet.has(cur)) {
+      const ds = datasets.find(d => d.path === cur);
+      if (ds && pickDefaultDatasetForScope([ds], scope)) return cur;
+    }
+    return pickDefaultDatasetForScope(datasets, scope);
+  };
+  return {
+    visual: pick(current.visual, 'visual_map'),
+    schema: pick(current.schema, 'analysis_schema'),
+    argo: pick(current.argo, 'analysis_argo'),
+    extremes: pick(current.extremes, 'analysis_extremes'),
+    forecast: pick(current.forecast, 'forecast_eval'),
+  };
+}
+
+export async function selectScopedDataset(slot: ScopedSlot, path: string) {
   if (!path) return null;
-  const switched = path !== state.activePath;
   const ds = state.datasets.find(d => d.path === path);
   const firstVar = ds?.header?.variables?.[0]?.name;
-  const patch: Partial<StudioState> = { activePath: path };
+  const nextScoped: ScopedPaths = { ...state.scopedPaths, [slot]: path };
+  const cached = state.scopedInspectCache[path] || null;
+  const patch: Partial<StudioState> = {
+    scopedPaths: nextScoped,
+    activePath: path,
+    ...(cached ? { inspectMeta: cached } : {}),
+  };
   if (firstVar) patch.activeVariable = firstVar;
-  if (switched) {
+  if (slot === 'schema' && state.lastResults.summary?._path && state.lastResults.summary._path !== path) {
     const nextResults = { ...state.lastResults };
-    if (nextResults.summary?._path && nextResults.summary._path !== path) delete nextResults.summary;
-    if (nextResults.quality?._path && nextResults.quality._path !== path) delete nextResults.quality;
-    if (nextResults.plot?._path && nextResults.plot._path !== path) delete nextResults.plot;
+    delete nextResults.summary;
+    patch.lastResults = nextResults;
+  }
+  if (slot === 'visual' && state.lastResults.plot?._path && state.lastResults.plot._path !== path) {
+    const nextResults = { ...state.lastResults };
+    delete nextResults.plot;
     patch.lastResults = nextResults;
   }
   patchStudio(patch);
-  if (state.inspectMeta?.summary?.path === path) return state.inspectMeta;
+  if (cached?.metadata) return cached;
   try {
     const meta = await oceanApi('run', {
       body: {
@@ -388,11 +476,15 @@ export async function selectActiveDataset(path: string) {
         cwd: state.cwd || undefined,
       },
     });
-    if (state.activePath === path && meta?.metadata) {
-      const vars = meta.metadata.variables?.filter((v: any) => !String(v.name).toUpperCase().endsWith('_QC')) || [];
-      const nextPatch: Partial<StudioState> = { inspectMeta: meta };
-      if (vars.length > 0 && !vars.some((v: any) => v.name === state.activeVariable)) {
-        nextPatch.activeVariable = vars[0].name;
+    if (meta?.metadata) {
+      const nextCache = { ...state.scopedInspectCache, [path]: meta };
+      const nextPatch: Partial<StudioState> = { scopedInspectCache: nextCache };
+      if (state.scopedPaths[slot] === path || state.activePath === path) {
+        nextPatch.inspectMeta = meta;
+        const vars = meta.metadata.variables?.filter((v: any) => !String(v.name).toUpperCase().endsWith('_QC')) || [];
+        if (vars.length > 0 && !vars.some((v: any) => v.name === state.activeVariable)) {
+          nextPatch.activeVariable = vars[0].name;
+        }
       }
       patchStudio(nextPatch, { syncToHost: false });
     }
@@ -402,24 +494,35 @@ export async function selectActiveDataset(path: string) {
   }
 }
 
+export async function selectActiveDataset(path: string) {
+  if (!path) return null;
+  const ds = state.datasets.find(d => d.path === path);
+  const slot = ds ? getPreferredSlotForDataset(ds) : 'schema';
+  return selectScopedDataset(slot, path);
+}
+
 export async function refreshWorkspace(cwd?: string) {
   const target = cwd ?? state.cwd;
   try {
     const data = await oceanApi('workspace', { body: { cwd: target || undefined } });
     const nextDatasets: WorkspaceDataset[] = data.datasets || [];
+    const nextScoped = reconcileScopedPaths(nextDatasets, state.scopedPaths);
     const nextPatch: Partial<StudioState> = {
       cwd: data.root || target,
       datasets: nextDatasets,
+      scopedPaths: nextScoped,
     };
     const chosenPath = state.activePath && nextDatasets.some(d => d.path === state.activePath)
       ? state.activePath
-      : (nextDatasets[0]?.path || '');
+      : (nextScoped.visual || nextScoped.schema || nextDatasets[0]?.path || '');
     if (chosenPath && chosenPath !== state.activePath) {
       nextPatch.activePath = chosenPath;
     }
     patchStudio(nextPatch, { syncToHost: false });
-    if (chosenPath && state.inspectMeta?.summary?.path !== chosenPath) {
-      void selectActiveDataset(chosenPath);
+    if (nextScoped.schema) ensureInspectLoaded(nextScoped.schema, 'schema');
+    if (nextScoped.visual && nextScoped.visual !== nextScoped.schema) ensureInspectLoaded(nextScoped.visual, 'visual');
+    if (chosenPath && chosenPath !== nextScoped.schema && chosenPath !== nextScoped.visual) {
+      ensureInspectLoaded(chosenPath);
     }
   } catch (err: any) {
     patchStudio({ error: err.message }, { syncToHost: false });
@@ -447,17 +550,51 @@ export async function executeStudioAction(action: string, params: Record<string,
       lastResults: { ...state.lastResults, [action]: taggedResult },
     };
 
-    if (action === 'sample' && result.summary?.primary_path) {
-      nextPatch.activePath = result.summary.primary_path;
+    if (action === 'sample' && result.summary?.files) {
+      const files = result.summary.files;
+      const nextScoped: ScopedPaths = {
+        visual: files.spatial_field || state.scopedPaths.visual,
+        schema: files.spatial_field || state.scopedPaths.schema,
+        argo: files.argo_profile || state.scopedPaths.argo,
+        extremes: files.extremes_series || state.scopedPaths.extremes,
+        forecast: files.forecast_hindcast || state.scopedPaths.forecast,
+      };
+      nextPatch.scopedPaths = nextScoped;
+      if (result.summary.primary_path) nextPatch.activePath = result.summary.primary_path;
+      patchStudio(nextPatch, { syncToHost: false });
       await refreshWorkspace(state.cwd);
+      return result;
     }
-    if ((action === 'download' || action === 'float' || action === 'subset') && result.artifacts?.dataset_nc) {
-      nextPatch.activePath = result.artifacts.dataset_nc;
+    if (action === 'download' && result.artifacts?.dataset_nc) {
+      const p = result.artifacts.dataset_nc;
+      nextPatch.activePath = p;
+      nextPatch.scopedPaths = { ...state.scopedPaths, visual: p, schema: p };
+      patchStudio(nextPatch, { syncToHost: false });
       await refreshWorkspace(state.cwd);
+      return result;
+    }
+    if (action === 'float' && result.artifacts?.dataset_nc) {
+      const p = result.artifacts.dataset_nc;
+      nextPatch.activePath = p;
+      nextPatch.scopedPaths = { ...state.scopedPaths, argo: p, schema: p };
+      patchStudio(nextPatch, { syncToHost: false });
+      await refreshWorkspace(state.cwd);
+      return result;
+    }
+    if (action === 'subset' && result.artifacts?.dataset_nc) {
+      const p = result.artifacts.dataset_nc;
+      nextPatch.activePath = p;
+      nextPatch.scopedPaths = { ...state.scopedPaths, schema: p };
+      patchStudio(nextPatch, { syncToHost: false });
+      await refreshWorkspace(state.cwd);
+      return result;
     }
     if (action === 'inspect') {
       nextPatch.inspectMeta = result;
-      if (result.summary?.path) nextPatch.activePath = result.summary.path;
+      if (result.summary?.path) {
+        nextPatch.activePath = result.summary.path;
+        nextPatch.scopedInspectCache = { ...state.scopedInspectCache, [result.summary.path]: result };
+      }
       const vars = result.metadata?.variables?.filter((v: any) => !String(v.name).toUpperCase().endsWith('_QC')) || [];
       if (vars.length > 0 && !vars.some((v: any) => v.name === state.activeVariable)) {
         nextPatch.activeVariable = vars[0].name;

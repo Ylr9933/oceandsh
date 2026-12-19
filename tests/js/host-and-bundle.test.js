@@ -243,7 +243,32 @@ test('contextStore, SSE events stream, save_script safety, and disk run hydratio
     const gridFile = wsRes.datasets.find(d => d.path === sampleRes.summary.primary_path);
     assert.ok(gridFile?.header, 'workspace route must enrich datasets with header metadata');
     assert.equal(gridFile.header.kind, 'grid_4d');
+    assert.equal(gridFile.origin, 'benchmark');
+    assert.equal(gridFile.role, 'grid');
+    assert.equal(gridFile.isDerived, false);
+    assert.ok(gridFile.relativePath.startsWith('data/ocean/benchmark/'), `Expected benchmark storage under data/ocean/benchmark/, got ${gridFile.relativePath}`);
     assert.ok(gridFile.header.variables.some(v => v.name === 'sst'));
+
+    // 2c. Verify QARTOD QC outputs are variable-scoped, marked derived_qc, and NEVER classified as hindcast
+    const qcRes = await handlers.run.handler(new Request('http://localhost/api/oceandsh/run', {
+      method: 'POST',
+      body: JSON.stringify({ action: 'quality', cwd: workDir, path: sampleRes.summary.primary_path, variable: 'sst', lower: -2.0, upper: 40.0 }),
+    }));
+    assert.ok(qcRes.artifacts.dataset_nc.includes('qc_sst_'), `Expected variable-scoped QC filename, got ${qcRes.artifacts.dataset_nc}`);
+    const wsAfterQc = await handlers.workspace.handler(new Request('http://localhost/api/oceandsh/workspace', {
+      method: 'POST',
+      body: JSON.stringify({ cwd: workDir }),
+    }));
+    const qcEntry = wsAfterQc.datasets.find(d => d.path === qcRes.artifacts.dataset_nc);
+    assert.ok(qcEntry, 'QC output must be discoverable in workspace');
+    assert.equal(qcEntry.origin, 'derived_qc');
+    assert.equal(qcEntry.role, 'derived_qc');
+    assert.equal(qcEntry.isDerived, true);
+    assert.notEqual(qcEntry.header?.kind, 'hindcast', 'QC flag output must never be classified as hindcast');
+    assert.ok(qcEntry.displayLabel.startsWith('qc(sst)'), `Expected qc(sst) display label, got ${qcEntry.displayLabel}`);
+    const hindcastEntry = wsAfterQc.datasets.find(d => d.path === sampleRes.summary.files.forecast_hindcast);
+    assert.equal(hindcastEntry?.role, 'hindcast');
+    assert.equal(hindcastEntry?.isDerived, false);
 
     // 3. Re-hydrate a brand new runsStore from disk & verify non-default plot filenames survive
     const curPlot = await handlers.run.handler(new Request('http://localhost/api/oceandsh/run', {
@@ -327,6 +352,13 @@ test('client TSX contains zero native <select> elements, zero <OceanSelect> drop
   assert.equal(bundle.includes('Use ocean-scientist:'), false, 'Canned Use ocean-scientist prompt forbidden');
   assert.equal(bundle.includes('with ocean_inspect'), false, 'Canned Inspect prompt forbidden');
   assert.ok(bundle.includes('\u6d77\u6d0b\u5de5\u4f5c\u53f0') && bundle.includes('Ocean Studio'), 'Bundle must ship both zh and en UI dictionaries');
+
+  // Verify feature-driven scoped selection invariants (no global ribbon, no unsafe hindcast fallback)
+  const studioShell = readFileSync(join(ROOT, 'client', 'studio', 'OceanStudio.tsx'), 'utf8');
+  assert.equal(studioShell.includes('oc-dataset-ribbon'), false, 'Global flat dataset ribbon must stay removed');
+  const forecastMod = readFileSync(join(ROOT, 'client', 'studio', 'modules', 'ForecastModule.tsx'), 'utf8');
+  assert.ok(forecastMod.includes('forecast_eval'), 'ForecastModule must strictly filter by forecast_eval scope');
+  assert.equal(forecastMod.includes('variables?.length || 0) >= 2'), false, 'Unsafe non-hindcast fallback forbidden');
 
   // Verify en.ts and zh.ts share 100% identical translation keys
   const enSrc = readFileSync(join(ROOT, 'client', 'i18n', 'en.ts'), 'utf8');
