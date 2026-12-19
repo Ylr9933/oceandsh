@@ -1,6 +1,6 @@
 # OceanDSH — Companion Ocean Studio for DeepSeek Harness
 
-OceanDSH turns **DeepSeek Harness (`dsh`)** into a rigorous oceanography workstation without ever interrupting or covering your conversation. Inspect CF-1.10 NetCDF files, download NOAA ERDDAP & Argo GDAC observations, run non-destructive IOOS QARTOD screening, compute TEOS-10 hydrography and Hobday Marine Heatwaves, evaluate multi-model hindcasts with Taylor Diagrams, bridge **OceanGraph** & **XiHe** forecasts, and compile SHA-256 verified dossiers.
+OceanDSH puts a scientific workbench beside your conversation in **DeepSeek Harness (DSH)**. Select a region and a dataset, ask the agent to analyze them, and inspect the resulting figures, numerical diagnostics, warnings and run records in Ocean Studio. The same scientific engine runs locally from the command line.
 
 ## Requirements
 
@@ -23,27 +23,37 @@ This single command:
 
 > If your organization manages DSH externally, run `npm run setup && npm run build`, then add the absolute checkout path in **DSH → Plugins → Add Plugin**. Set `OCEANDSH_PYTHON` to reuse an existing scientific Python executable.
 
-## First 3 Minutes in Ocean Studio
+## A first experiment
 
-1. Start `dsh web` and open any conversation.
-2. Click **Ocean Studio** in the conversation header (or the wave icon beside the chat input) — Ocean Studio docks cleanly in the **Right Sidebar** beside your live chat.
-3. Click **Load Reference Benchmark** on the **Observatory** tab. This generates a clearly labeled synthetic South China Sea suite (spatial SST/SSS/SSH/currents with deliberate QC anomalies, an Argo core profile, a 32-year daily SST/oxygen record, and a multi-model hindcast grid) and renders your first `cmocean` figure.
-4. Switch to **Data & QC** to audit CF-1.10 semantics, vertical coordinate classifications, and run **IOOS QARTOD** screening.
-5. Open **Analysis & Plots** to inspect **Argo TEOS-10** (`SA`, `CT`, `sigma0`, `MLD`, `ILD`, `BLT`, `OHC`, and `T-S` isopycnal diagram), **Hobday Marine Heatwaves / Hypoxia**, and **Forecast Skill + Polar Taylor Diagrams**.
-6. Pin key results and compile a verified Markdown + HTML dossier in **Reports**.
+Start `dsh web`, open a conversation and choose **Ocean Studio** in its header. The five views share a workspace.
 
-## Companion Architecture & Tools
+1. In **Data**, draw a region or choose a basin. Download NOAA OISST, fetch an Argo profile, or load the synthetic South China Sea benchmark to work offline.
+2. In **Plot**, select a compatible dataset, variable, time and depth. Render a map, vector field, section or series and export PNG or PDF.
+3. In **Analyze**, inspect the full metadata, check units and missing values, run QC, or create a geographic subset. Use the Argo and event panels for TEOS-10 profiles, marine heatwaves, cold spells, oxygen and SST anomalies.
+4. In **Forecast**, choose a grid for a daily persistence forecast or compare aligned observations and model variables in a hindcast file. The synthetic scores demonstrate the workflow only. Remote forecast requests go to the agent and require separate access to products or inference infrastructure.
+5. In **Research**, search local JSON evidence or use a configured OceanGraph installation. Pin runs to select evidence for a Markdown and HTML report. Without pins the report uses up to eight recent eligible runs. Expand **Included runs** to edit the selection without changing your pins.
 
-OceanDSH registers **18 native agent tools**, **3 domain skills** (`ocean-scientist`, `ocean-reproduction`, `oceangraph-bridge`), and inline rich tool cards (`tool.call.toolview`):
+## Working with the agent
 
-| Category | Tools | Capabilities |
-|---|---|---|
-| Discovery & Data | `ocean_health`, `ocean_catalog`, `ocean_sample`, `ocean_download`, `ocean_erddap_search`, `ocean_float` | Runtime audit, 8 ocean basin presets, NOAA OISST v2.1 & ERSST v5 ERDDAP slicing, live ERDDAP catalog search, Argo GDAC fetch |
-| Semantics & QC | `ocean_inspect`, `ocean_subset`, `ocean_summary`, `ocean_quality` | CF-1.10 diagnostics, sigma-coordinate warnings, lossless subsetting, `cos(lat)` statistics, non-destructive IOOS QARTOD screening |
-| Science & Graphics | `ocean_plot`, `ocean_argo`, `ocean_events`, `ocean_evaluate` | `cmocean` maps/quivers/sections/series, TEOS-10 Argo & T-S diagrams, Hobday MHW/MCS & hypoxia, multi-model skill & Taylor Diagrams |
-| Research & Audit | `ocean_code`, `ocean_reproduce`, `ocean_report`, `ocean_graph` | Python & MATLAB codegen + AST/anti-pattern linter, paper reproduction plans & replay, Markdown/HTML dossiers, OceanGraph & XiHe bridge |
+Try asking *“Use the active dataset to plot the surface temperature at the second time step. Show the units and tell me how many values are missing.”* The conversation receives the active dataset, variable, time and depth indices, view and study bounds. The selected bounds describe a study area. Use an explicit subset before computing regional statistics on a larger file.
 
-See [Architecture](docs/architecture.md), [Scientific Methods & Limits](docs/methods.md), and [OceanGraph Integration](docs/oceangraph.md).
+Open **Run history** to inspect tool progress, failures, inputs and outputs. **Follow Agent** opens incoming results automatically. Turn it off to continue editing and reopen a result from history later. The stream covers OceanDSH tools invoked by the agent and Studio. General chat and external shell commands are outside that stream.
+
+## Native tools
+
+OceanDSH registers 22 tools and six DSH skills.
+
+| Workflow | Tools |
+|---|---|
+| Runtime and view | `ocean_health`, `ocean_catalog`, `ocean_studio_focus` |
+| Data | `ocean_sample`, `ocean_download`, `ocean_erddap_search`, `ocean_float_search`, `ocean_float` |
+| Analysis | `ocean_inspect`, `ocean_subset`, `ocean_summary`, `ocean_quality`, `ocean_argo`, `ocean_events` |
+| Plot and forecast | `ocean_plot`, `ocean_forecast`, `ocean_evaluate` |
+| Research | `ocean_code`, `ocean_run_code`, `ocean_reproduce`, `ocean_report`, `ocean_graph` |
+
+**Use trusted code only.** `ocean_run_code` executes Python in the local environment with the user's permissions. Review generated scripts and keep credentials out of parameters and reports.
+
+See [Architecture](docs/architecture.md), [Scientific methods and limits](docs/methods.md) and [OceanGraph integration](docs/oceangraph.md).
 
 ## Unattended CLI Usage
 
@@ -63,4 +73,4 @@ npm test
 npm run test:py
 ```
 
-Set `OCEANDSH_LIVE=1` to include live public network tests against NOAA OISST ERDDAP and Argo GDAC float `6902746`.
+Set `OCEANDSH_LIVE=1` to include live public network tests against NOAA OISST (ERDDAP or NCEI) and Argo GDAC float `6902746`.
