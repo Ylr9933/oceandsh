@@ -191,7 +191,7 @@ export const TOOL_SPECS = {
     required: ['task'],
   },
   run_code: {
-    description: 'Execute Python ocean analysis code inside the scientific environment, capture stdout/stderr and PNG outputs, and return structured diagnostics for debugging.',
+    description: 'Execute Python ocean analysis code inside the scientific environment, capture stdout/stderr and PNG outputs, and return structured diagnostics. Use open_netcdf_dataset()/engine="h5netcdf" for NetCDF (Unicode-safe on Windows) and matplotlib+cmocean+oceandsh.plotting.coastlines.draw_land_mask (Cartopy is not bundled).',
     properties: {
       code: str,
       task: str,

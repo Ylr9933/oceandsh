@@ -360,6 +360,12 @@ test('client TSX contains zero native <select> elements, zero <OceanSelect> drop
   assert.ok(forecastMod.includes('forecast_eval'), 'ForecastModule must strictly filter by forecast_eval scope');
   assert.equal(forecastMod.includes('variables?.length || 0) >= 2'), false, 'Unsafe non-hindcast fallback forbidden');
 
+  // Verify agent guidance does not advertise unbundled Cartopy and documents Unicode-safe NetCDF loading
+  const guidanceSrc = readFileSync(join(ROOT, 'src', 'tools', 'guidance.js'), 'utf8');
+  assert.equal(guidanceSrc.includes('gsw/Cartopy'), false, 'Must not advertise unbundled Cartopy in skill description');
+  assert.ok(guidanceSrc.includes('h5netcdf'), 'Must document engine="h5netcdf" for Windows non-ASCII NetCDF paths');
+  assert.ok(guidanceSrc.includes('draw_land_mask'), 'Must document built-in draw_land_mask helper');
+
   // Verify en.ts and zh.ts share 100% identical translation keys
   const enSrc = readFileSync(join(ROOT, 'client', 'i18n', 'en.ts'), 'utf8');
   const zhSrc = readFileSync(join(ROOT, 'client', 'i18n', 'zh.ts'), 'utf8');

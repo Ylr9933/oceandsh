@@ -389,11 +389,26 @@ def _diagnose_execution_failure(stderr: str, timed_out: bool) -> dict[str, Any]:
     if "KeyError" in err_type:
         hints.append("Verify the variable or coordinate name against ds.data_vars and ds.coords (e.g., PRES_ADJUSTED vs PRES, lat vs latitude).")
     elif "FileNotFoundError" in err_type:
-        hints.append("Confirm the dataset path is relative to the active workspace directory or use an existing workspace file.")
+        has_non_ascii = any(ord(ch) > 127 for ch in stderr)
+        mentions_nc = bool(re.search(r"\.(nc|nc4|cdf)\b|netcdf4|open_dataset", stderr, re.IGNORECASE))
+        if mentions_nc or has_non_ascii:
+            hints.append(
+                "On Windows, the netCDF4 C library can raise FileNotFoundError for non-ASCII paths even when the file exists. "
+                "Open the file directly with oceandsh.core.validation.open_netcdf_dataset(path) or xr.open_dataset(path, engine='h5netcdf') "
+                "instead of copying it into the workspace."
+            )
+        else:
+            hints.append("Confirm the dataset path is relative to the active workspace directory or use an existing workspace file.")
     elif "SyntaxError" in err_type or "IndentationError" in err_type:
         hints.append("Check parentheses, quotes, and indentation near the flagged line.")
     elif "ModuleNotFoundError" in err_type:
-        hints.append("Only packages in the OceanDSH scientific environment (numpy, scipy, xarray, netCDF4, gsw, cmocean, pandas, matplotlib) are guaranteed.")
+        if "cartopy" in stderr.lower():
+            hints.append(
+                "Cartopy is not bundled in OceanDSH. Use matplotlib with cmocean and "
+                "oceandsh.plotting.coastlines.draw_land_mask(ax, lon_min, lon_max, lat_min, lat_max) for offline Natural Earth 50m coastlines."
+            )
+        else:
+            hints.append("Only packages in the OceanDSH scientific environment (numpy, scipy, xarray, netCDF4, h5netcdf, gsw, cmocean, pandas, matplotlib) are guaranteed.")
     elif "ValueError" in err_type or "IndexError" in err_type:
         hints.append("Check array dimensions or empty NaN/QC masks after filtering (ensure valid levels or finite grid points remain).")
     else:
@@ -422,6 +437,7 @@ def run_and_debug_code(params: dict[str, Any], cwd: str | Path | None = None) ->
     audit = audit_python_code(code_text)
     env = os.environ.copy()
     env["MPLBACKEND"] = "Agg"
+    env.setdefault("PYTHONUTF8", "1")
     env.setdefault("PYTHONIOENCODING", "utf-8")
 
     t0 = time.perf_counter()
@@ -437,6 +453,8 @@ def run_and_debug_code(params: dict[str, Any], cwd: str | Path | None = None) ->
             env=env,
             capture_output=True,
             text=True,
+            encoding="utf-8",
+            errors="replace",
             timeout=timeout_s,
             check=False,
         )

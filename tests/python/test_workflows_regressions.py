@@ -10,6 +10,7 @@ import xarray as xr
 from oceandsh.data import acquire
 from oceandsh.engine import dispatch_action
 from oceandsh.science.extremes import _extract_contiguous_runs, _hobday_climatology
+from oceandsh.workflows.codegen import _diagnose_execution_failure, run_and_debug_code
 
 
 def field(tmp_path):
@@ -106,3 +107,30 @@ def test_downloads_do_not_overwrite_other_regions_or_valid_files(monkeypatch, tm
         acquire.download_erddap(args, cwd=tmp_path)
     assert first.read_bytes() == path.read_bytes()
     assert not list(first.parent.glob(".partial-*"))
+
+
+def test_run_code_diagnostics_for_cartopy_and_unicode_netcdf(tmp_path):
+    cart_diag = _diagnose_execution_failure("ModuleNotFoundError: No module named 'cartopy'", timed_out=False)
+    assert any("draw_land_mask" in h for h in cart_diag["fix_hints"])
+
+    uni_err = "FileNotFoundError: [Errno 2] No such file or directory: 'E:\\\\ws\\\\\\u6d77\\u6d0b\\\\data.nc'"
+    uni_diag = _diagnose_execution_failure(uni_err, timed_out=False)
+    assert any("h5netcdf" in h and "open_netcdf_dataset" in h for h in uni_diag["fix_hints"])
+
+    _, src = field(tmp_path)
+    uni_dir = tmp_path / "ocean_\u6d77\u6d0b"
+    uni_dir.mkdir()
+    uni_nc = uni_dir / "field_\u6d4b\u8bd5.nc"
+    uni_nc.write_bytes(src.read_bytes())
+    res = run_and_debug_code(
+        {
+            "code": (
+                "from oceandsh.core.validation import open_netcdf_dataset\n"
+                f"ds = open_netcdf_dataset(r'{uni_nc}')\n"
+                "print('vars=' + ','.join(ds.data_vars))\n"
+            )
+        },
+        cwd=tmp_path,
+    )
+    assert res["summary"]["passed"] is True
+    assert "vars=sst" in res["execution"]["stdout"]
