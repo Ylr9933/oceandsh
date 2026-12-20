@@ -6,7 +6,7 @@ import { FigureStage } from '../../components/FigureStage';
 import { OceanHorizonMotif, OceanWaveIcon } from '../../components/Icons';
 import { PlotHistoryStrip } from '../../components/ModuleHistory';
 import { t, useLocale } from '../../i18n';
-import { executeStudioAction, type OceanRunEntry, openRun, patchStudio, selectScopedDataset, showToast, StudioState, togglePinRun } from '../../state/studioStore';
+import { executeStudioAction, ensureInspectLoaded, type OceanRunEntry, openRun, patchStudio, selectScopedDataset, showToast, StudioState, togglePinRun } from '../../state/studioStore';
 import { type DatasetScope, filterDatasetsForScope, getDatasetDisplayName, isFlagVariableName } from '../../utils/datasetCatalog';
 import { formatUnits } from '../../utils/formatters';
 
@@ -44,8 +44,10 @@ export function VisualModule({ state, ctx }: { state: StudioState; ctx: any }) {
     if (state.scopedPaths.visual && !state.datasets.some(d => d.path === state.scopedPaths.visual)) return;
     if (targetPath && targetPath !== state.scopedPaths.visual) {
       void selectScopedDataset('visual', targetPath);
+    } else if (targetPath && !targetMeta) {
+      void ensureInspectLoaded(targetPath);
     }
-  }, [targetPath, state.scopedPaths.visual, state.datasets]);
+  }, [targetPath, state.scopedPaths.visual, state.datasets, targetMeta]);
 
   const sb = targetMeta?.spatial_bounds;
   const time = targetMeta?.time_coverage?.time_name;
@@ -359,18 +361,19 @@ export function VisualModule({ state, ctx }: { state: StudioState; ctx: any }) {
                 ))}
               </div>}
               {targetMeta && !selected && <span className="ocean-warning-box">{t('live.noData')}</span>}
+              {!targetMeta && plotKind === 'section' && <span className="ocean-muted" style={{ fontSize: 11.5 }}>{t('topbar.analyzing', undefined, locale)}</span>}
               <div className="ocean-row">
                 <button
                   type="button"
                   className="ocean-btn ocean-btn-primary"
-                  disabled={!selected || !targetMeta || (plotKind === 'currents' && uVar === vVar) || Boolean(state.busyAction)}
+                  disabled={!selected || (plotKind === 'section' && (!targetMeta || !sb)) || (plotKind === 'currents' && uVar === vVar) || Boolean(state.busyAction)}
                   onClick={() => void executeStudioAction('plot', {
                     path: targetPath,
                     kind: plotKind,
                     variable: plotKind === 'currents' ? uVar : plotVar || vars[0]?.name || 'sst',
                     time_index: timeIndex,
                     depth_index: depthIndex,
-                    ...(plotKind === 'section' ? { axis: alongLon ? sb.lon_name : sb.lat_name, slice_index: sectionIndex } : {}),
+                    ...(plotKind === 'section' && sb ? { axis: alongLon ? sb.lon_name : sb.lat_name, slice_index: sectionIndex } : {}),
                     ...(plotKind === 'currents' ? { u_var: uVar, v_var: vVar, bg_var: background } : {}),
                     ...(plotKind !== 'timeseries' && cmapName !== 'auto' ? { cmap: cmapName } : {}),
                   })}

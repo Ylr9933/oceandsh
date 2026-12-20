@@ -489,7 +489,7 @@ export async function refreshStatusAndCatalog() {
 }
 
 const inspecting = new Map<string, Promise<any>>();
-function ensureInspectLoaded(path: string) {
+export function ensureInspectLoaded(path: string) {
   if (!path || state.scopedInspectCache[path]?.metadata) return state.scopedInspectCache[path];
   const epoch = generation;
   const key = epoch + ':' + path;
