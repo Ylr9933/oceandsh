@@ -892,6 +892,31 @@ export const EN_MESSAGES = {
   'v5.data.slotSeries': 'Extremes',
   'v5.data.slotForecast': 'Eval',
   'v5.analysis.statsFor': 'Stats for',
+
+  // In-module plotting & analysis record galleries
+  'hist.plotTitle': 'Saved Figures ({n})',
+  'hist.analysisTitle': 'Analysis Records ({n})',
+  'hist.filterAll': 'All ({n})',
+  'hist.filterFile': 'This File ({n})',
+  'hist.filterLens': 'This View ({n})',
+  'hist.filterPinned': 'Pinned ({n})',
+  'hist.emptyFilter': 'No saved records match this filter yet.',
+  'hist.emptyPlotKind': 'No {kind} figure saved for {file} yet. Click Render below, or pick any saved figure in the gallery.',
+  'hist.comparePlots': 'Compare Latest 2',
+  'hist.comparePlotsTitle': 'Ask the Agent to compare the two latest visible figures',
+  'hist.askAgent': 'Ask Agent',
+  'hist.synthesizeBtn': 'Synthesize with Agent',
+  'hist.act.summary': 'Stats',
+  'hist.act.quality': 'QC',
+  'hist.act.argo': 'Argo',
+  'hist.act.events': 'Events',
+  'hist.act.inspect': 'Schema',
+  'hist.act.subset': 'Subset',
+  'hist.prompt.comparePlots': 'Compare these two saved Ocean Studio figures and explain their physical relationship and differences:\n1) {a}\n2) {b}',
+  'hist.prompt.analyzeRun': 'Interpret this saved OceanDSH {action} run ({runId}) on {file} (variable: {variable}, key metric: {metric}) and suggest the next diagnostic step.',
+  'hist.prompt.synthesize': 'Synthesize these recent OceanDSH analysis records into concise oceanographic findings, caveats, and recommended follow-up runs:\n{items}',
+  'hist.qcDiscuss': 'Ask Agent to Diagnose QC',
+  'hist.eventsDiscuss': 'Ask Agent to Explain Drivers',
 } as const;
 
 export type MessageKey = keyof typeof EN_MESSAGES;

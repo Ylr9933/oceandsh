@@ -8,11 +8,12 @@ interface FigureStageProps {
   caption?: string;
   runId?: string;
   pinned?: boolean;
+  emptyText?: string;
   onPin?: () => void;
   onDiscuss?: () => void;
 }
 
-export function FigureStage({ imageUrl, pdfUrl, caption, runId, pinned, onPin, onDiscuss }: FigureStageProps) {
+export function FigureStage({ imageUrl, pdfUrl, caption, runId, pinned, emptyText, onPin, onDiscuss }: FigureStageProps) {
   const locale = useLocale();
   const [zoom, setZoom] = useState(1);
 
@@ -20,8 +21,8 @@ export function FigureStage({ imageUrl, pdfUrl, caption, runId, pinned, onPin, o
 
   if (!imageUrl) {
     return (
-      <div className="ocean-card" style={{ alignItems: 'center', textAlign: 'center', padding: '22px 16px' }}>
-        <div className="ocean-muted">{t('figure.empty', undefined, locale)}</div>
+      <div className="ocean-card" style={{ alignItems: 'center', textAlign: 'center', padding: '20px 16px' }}>
+        <div className="ocean-muted">{emptyText || t('figure.empty', undefined, locale)}</div>
       </div>
     );
   }

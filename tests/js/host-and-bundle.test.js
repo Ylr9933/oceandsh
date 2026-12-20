@@ -366,6 +366,13 @@ test('client TSX contains zero native <select> elements, zero <OceanSelect> drop
   assert.ok(guidanceSrc.includes('h5netcdf'), 'Must document engine="h5netcdf" for Windows non-ASCII NetCDF paths');
   assert.ok(guidanceSrc.includes('draw_land_mask'), 'Must document built-in draw_land_mask helper');
 
+  // Verify in-module history galleries and strict plot-kind figure matching
+  const visualMod = readFileSync(join(ROOT, 'client', 'studio', 'modules', 'VisualModule.tsx'), 'utf8');
+  assert.ok(visualMod.includes('<PlotHistoryStrip'), 'VisualModule must expose saved plot filmstrip gallery');
+  assert.ok(visualMod.includes("lastPlot.summary?.kind || 'map') === plotKind"), 'VisualModule must match displayed figure by plot kind');
+  const analysisMod = readFileSync(join(ROOT, 'client', 'studio', 'modules', 'AnalysisModule.tsx'), 'utf8');
+  assert.ok(analysisMod.includes('<AnalysisHistoryCard'), 'AnalysisModule must expose saved analysis records card');
+
   // Verify en.ts and zh.ts share 100% identical translation keys
   const enSrc = readFileSync(join(ROOT, 'client', 'i18n', 'en.ts'), 'utf8');
   const zhSrc = readFileSync(join(ROOT, 'client', 'i18n', 'zh.ts'), 'utf8');

@@ -4,8 +4,9 @@ import { sendToAgent } from '../../api/client';
 import { DatasetPicker } from '../../components/DatasetPicker';
 import { FigureStage } from '../../components/FigureStage';
 import { OceanHorizonMotif, OceanWaveIcon } from '../../components/Icons';
+import { PlotHistoryStrip } from '../../components/ModuleHistory';
 import { t, useLocale } from '../../i18n';
-import { executeStudioAction, patchStudio, selectScopedDataset, showToast, StudioState, togglePinRun } from '../../state/studioStore';
+import { executeStudioAction, type OceanRunEntry, openRun, patchStudio, selectScopedDataset, showToast, StudioState, togglePinRun } from '../../state/studioStore';
 import { type DatasetScope, filterDatasetsForScope, getDatasetDisplayName, isFlagVariableName } from '../../utils/datasetCatalog';
 import { formatUnits } from '../../utils/formatters';
 
@@ -73,11 +74,73 @@ export function VisualModule({ state, ctx }: { state: StudioState; ctx: any }) {
   const sectionIndex = Math.min(sliceIndex ?? Math.floor(sectionCount / 2), sectionCount - 1);
   const sectionCoord = coords[alongLon ? 'lat' : 'lon']?.[sectionIndex];
   const components = vars.filter((v: any) => /^(u|v|uo|vo|[uv]_vel|[uv]gos)$/i.test(v.name) || /eastward|northward/.test(v.standard_name));
-  const plotRes = state.lastResults.plot?._path === targetPath ? state.lastResults.plot : null;
-  const currentImg = plotRes?.artifact_urls?.figure_png;
+  const plotRuns = useMemo(
+    () => state.runs
+      .filter(r => r.action === 'plot' && r.status !== 'error' && Boolean(r.artifactUrls?.figure_png))
+      .sort((a, b) => b.createdAt.localeCompare(a.createdAt)),
+    [state.runs],
+  );
+  const kindCounts = useMemo(() => {
+    const counts: Record<'map' | 'currents' | 'section' | 'timeseries', number> = { map: 0, currents: 0, section: 0, timeseries: 0 };
+    for (const r of plotRuns) {
+      const k = r.summary?.kind;
+      if (k === 'currents') counts.currents += 1;
+      else if (k === 'section') counts.section += 1;
+      else if (k === 'timeseries') counts.timeseries += 1;
+      else counts.map += 1;
+    }
+    return counts;
+  }, [plotRuns]);
+
+  const lastPlot = state.lastResults.plot;
+  const lastPlotMatches = Boolean(
+    lastPlot
+    && lastPlot._path === targetPath
+    && (lastPlot.summary?.kind || 'map') === plotKind
+    && lastPlot.artifact_urls?.figure_png,
+  );
+  const matchingKindRun = useMemo(
+    () => plotRuns.find(r => (r.inputPath || r.primaryDatasetPath) === targetPath && (r.summary?.kind || 'map') === plotKind) || null,
+    [plotRuns, targetPath, plotKind],
+  );
+  const plotRes = lastPlotMatches
+    ? lastPlot
+    : (matchingKindRun ? { ...matchingKindRun, artifact_urls: matchingKindRun.artifactUrls, _path: targetPath, manifest: { run_id: matchingKindRun.runId, params: matchingKindRun.params } } : null);
+  const currentImg = plotRes?.artifact_urls?.figure_png || '';
   const currentPdf = plotRes?.artifact_urls?.figure_pdf;
   const currentRunId = plotRes?.manifest?.run_id;
-  const currentCaption = plotRes ? t(('fmt.plotKind.' + plotRes.summary.kind) as any, undefined, locale) + ' · ' + (plotRes.summary.bg_var || plotRes.summary.variable) : '';
+  const displayedKind = plotRes?.summary?.kind || plotKind;
+  const displayedVar = plotRes?.summary?.bg_var || plotRes?.summary?.variable || plotVar;
+  const currentCaption = plotRes ? t(('fmt.plotKind.' + displayedKind) as any, undefined, locale) + ' · ' + displayedVar : '';
+
+  function describePlotRun(run: OceanRunEntry): string {
+    const k = run.summary?.kind || 'map';
+    const v = k === 'currents' ? `${run.summary?.bg_var || 'speed'} + uv` : (run.summary?.variable || run.params?.variable || '');
+    const f = (run.inputPath || run.primaryDatasetPath || '').split(/[\\/]/).pop() || 'dataset.nc';
+    return `${t(('fmt.plotKind.' + k) as any, undefined, locale)} (${v}) on ${f} [run ${run.runId}]`;
+  }
+
+  async function askAboutPlotRun(run: OceanRunEntry) {
+    const k = run.summary?.kind || 'map';
+    const v = k === 'currents' ? `${run.summary?.bg_var || 'speed'} + uv` : (run.summary?.variable || run.params?.variable || 'sst');
+    const prompt = t('v5.visual.promptRefine', {
+      kind: t(`fmt.plotKind.${k}` as any, undefined, locale),
+      variable: v,
+      file: run.inputPath || run.primaryDatasetPath || t('live.unknown'),
+      caption: describePlotRun(run),
+    }, locale);
+    const res = await sendToAgent(ctx, state.sessionId, prompt, { autoSend: true });
+    showToast(res.sent ? t('toast.askedAgent', undefined, locale) : res.ok ? t('toast.stagedPrompt', undefined, locale) : (res.error || t('toast.noSession', undefined, locale)));
+  }
+
+  async function compareTwoPlots(pair: [OceanRunEntry, OceanRunEntry]) {
+    const prompt = t('hist.prompt.comparePlots', {
+      a: describePlotRun(pair[0]),
+      b: describePlotRun(pair[1]),
+    }, locale);
+    const res = await sendToAgent(ctx, state.sessionId, prompt, { autoSend: true });
+    showToast(res.sent ? t('toast.askedAgent', undefined, locale) : res.ok ? t('toast.stagedPrompt', undefined, locale) : (res.error || t('toast.noSession', undefined, locale)));
+  }
 
   useEffect(() => {
     if (state.activeTab !== 'visual' || !vars.length) return;
@@ -106,10 +169,10 @@ export function VisualModule({ state, ctx }: { state: StudioState; ctx: any }) {
 
   async function refineInChat() {
     const prompt = t('v5.visual.promptRefine', {
-      kind: t(`fmt.plotKind.${plotKind}`, undefined, locale),
-      variable: plotVar || 'sst',
+      kind: t(`fmt.plotKind.${displayedKind}` as any, undefined, locale),
+      variable: displayedVar || 'sst',
       file: targetPath || t('live.unknown'),
-      caption: currentCaption || plotKind,
+      caption: currentCaption || displayedKind,
     }, locale);
     const res = await sendToAgent(ctx, state.sessionId, prompt, { autoSend: true });
     showToast(res.sent ? t('toast.askedAgent', undefined, locale) : res.ok ? t('toast.stagedPrompt', undefined, locale) : (res.error || t('toast.noSession', undefined, locale)));
@@ -138,8 +201,19 @@ export function VisualModule({ state, ctx }: { state: StudioState; ctx: any }) {
         caption={currentCaption}
         runId={currentRunId}
         pinned={Boolean(currentRunId && state.pinnedRunIds.includes(currentRunId))}
+        emptyText={targetDs ? t('hist.emptyPlotKind', { kind: t(`fmt.plotKind.${plotKind}`, undefined, locale), file: getDatasetDisplayName(targetDs) }, locale) : undefined}
         onPin={currentRunId ? () => void togglePinRun(currentRunId) : undefined}
         onDiscuss={() => void refineInChat()}
+      />
+
+      <PlotHistoryStrip
+        runs={state.runs}
+        pinnedRunIds={state.pinnedRunIds}
+        activePath={targetPath}
+        activeRunId={currentRunId}
+        onSelectRun={run => openRun(run)}
+        onAskAgent={run => void askAboutPlotRun(run)}
+        onCompareRecent={pair => void compareTwoPlots(pair)}
       />
 
       <div className="oc-card">
@@ -165,7 +239,10 @@ export function VisualModule({ state, ctx }: { state: StudioState; ctx: any }) {
                 className={`oc-mode-tile ${tone} ${plotKind === kindId ? 'is-on' : ''}`}
                 aria-pressed={plotKind === kindId} onClick={() => patchStudio({ plotKind: kindId })}
               >
-                <div className="oc-mode-tile-top"><span>{title}</span></div>
+                <div className="oc-mode-tile-top">
+                  <span>{title}</span>
+                  <span className={`oc-tile-count ${kindCounts[kindId] > 0 ? 'has-items' : ''}`}>{kindCounts[kindId]}</span>
+                </div>
                 <span className="oc-mode-tile-sub">{desc}</span>
               </button>
             ))}

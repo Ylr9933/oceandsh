@@ -5,8 +5,9 @@ import { DatasetPicker } from '../../components/DatasetPicker';
 import { FigureStage } from '../../components/FigureStage';
 import { BuoyIcon, FishIcon, OceanHorizonMotif } from '../../components/Icons';
 import { MetricStrip } from '../../components/MetricStrip';
+import { AnalysisHistoryCard, summarizeAnalysisRun } from '../../components/ModuleHistory';
 import { t, useLocale } from '../../i18n';
-import { executeStudioAction, patchStudio, selectScopedDataset, showToast, StudioState, togglePinRun } from '../../state/studioStore';
+import { executeStudioAction, type OceanRunEntry, patchStudio, selectScopedDataset, showToast, StudioState, togglePinRun } from '../../state/studioStore';
 import { filterDatasetsForScope, getDatasetDisplayName, isFlagVariableName } from '../../utils/datasetCatalog';
 import { formatCalendar, formatGeometry, formatUnits, formatVerticalKind } from '../../utils/formatters';
 
@@ -121,6 +122,28 @@ export function AnalysisModule({ state, ctx }: { state: StudioState; ctx: any })
     await executeStudioAction('sample');
   }
 
+  function askAboutAnalysisRun(run: OceanRunEntry) {
+    const f = (run.inputPath || run.primaryDatasetPath || '').split(/[\\/]/).pop() || 'dataset.nc';
+    const prompt = t('hist.prompt.analyzeRun', {
+      action: run.action,
+      runId: run.runId,
+      file: f,
+      variable: run.summary?.variable || run.params?.variable || '—',
+      metric: summarizeAnalysisRun(run) || '—',
+    }, locale);
+    void askAgent(prompt);
+  }
+
+  function synthesizeAnalysisRuns(records: OceanRunEntry[]) {
+    const items = records.map((r, i) => {
+      const f = (r.inputPath || r.primaryDatasetPath || '').split(/[\\/]/).pop() || 'dataset.nc';
+      const v = r.summary?.variable || r.params?.variable || '—';
+      const m = summarizeAnalysisRun(r) || 'completed';
+      return `${i + 1}) [${r.action}] ${f} · ${v} · ${m} (run ${r.runId})`;
+    }).join('\n');
+    void askAgent(t('hist.prompt.synthesize', { items }, locale));
+  }
+
   const activeTargetLabel = lens === 'argo'
     ? (argoTargetDs ? getDatasetDisplayName(argoTargetDs) : '')
     : lens === 'extremes'
@@ -200,7 +223,23 @@ export function AnalysisModule({ state, ctx }: { state: StudioState; ctx: any })
                 </div>
                 {schemaMeta.vertical_coordinate?.warning && <div className="ocean-warning-box">{schemaMeta.vertical_coordinate.warning}</div>}
                 {qcRes && <>
-                  <strong>QARTOD · {qcRes.summary.variable} · {qcRes.summary.pass_pct}% PASS</strong>
+                  <div className="ocean-row" style={{ justifyContent: 'space-between' }}>
+                    <strong>QARTOD · {qcRes.summary.variable} · {qcRes.summary.pass_pct}% PASS</strong>
+                    <button
+                      type="button"
+                      className="ocean-btn ocean-btn-sm"
+                      onClick={() => void askAgent(t('prompt.qcDiagnose', {
+                        file: activeTargetLabel || 'dataset.nc',
+                        variable: qcRes.summary.variable,
+                        fail: qcRes.summary.fail_count ?? 0,
+                        suspect: qcRes.summary.suspect_count ?? 0,
+                        missing: qcRes.summary.missing_count ?? 0,
+                        checks: Object.entries(qcRes.summary.checks || {}).map(([k, n]) => `${k}=${n}`).join(', '),
+                      }, locale))}
+                    >
+                      <MessageSquare size={11} /> {t('hist.qcDiscuss', undefined, locale)}
+                    </button>
+                  </div>
                   <div className="ocean-row">
                     {Object.entries(qcRes.summary.checks).map(([k,n]) => <span key={k} className="ocean-pill">{k} {String(n)}</span>)}
                     {qcRes.artifact_urls?.dataset_nc && <a className="ocean-btn ocean-btn-sm" href={qcRes.artifact_urls.dataset_nc} download>NetCDF</a>}
@@ -437,6 +476,21 @@ export function AnalysisModule({ state, ctx }: { state: StudioState; ctx: any })
                   >
                     {t('v5.analysis.ctaExtremes', undefined, locale)}
                   </button>
+                  {eventsRes?.summary && (
+                    <button
+                      type="button"
+                      className="ocean-btn ocean-btn-sm"
+                      onClick={() => void askAgent(t('prompt.extDrivers', {
+                        file: activeTargetLabel || 'series.nc',
+                        mode: String(eventsRes.summary.mode || eventMode).toUpperCase(),
+                        years: eventsRes.summary.baseline_years ?? '—',
+                        count: eventsRes.summary.event_count ?? ((eventsRes.summary.warm_event_count ?? 0) + (eventsRes.summary.cold_event_count ?? 0)),
+                        peak: eventsRes.summary.max_intensity_c ?? eventsRes.summary.max_warm_anomaly_c ?? 0,
+                      }, locale))}
+                    >
+                      <MessageSquare size={11} /> {t('hist.eventsDiscuss', undefined, locale)}
+                    </button>
+                  )}
                 </div>
                 {eventsRes?.summary && (
                   <MetricStrip
@@ -465,6 +519,15 @@ export function AnalysisModule({ state, ctx }: { state: StudioState; ctx: any })
           </div>
         </div>
       )}
+
+      {/* Saved Analysis Records & Agent Handoff */}
+      <AnalysisHistoryCard
+        runs={state.runs}
+        pinnedRunIds={state.pinnedRunIds}
+        lens={lens}
+        onAskAgent={askAboutAnalysisRun}
+        onSynthesize={synthesizeAnalysisRuns}
+      />
 
       {/* Offloaded Specialist Skills Pointer */}
       <div className="ocean-row" style={{ justifyContent: 'space-between', padding: '0 4px' }}>
