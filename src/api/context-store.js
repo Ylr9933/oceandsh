@@ -17,6 +17,13 @@ export function createContextStore(initialCwd = '') {
     followAgent: true,
     activeSubLab: 'schema',
     activePath: '',
+    scopedPaths: {
+      visual: '',
+      schema: '',
+      argo: '',
+      extremes: '',
+      forecast: '',
+    },
     activeVariable: 'sst',
     activeTimeIndex: 0,
     activeDepthIndex: 0,
@@ -60,12 +67,17 @@ export function createContextStore(initialCwd = '') {
       }
     }
     if (Object.keys(clean).length === 0) return get();
+    if (Object.hasOwn(clean, 'scopedPaths') && clean.scopedPaths && typeof clean.scopedPaths === 'object') {
+      const merged = { ...context.scopedPaths };
+      for (const slot of ['visual', 'schema', 'argo', 'extremes', 'forecast']) {
+        if (typeof clean.scopedPaths[slot] === 'string') merged[slot] = clean.scopedPaths[slot];
+      }
+      clean.scopedPaths = merged;
+    }
     if (Object.hasOwn(clean, 'activePath') && clean.activePath !== context.activePath) {
       clean.inspectMeta ??= null;
       clean.activeTimeIndex ??= 0;
       clean.activeDepthIndex ??= 0;
-      clean.mapOverlayUrl ??= '';
-      clean.mapOverlayBounds ??= null;
     }
     if (Object.hasOwn(clean, 'bbox') && (!Array.isArray(clean.bbox) || clean.bbox.length !== 4 ||
       !clean.bbox.every(Number.isFinite) || clean.bbox[0] >= clean.bbox[2] ||
@@ -101,6 +113,25 @@ export function createContextStore(initialCwd = '') {
       }
     } else if (args?.path && typeof args.path === 'string' && !patch.activePath) {
       patch.activePath = args.path;
+    }
+
+    if (action === 'sample' && result.summary?.files) {
+      const f = result.summary.files;
+      patch.scopedPaths = {
+        ...context.scopedPaths,
+        ...(f.spatial_field ? { visual: f.spatial_field, schema: f.spatial_field } : {}),
+        ...(f.argo_profile ? { argo: f.argo_profile } : {}),
+        ...(f.extremes_series ? { extremes: f.extremes_series } : {}),
+        ...(f.forecast_hindcast ? { forecast: f.forecast_hindcast } : {}),
+      };
+    } else if (patch.activePath) {
+      const slotByAct = {
+        plot: 'visual', forecast: 'visual', download: 'visual',
+        inspect: 'schema', summary: 'schema', quality: 'schema', subset: 'schema',
+        argo: 'argo', float: 'argo', events: 'extremes', evaluate: 'forecast',
+      };
+      const slot = slotByAct[action];
+      if (slot) patch.scopedPaths = { ...context.scopedPaths, [slot]: patch.activePath };
     }
 
     if (source === 'agent') {
@@ -176,6 +207,11 @@ export function createContextStore(initialCwd = '') {
     lines.push(`- Studio view: ${context.activeTab} / ${context.activeTab === 'visual' ? context.plotKind : context.activeSubLab}`);
     if (context.cwd) lines.push(`- Canonical Workspace Root: ${context.cwd}`);
     if (context.activePath) lines.push(`- Active Dataset in Studio: ${context.activePath}`);
+    const slotEntries = Object.entries(context.scopedPaths || {}).filter(([, p]) => Boolean(p));
+    if (slotEntries.length > 0) {
+      const slotSummary = slotEntries.map(([slot, p]) => `${slot}=${p}`).join(' | ');
+      lines.push(`- Ready Workbench Datasets by Module: ${slotSummary}`);
+    }
     if (context.activeVariable) {
       lines.push(`- Active Plot Focus: variable=${context.activeVariable}, time_index=${context.activeTimeIndex}, depth_index=${context.activeDepthIndex}`);
     }

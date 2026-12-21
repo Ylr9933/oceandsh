@@ -65,6 +65,13 @@ test('DSH tool callbacks, Python, session prompts, SSE, artifacts and restored p
     assert.equal(run.params.depth_index, 1);
     assert.equal(run.source, 'agent');
     assert.match(prompt('A'), /variable=temp, time_index=1, depth_index=1/);
+    assert.match(prompt('A'), /Ready Workbench Datasets by Module:/);
+    assert.match(prompt('A'), /argo=.*argo/i);
+    assert.match(prompt('A'), /forecast=.*hindcast/i);
+    const savedOverlay = (await api('context')).mapOverlayUrl;
+    assert.ok(savedOverlay, 'plot run should record mapOverlayUrl');
+    await api('context', { activePath: sample.summary.files.argo_profile });
+    assert.equal((await api('context')).mapOverlayUrl, savedOverlay, 'switching activePath must preserve mapOverlayUrl');
     const png = await fetch(run.artifactUrls.figure_png);
     assert.equal(png.status, 200);
     assert.ok((await png.arrayBuffer()).byteLength > 500);
@@ -104,13 +111,22 @@ test('Studio follows new plot runs, respects pause and ignores late events after
   studio.connectStudio('A');
   await new Promise(resolve => setImmediate(resolve));
   const run = { action: 'plot', source: 'agent', createdAt: '2026-01-01', runId: 'r1', cwd: '', primaryDatasetPath: 'o.nc',
-    params: { time_index: 4, depth_index: 2 }, summary: { variable: 'temp', kind: 'map' } };
+    params: { time_index: 4, depth_index: 2 }, summary: { variable: 'temp', kind: 'map',
+      spatial_bounds: { west: 110, south: 10, east: 120, north: 20 } },
+    artifactUrls: { overlay_png: '/api/oceandsh/artifact?runId=r1&file=overlay.png' } };
   stream.run({ run, runs: [run] });
   const state = studio.getStudioState();
   assert.equal(state.activeTab, 'visual');
   assert.equal(state.scopedPaths.visual, 'o.nc');
   assert.equal(state.activeTimeIndex, 4);
   assert.equal(state.activeDepthIndex, 2);
+  assert.equal(state.mapOverlayByPath['o.nc']?.url, run.artifactUrls.overlay_png);
+  assert.equal(state.dataMapPath, 'o.nc');
+  studio.selectScopedDataset('schema', 'other.nc');
+  assert.equal(studio.getStudioState().mapOverlayUrl, run.artifactUrls.overlay_png, 'switching scoped dataset must preserve map overlay');
+  studio.patchStudio({ mapOverlayUrl: '', mapOverlayBounds: null, activePath: 'other.nc' });
+  studio.openRun(run, false);
+  assert.equal(studio.getStudioState().mapOverlayUrl, run.artifactUrls.overlay_png, 'openRun must restore cached map overlay');
   studio.patchStudio({ followAgent: false, activeTab: 'research' });
   const next = { ...run, runId: 'r2' };
   stream.run({ run: next, runs: [next, run] });

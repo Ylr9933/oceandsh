@@ -128,6 +128,12 @@ export interface ScopedPaths {
   forecast: string;
 }
 
+export interface MapOverlayEntry {
+  url: string;
+  bounds: [number, number, number, number];
+  meta: { variable?: string; units?: string; vmin?: number; vmax?: number; cmap?: string } | null;
+}
+
 export interface StudioState {
   activeTab: StudioTabId;
   activeSubLab: 'schema' | 'argo' | 'extremes' | 'plots' | 'quality' | 'evaluate';
@@ -144,6 +150,8 @@ export interface StudioState {
   mapOverlayUrl: string;
   mapOverlayBounds: [number, number, number, number] | null;
   mapOverlayMeta: { variable?: string; units?: string; vmin?: number; vmax?: number; cmap?: string } | null;
+  mapOverlayByPath: Record<string, MapOverlayEntry>;
+  dataMapPath: string;
   discoveredFloats: DiscoveredFloat[];
   activePath: string;
   scopedPaths: ScopedPaths;
@@ -197,6 +205,8 @@ const initialState: StudioState = {
   mapOverlayUrl: '',
   mapOverlayBounds: null,
   mapOverlayMeta: null,
+  mapOverlayByPath: {},
+  dataMapPath: '',
   discoveredFloats: [],
   activePath: '',
   scopedPaths: {
@@ -257,6 +267,7 @@ const SYNC_KEYS: (keyof StudioState)[] = [
   'nasaSstEnabled',
   'nasaSstDate',
   'activePath',
+  'scopedPaths',
   'activeVariable',
   'activeTimeIndex',
   'activeDepthIndex',
@@ -348,8 +359,14 @@ export function openRun(run: OceanRunEntry, fromAgent = false) {
     patch.inspectMeta = state.scopedInspectCache[path] || null;
     if (slot === 'schema' || slot === 'extremes' || slot === 'argo') patch.activeSubLab = slot;
     if (path !== state.activePath) {
-      patch.mapOverlayUrl = '';
       patch.activeTimeIndex = patch.activeDepthIndex = 0;
+      const savedOv = state.mapOverlayByPath[path];
+      if (savedOv) {
+        patch.mapOverlayUrl = savedOv.url;
+        patch.mapOverlayBounds = savedOv.bounds;
+        patch.mapOverlayMeta = savedOv.meta;
+        patch.dataMapPath = path;
+      }
     }
     if (run.summary.variable || run.params?.variable) patch.activeVariable = run.summary.variable || run.params?.variable;
     if (slot === 'visual') {
@@ -360,9 +377,18 @@ export function openRun(run: OceanRunEntry, fromAgent = false) {
   }
   const sb = run.summary.spatial_bounds;
   if (run.artifactUrls?.overlay_png && sb) {
-    patch.mapOverlayUrl = run.artifactUrls.overlay_png;
-    patch.mapOverlayBounds = [sb.west, sb.south, sb.east, sb.north];
-    patch.mapOverlayMeta = run.summary.overlay_meta;
+    const ovEntry: MapOverlayEntry = {
+      url: run.artifactUrls.overlay_png,
+      bounds: [sb.west, sb.south, sb.east, sb.north],
+      meta: run.summary.overlay_meta || null,
+    };
+    patch.mapOverlayUrl = ovEntry.url;
+    patch.mapOverlayBounds = ovEntry.bounds;
+    patch.mapOverlayMeta = ovEntry.meta;
+    if (path) {
+      patch.dataMapPath = path;
+      patch.mapOverlayByPath = { ...state.mapOverlayByPath, [path]: ovEntry };
+    }
   }
   patchStudio(patch, { syncToHost: !fromAgent });
   if (path && slot) void ensureInspectLoaded(path);
@@ -397,7 +423,15 @@ function applyContext(snap: any, initial = false) {
   if (initial || focus) {
     const patch: Partial<StudioState> = {};
     for (const key of SYNC_KEYS) {
-      if (key !== 'cwd' && key !== 'sessionId' && snap[key] != null) Object.assign(patch, { [key]: snap[key] });
+      if (key === 'scopedPaths' && snap.scopedPaths && typeof snap.scopedPaths === 'object') {
+        const merged = { ...state.scopedPaths };
+        for (const sl of ['visual', 'schema', 'argo', 'extremes', 'forecast'] as ScopedSlot[]) {
+          if (typeof snap.scopedPaths[sl] === 'string' && snap.scopedPaths[sl]) merged[sl] = snap.scopedPaths[sl];
+        }
+        patch.scopedPaths = merged;
+      } else if (key !== 'cwd' && key !== 'sessionId' && snap[key] != null) {
+        Object.assign(patch, { [key]: snap[key] });
+      }
     }
     if (patch.activePath) {
       const slot = patch.activeTab === 'visual' ? 'visual' : patch.activeTab === 'forecast' ? 'forecast'
@@ -412,11 +446,26 @@ function applyContext(snap: any, initial = false) {
     }
   }
   if (initial || (snap.updatedBy === 'agent' && state.followAgent)) {
-    patchStudio({
+    const ovPatch: Partial<StudioState> = {
       discoveredFloats: snap.discoveredFloats || [],
-      mapOverlayUrl: snap.mapOverlayUrl || '', mapOverlayMeta: snap.mapOverlayMeta,
-      mapOverlayBounds: snap.mapOverlayBounds,
-    }, { syncToHost: false });
+    };
+    if (snap.mapOverlayUrl && snap.mapOverlayBounds) {
+      ovPatch.mapOverlayUrl = snap.mapOverlayUrl;
+      ovPatch.mapOverlayMeta = snap.mapOverlayMeta;
+      ovPatch.mapOverlayBounds = snap.mapOverlayBounds;
+      if (snap.activePath) {
+        ovPatch.dataMapPath = snap.activePath;
+        ovPatch.mapOverlayByPath = {
+          ...state.mapOverlayByPath,
+          [snap.activePath]: {
+            url: snap.mapOverlayUrl,
+            bounds: snap.mapOverlayBounds,
+            meta: snap.mapOverlayMeta || null,
+          },
+        };
+      }
+    }
+    patchStudio(ovPatch, { syncToHost: false });
   }
 }
 
@@ -544,8 +593,14 @@ export async function selectScopedDataset(slot: ScopedSlot, path: string) {
   };
   if (path !== state.activePath) {
     patch.activeTimeIndex = patch.activeDepthIndex = 0;
-    patch.mapOverlayUrl = '';
     if (firstVar) patch.activeVariable = firstVar;
+  }
+  const savedOv = state.mapOverlayByPath[path];
+  if (savedOv) {
+    patch.mapOverlayUrl = savedOv.url;
+    patch.mapOverlayBounds = savedOv.bounds;
+    patch.mapOverlayMeta = savedOv.meta;
+    patch.dataMapPath = path;
   }
   patchStudio(patch);
   return ensureInspectLoaded(path);
@@ -649,7 +704,6 @@ export async function executeStudioAction(action: string, params: Record<string,
       nextPatch.activeTimeIndex = nextPatch.activeDepthIndex = 0;
       nextPatch.activeVariable = result.summary.variable;
       nextPatch.plotKind = 'map';
-      nextPatch.mapOverlayUrl = '';
       patchStudio(nextPatch, { syncToHost: false });
       await refreshWorkspace(state.cwd);
       return result;
@@ -696,9 +750,19 @@ export async function executeStudioAction(action: string, params: Record<string,
       nextPatch.featuredCaption = result.run?.humanTitle || action.toUpperCase();
     }
     if (result.artifact_urls?.overlay_png && sb) {
-      nextPatch.mapOverlayUrl = result.artifact_urls.overlay_png;
-      nextPatch.mapOverlayBounds = [sb.west, sb.south, sb.east, sb.north];
-      nextPatch.mapOverlayMeta = result.summary?.overlay_meta || null;
+      const ovPath = params.path || result.summary?.path || result.summary?.primary_path || state.activePath;
+      const ovEntry: MapOverlayEntry = {
+        url: result.artifact_urls.overlay_png,
+        bounds: [sb.west, sb.south, sb.east, sb.north],
+        meta: result.summary?.overlay_meta || null,
+      };
+      nextPatch.mapOverlayUrl = ovEntry.url;
+      nextPatch.mapOverlayBounds = ovEntry.bounds;
+      nextPatch.mapOverlayMeta = ovEntry.meta;
+      if (ovPath) {
+        nextPatch.dataMapPath = ovPath;
+        nextPatch.mapOverlayByPath = { ...state.mapOverlayByPath, [ovPath]: ovEntry };
+      }
     }
 
     patchStudio(nextPatch, { syncToHost: false });
