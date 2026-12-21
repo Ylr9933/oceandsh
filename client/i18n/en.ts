@@ -917,6 +917,24 @@ export const EN_MESSAGES = {
   'hist.prompt.synthesize': 'Synthesize these recent OceanDSH analysis records into concise oceanographic findings, caveats, and recommended follow-up runs:\n{items}',
   'hist.qcDiscuss': 'Ask Agent to Diagnose QC',
   'hist.eventsDiscuss': 'Ask Agent to Explain Drivers',
+
+  // HCI dirty-state feedback, ROI bridge, side-by-side compare & data lineage
+  'hci.dirtyPlot': 'Parameters changed — preview shows the previous render.',
+  'hci.dirtyArgo': 'Profile or MLD settings changed — metrics below are from the previous run.',
+  'hci.dirtyExtremes': 'Mode, variable, or threshold changed — results below are from the previous run.',
+  'hci.reRenderNow': 'Re-render Now',
+  'hci.recomputeNow': 'Recompute Now',
+  'hci.roiScopeHint': 'File spans [{fileBounds}], wider than your study ROI [{roi}].',
+  'hci.subsetToRoi': 'Subset to ROI',
+  'hci.toastSubsetSwitched': 'Subsetted dataset to active ROI and switched view.',
+  'hci.compareToggle': 'Side-by-Side',
+  'hci.compareExit': 'Exit Compare',
+  'hci.compareHint': 'Click any 2 thumbnails below to compare them side by side.',
+  'hci.compareSwap': 'Swap A/B',
+  'hci.compareAskAgent': 'Ask Agent to Compare A vs B',
+  'hci.lineageTitle': 'Data Lineage & Provenance ({n})',
+  'hci.lineageEmpty': 'Run QC, subset, plots, or diagnostics to build a traceable provenance chain.',
+  'hci.lineageOutputs': '{n} derived runs',
 } as const;
 
 export type MessageKey = keyof typeof EN_MESSAGES;

@@ -4,10 +4,10 @@ import { sendToAgent } from '../../api/client';
 import { DatasetPicker } from '../../components/DatasetPicker';
 import { FigureStage } from '../../components/FigureStage';
 import { OceanHorizonMotif, OceanWaveIcon } from '../../components/Icons';
-import { PlotHistoryStrip } from '../../components/ModuleHistory';
+import { FigureCompareStage, PlotHistoryStrip } from '../../components/ModuleHistory';
 import { t, useLocale } from '../../i18n';
 import { executeStudioAction, ensureInspectLoaded, type OceanRunEntry, openRun, patchStudio, selectScopedDataset, showToast, StudioState, togglePinRun } from '../../state/studioStore';
-import { type DatasetScope, filterDatasetsForScope, getDatasetDisplayName, isFlagVariableName } from '../../utils/datasetCatalog';
+import { type DatasetScope, doesRoiNarrowDataset, filterDatasetsForScope, formatBoundsShort, getDatasetDisplayName, isFlagVariableName } from '../../utils/datasetCatalog';
 import { formatUnits } from '../../utils/formatters';
 
 function getVisualScope(kind: 'map' | 'currents' | 'section' | 'timeseries'): DatasetScope {
@@ -27,6 +27,8 @@ export function VisualModule({ state, ctx }: { state: StudioState; ctx: any }) {
   const [alongLon, setAlongLon] = useState(true);
   const [sliceIndex, setSliceIndex] = useState<number>();
   const [cmapName, setCmapName] = useState('auto');
+  const [compareMode, setCompareMode] = useState(false);
+  const [compareIds, setCompareIds] = useState<string[]>([]);
 
   const scope = getVisualScope(plotKind);
   const { all: compatibleDatasets } = useMemo(
@@ -115,6 +117,68 @@ export function VisualModule({ state, ctx }: { state: StudioState; ctx: any }) {
   const displayedVar = plotRes?.summary?.bg_var || plotRes?.summary?.variable || plotVar;
   const currentCaption = plotRes ? t(('fmt.plotKind.' + displayedKind) as any, undefined, locale) + ' · ' + displayedVar : '';
 
+  const renderedParams = plotRes?.manifest?.params || {};
+  const plotParamsDirty = Boolean(plotRes && selected && !compareMode && (
+    plotKind === 'currents'
+      ? (uVar !== (renderedParams.u_var || uVar) || vVar !== (renderedParams.v_var || vVar) || background !== (renderedParams.bg_var || ''))
+      : ((plotVar || vars[0]?.name) !== (plotRes.summary?.variable || renderedParams.variable || plotVar))
+  )) || Boolean(plotRes && !compareMode && (
+    (hasTime && timeIndex !== (renderedParams.time_index ?? 0))
+    || (hasDepth && depthIndex !== (renderedParams.depth_index ?? 0))
+    || (plotKind === 'section' && sb && ((alongLon ? sb.lon_name : sb.lat_name) !== (renderedParams.axis || sb.lon_name) || (renderedParams.slice_index != null && sectionIndex !== renderedParams.slice_index)))
+    || (plotKind !== 'timeseries' && cmapName !== (renderedParams.cmap || 'auto'))
+  ));
+
+  const roiNarrowsFile = Boolean(targetMeta?.grid_geometry === 'rectilinear_1d' && doesRoiNarrowDataset(state.bbox, sb));
+
+  const compareRunA = compareIds[0] ? plotRuns.find(r => r.runId === compareIds[0]) || null : null;
+  const compareRunB = compareIds[1] ? plotRuns.find(r => r.runId === compareIds[1]) || null : null;
+
+  function toggleCompareMode() {
+    if (compareMode) {
+      setCompareMode(false);
+      return;
+    }
+    const seed = plotRuns.slice(0, 2).map(r => r.runId);
+    setCompareIds(seed);
+    setCompareMode(true);
+  }
+
+  function toggleComparePick(runId: string) {
+    setCompareIds(prev => {
+      if (prev.includes(runId)) return prev.filter(id => id !== runId);
+      if (prev.length < 2) return [...prev, runId];
+      return [prev[0], runId];
+    });
+  }
+
+  async function runRender() {
+    if (!targetPath || !selected) return;
+    if (plotKind === 'section' && (!targetMeta || !sb)) return;
+    if (plotKind === 'currents' && uVar === vVar) return;
+    setCompareMode(false);
+    await executeStudioAction('plot', {
+      path: targetPath,
+      kind: plotKind,
+      variable: plotKind === 'currents' ? uVar : plotVar || vars[0]?.name || 'sst',
+      time_index: timeIndex,
+      depth_index: depthIndex,
+      ...(plotKind === 'section' && sb ? { axis: alongLon ? sb.lon_name : sb.lat_name, slice_index: sectionIndex } : {}),
+      ...(plotKind === 'currents' ? { u_var: uVar, v_var: vVar, bg_var: background } : {}),
+      ...(plotKind !== 'timeseries' && cmapName !== 'auto' ? { cmap: cmapName } : {}),
+    });
+  }
+
+  async function subsetVisualToRoi() {
+    if (!targetPath) return;
+    const sub = await executeStudioAction('subset', { path: targetPath, bbox: state.bbox });
+    const subPath = sub?.artifacts?.dataset_nc || sub?.summary?.output_path;
+    if (subPath) {
+      await selectScopedDataset('visual', subPath);
+      showToast(t('hci.toastSubsetSwitched', undefined, locale));
+    }
+  }
+
   function describePlotRun(run: OceanRunEntry): string {
     const k = run.summary?.kind || 'map';
     const v = k === 'currents' ? `${run.summary?.bg_var || 'speed'} + uv` : (run.summary?.variable || run.params?.variable || '');
@@ -197,22 +261,54 @@ export function VisualModule({ state, ctx }: { state: StudioState; ctx: any }) {
 
   return (
     <div style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>
-      <FigureStage
-        imageUrl={currentImg}
-        pdfUrl={currentPdf}
-        caption={currentCaption}
-        runId={currentRunId}
-        pinned={Boolean(currentRunId && state.pinnedRunIds.includes(currentRunId))}
-        emptyText={targetDs ? t('hist.emptyPlotKind', { kind: t(`fmt.plotKind.${plotKind}`, undefined, locale), file: getDatasetDisplayName(targetDs) }, locale) : undefined}
-        onPin={currentRunId ? () => void togglePinRun(currentRunId) : undefined}
-        onDiscuss={() => void refineInChat()}
-      />
+      {compareMode && compareRunA && compareRunB ? (
+        <FigureCompareStage
+          runA={compareRunA}
+          runB={compareRunB}
+          onSwap={() => setCompareIds([compareRunB.runId, compareRunA.runId])}
+          onClose={() => setCompareMode(false)}
+          onAskAgent={() => void compareTwoPlots([compareRunA, compareRunB])}
+          onOpenRun={run => {
+            setCompareMode(false);
+            openRun(run);
+          }}
+        />
+      ) : (
+        <FigureStage
+          imageUrl={currentImg}
+          pdfUrl={currentPdf}
+          caption={currentCaption}
+          runId={currentRunId}
+          pinned={Boolean(currentRunId && state.pinnedRunIds.includes(currentRunId))}
+          emptyText={targetDs ? t('hist.emptyPlotKind', { kind: t(`fmt.plotKind.${plotKind}`, undefined, locale), file: getDatasetDisplayName(targetDs) }, locale) : undefined}
+          onPin={currentRunId ? () => void togglePinRun(currentRunId) : undefined}
+          onDiscuss={() => void refineInChat()}
+        />
+      )}
+
+      {plotParamsDirty && (
+        <div className="oc-dirty-bar" role="status">
+          <span>{t('hci.dirtyPlot', undefined, locale)}</span>
+          <button
+            type="button"
+            className="ocean-btn ocean-btn-sm ocean-btn-primary"
+            disabled={Boolean(state.busyAction)}
+            onClick={() => void runRender()}
+          >
+            {t('hci.reRenderNow', undefined, locale)}
+          </button>
+        </div>
+      )}
 
       <PlotHistoryStrip
         runs={state.runs}
         pinnedRunIds={state.pinnedRunIds}
         activePath={targetPath}
         activeRunId={currentRunId}
+        compareMode={compareMode}
+        compareIds={compareIds}
+        onToggleCompareMode={toggleCompareMode}
+        onToggleComparePick={toggleComparePick}
         onSelectRun={run => openRun(run)}
         onAskAgent={run => void askAboutPlotRun(run)}
         onCompareRecent={pair => void compareTwoPlots(pair)}
@@ -259,6 +355,20 @@ export function VisualModule({ state, ctx }: { state: StudioState; ctx: any }) {
             emptyActionLabel={t('ds.picker.loadBench', undefined, locale)}
             onEmptyAction={() => void loadBenchmark()}
           />
+
+          {roiNarrowsFile && (
+            <div className="oc-roi-banner">
+              <span>{t('hci.roiScopeHint', { fileBounds: formatBoundsShort(sb), roi: state.bbox.join(', ') }, locale)}</span>
+              <button
+                type="button"
+                className="ocean-btn ocean-btn-sm"
+                disabled={Boolean(state.busyAction)}
+                onClick={() => void subsetVisualToRoi()}
+              >
+                {t('hci.subsetToRoi', undefined, locale)}
+              </button>
+            </div>
+          )}
 
           {!targetDs ? (
             <div className="oc-empty">
@@ -367,16 +477,7 @@ export function VisualModule({ state, ctx }: { state: StudioState; ctx: any }) {
                   type="button"
                   className="ocean-btn ocean-btn-primary"
                   disabled={!selected || (plotKind === 'section' && (!targetMeta || !sb)) || (plotKind === 'currents' && uVar === vVar) || Boolean(state.busyAction)}
-                  onClick={() => void executeStudioAction('plot', {
-                    path: targetPath,
-                    kind: plotKind,
-                    variable: plotKind === 'currents' ? uVar : plotVar || vars[0]?.name || 'sst',
-                    time_index: timeIndex,
-                    depth_index: depthIndex,
-                    ...(plotKind === 'section' && sb ? { axis: alongLon ? sb.lon_name : sb.lat_name, slice_index: sectionIndex } : {}),
-                    ...(plotKind === 'currents' ? { u_var: uVar, v_var: vVar, bg_var: background } : {}),
-                    ...(plotKind !== 'timeseries' && cmapName !== 'auto' ? { cmap: cmapName } : {}),
-                  })}
+                  onClick={() => void runRender()}
                 >
                   {t('v5.visual.ctaPlot', undefined, locale)}
                 </button>

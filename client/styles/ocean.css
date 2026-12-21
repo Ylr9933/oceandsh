@@ -2480,3 +2480,248 @@ body[data-ds-dark-theme] .oc-tile-count.has-items {
   gap: 4px;
   flex-shrink: 0;
 }
+
+/* ---- P0/P1/P2 HCI: Dirty Bar, ROI Bridge, Param Tags, Compare & Lineage ---- */
+.oc-dirty-bar,
+.oc-roi-banner {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 8px;
+  padding: 7px 11px;
+  border-radius: 12px;
+  border: 1.4px solid var(--oc-border);
+  font-size: 11.5px;
+  font-weight: 600;
+  color: var(--oc-ink);
+}
+
+.oc-dirty-bar {
+  background: var(--oc-amber-soft);
+}
+
+.oc-roi-banner {
+  background: var(--oc-sky);
+  border-style: dashed;
+}
+
+.oc-param-mini {
+  display: inline-flex;
+  align-items: center;
+  padding: 0 4px;
+  height: 15px;
+  border-radius: 999px;
+  font-size: 9px;
+  font-weight: 700;
+  font-family: var(--oc-mono);
+  background: var(--oc-surface);
+  border: 1px solid var(--oc-border-soft);
+  color: var(--oc-ink-2);
+}
+
+.oc-plot-thumb-tags {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 3px;
+  margin-top: 2px;
+}
+
+.oc-compare-badge {
+  position: absolute;
+  top: 4px;
+  left: 4px;
+  min-width: 19px;
+  height: 19px;
+  padding: 0 5px;
+  border-radius: 999px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  font-size: 10px;
+  font-weight: 800;
+  border: 1.4px solid #0b334f;
+  background: var(--oc-sun);
+  color: #0b334f;
+  box-shadow: 1px 1px 0 #0b334f;
+}
+
+.oc-compare-badge.is-b {
+  background: var(--oc-mint);
+  color: var(--oc-teal);
+}
+
+.oc-compare-stage {
+  background: var(--oc-surface);
+  border: 1.8px solid var(--oc-border);
+  border-radius: 16px;
+  box-shadow: var(--oc-pop);
+  overflow: hidden;
+  display: flex;
+  flex-direction: column;
+}
+
+.oc-compare-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 6px;
+  padding: 8px 12px;
+  border-bottom: 1.4px solid var(--oc-border-soft);
+  background: var(--oc-surface-alt);
+}
+
+.oc-compare-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 8px;
+  padding: 10px;
+  background: var(--oc-surface);
+}
+
+@container (max-width: 480px) {
+  .oc-compare-grid {
+    grid-template-columns: 1fr;
+  }
+}
+
+.oc-compare-pane {
+  display: flex;
+  flex-direction: column;
+  border: 1.4px solid var(--oc-border-soft);
+  border-radius: 12px;
+  overflow: hidden;
+  background: var(--oc-surface-alt);
+}
+
+.oc-compare-imgwrap {
+  position: relative;
+  background: #ffffff;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  min-height: 150px;
+  max-height: 260px;
+  padding: 4px;
+}
+
+.oc-compare-imgwrap img {
+  max-width: 100%;
+  max-height: 252px;
+  object-fit: contain;
+  display: block;
+}
+
+.oc-compare-foot {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  padding: 6px 8px;
+  border-top: 1px solid var(--oc-border-soft);
+  font-size: 11px;
+}
+
+.oc-lineage-head {
+  width: 100%;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 10px 13px;
+  border: none;
+  background: transparent;
+  color: var(--oc-ink);
+  cursor: pointer;
+  text-align: left;
+  font: inherit;
+}
+
+.oc-lineage-head:hover {
+  background: var(--oc-hover);
+}
+
+.oc-lineage-meta {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  font-size: 11px;
+  font-weight: 600;
+  color: var(--oc-ink-2);
+}
+
+.oc-lineage-list {
+  display: flex;
+  flex-direction: column;
+  gap: 7px;
+}
+
+.oc-lineage-row {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+  padding: 8px 10px;
+  border-radius: 12px;
+  border: 1.3px solid var(--oc-border-soft);
+  background: var(--oc-surface-alt);
+}
+
+.oc-lineage-root {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 11.5px;
+  font-weight: 700;
+  color: var(--oc-ink);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.oc-lineage-nodes {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 4px;
+  padding-left: 4px;
+}
+
+.oc-lineage-step {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+}
+
+.oc-lineage-arrow {
+  font-size: 10px;
+  color: var(--oc-ink-3);
+}
+
+.oc-lineage-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  height: 21px;
+  padding: 0 7px;
+  border-radius: 999px;
+  border: 1.2px solid var(--oc-border-soft);
+  background: var(--oc-surface);
+  color: var(--oc-ink);
+  font-size: 10px;
+  font-weight: 600;
+  cursor: pointer;
+  transition: border-color 0.12s ease, background 0.12s ease, transform 0.12s var(--oc-spring);
+}
+
+.oc-lineage-chip:hover {
+  border-color: var(--oc-border);
+  background: var(--oc-sky);
+  transform: translateY(-1px);
+}
+
+.oc-lineage-chip.is-pinned {
+  background: var(--oc-sun);
+  border-color: var(--oc-border);
+  color: #0b334f;
+  font-weight: 700;
+}

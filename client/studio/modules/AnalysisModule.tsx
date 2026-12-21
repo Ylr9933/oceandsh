@@ -8,7 +8,7 @@ import { MetricStrip } from '../../components/MetricStrip';
 import { AnalysisHistoryCard, summarizeAnalysisRun } from '../../components/ModuleHistory';
 import { t, useLocale } from '../../i18n';
 import { executeStudioAction, type OceanRunEntry, patchStudio, selectScopedDataset, showToast, StudioState, togglePinRun } from '../../state/studioStore';
-import { filterDatasetsForScope, getDatasetDisplayName, isFlagVariableName } from '../../utils/datasetCatalog';
+import { doesRoiNarrowDataset, filterDatasetsForScope, formatBoundsShort, getDatasetDisplayName, isFlagVariableName } from '../../utils/datasetCatalog';
 import { formatCalendar, formatGeometry, formatUnits, formatVerticalKind } from '../../utils/formatters';
 
 export function AnalysisModule({ state, ctx }: { state: StudioState; ctx: any }) {
@@ -122,6 +122,57 @@ export function AnalysisModule({ state, ctx }: { state: StudioState; ctx: any })
     await executeStudioAction('sample');
   }
 
+  const schemaRoiNarrows = Boolean(schemaMeta?.grid_geometry === 'rectilinear_1d' && doesRoiNarrowDataset(state.bbox, schemaMeta?.spatial_bounds));
+
+  const argoDirty = Boolean(
+    argoRes?.summary
+    && (
+      argoIdx !== (argoRes.summary.profile_index ?? 0)
+      || argoRefP !== (argoRes.manifest?.params?.ref_pressure_dbar ?? 10)
+      || argoDelta !== (argoRes.manifest?.params?.density_threshold ?? 0.03)
+    ),
+  );
+
+  const extremesDirty = Boolean(
+    eventsRes?.summary
+    && (
+      eventMode !== eventsRes.summary.mode
+      || eventVar !== eventsRes.summary.variable
+      || (eventMode === 'sst_anomaly' && sigmaThresh !== (eventsRes.summary.threshold_sigma ?? 1.5))
+    ),
+  );
+
+  async function subsetSchemaToRoi() {
+    if (!schemaPath) return;
+    const sub = await executeStudioAction('subset', { path: schemaPath, bbox: state.bbox });
+    const subPath = sub?.artifacts?.dataset_nc || sub?.summary?.output_path;
+    if (subPath) {
+      await selectScopedDataset('schema', subPath);
+      showToast(t('hci.toastSubsetSwitched', undefined, locale));
+    }
+  }
+
+  function runArgoNow() {
+    if (!argoTargetDs || (argoRawOnly && !allowRawArgo) || Boolean(state.busyAction)) return;
+    void executeStudioAction('argo', {
+      path: argoTargetDs.path,
+      profile_index: argoIdx,
+      ref_pressure_dbar: argoRefP,
+      density_threshold: argoDelta,
+      ...(allowRawArgo ? { allow_raw: true } : {}),
+    });
+  }
+
+  function runExtremesNow() {
+    if (!extremesTargetDs || !eventVar || Boolean(state.busyAction)) return;
+    void executeStudioAction('events', {
+      path: extremesTargetDs.path,
+      mode: eventMode,
+      variable: eventVar,
+      ...(eventMode === 'sst_anomaly' ? { threshold_sigma: sigmaThresh } : {}),
+    });
+  }
+
   function askAboutAnalysisRun(run: OceanRunEntry) {
     const f = (run.inputPath || run.primaryDatasetPath || '').split(/[\\/]/).pop() || 'dataset.nc';
     const prompt = t('hist.prompt.analyzeRun', {
@@ -219,8 +270,16 @@ export function AnalysisModule({ state, ctx }: { state: StudioState; ctx: any })
                 />
                 <div className="ocean-row">
                   <button type="button" className="ocean-btn ocean-btn-sm" disabled={!!state.busyAction} onClick={() => void executeStudioAction('inspect', { path: schemaPath })}>{t('live.fullInspect')}</button>
-                  {schemaMeta.grid_geometry === 'rectilinear_1d' && <button className="ocean-btn ocean-btn-sm" disabled={!!state.busyAction} onClick={() => void executeStudioAction('subset', { path: schemaPath, bbox: state.bbox })}>{t('data.saveSubset')} · [{state.bbox.join(', ')}]</button>}
+                  {schemaMeta.grid_geometry === 'rectilinear_1d' && <button className="ocean-btn ocean-btn-sm" disabled={!!state.busyAction} onClick={() => void subsetSchemaToRoi()}>{t('data.saveSubset')} · [{state.bbox.join(', ')}]</button>}
                 </div>
+                {schemaRoiNarrows && (
+                  <div className="oc-roi-banner">
+                    <span>{t('hci.roiScopeHint', { fileBounds: formatBoundsShort(schemaMeta.spatial_bounds), roi: state.bbox.join(', ') }, locale)}</span>
+                    <button type="button" className="ocean-btn ocean-btn-sm" disabled={Boolean(state.busyAction)} onClick={() => void subsetSchemaToRoi()}>
+                      {t('hci.subsetToRoi', undefined, locale)}
+                    </button>
+                  </div>
+                )}
                 {schemaMeta.vertical_coordinate?.warning && <div className="ocean-warning-box">{schemaMeta.vertical_coordinate.warning}</div>}
                 {qcRes && <>
                   <div className="ocean-row" style={{ justifyContent: 'space-between' }}>
@@ -376,11 +435,19 @@ export function AnalysisModule({ state, ctx }: { state: StudioState; ctx: any })
                     type="button"
                     className="ocean-btn ocean-btn-primary"
                     disabled={!argoTargetDs || (argoRawOnly && !allowRawArgo) || Boolean(state.busyAction)}
-                    onClick={() => argoTargetDs && void executeStudioAction('argo', { path: argoTargetDs.path, profile_index: argoIdx, ref_pressure_dbar: argoRefP, density_threshold: argoDelta, ...(allowRawArgo ? { allow_raw: true } : {}) })}
+                    onClick={runArgoNow}
                   >
                     {t('v5.analysis.ctaArgo', undefined, locale)}
                   </button>
                 </div>
+                {argoDirty && (
+                  <div className="oc-dirty-bar" role="status">
+                    <span>{t('hci.dirtyArgo', undefined, locale)}</span>
+                    <button type="button" className="ocean-btn ocean-btn-sm ocean-btn-primary" disabled={Boolean(state.busyAction)} onClick={runArgoNow}>
+                      {t('hci.recomputeNow', undefined, locale)}
+                    </button>
+                  </div>
+                )}
                 {argoRes?.summary && (
                   <>
                     <div className="ocean-row" style={{ justifyContent: 'space-between' }}>
@@ -467,12 +534,7 @@ export function AnalysisModule({ state, ctx }: { state: StudioState; ctx: any })
                     type="button"
                     className="ocean-btn ocean-btn-primary"
                     disabled={!extremesTargetDs || !eventVar || Boolean(state.busyAction)}
-                    onClick={() => extremesTargetDs && void executeStudioAction('events', {
-                      path: extremesTargetDs.path,
-                      mode: eventMode,
-                      variable: eventVar,
-                      ...(eventMode === 'sst_anomaly' ? { threshold_sigma: sigmaThresh } : {}),
-                    })}
+                    onClick={runExtremesNow}
                   >
                     {t('v5.analysis.ctaExtremes', undefined, locale)}
                   </button>
@@ -492,6 +554,14 @@ export function AnalysisModule({ state, ctx }: { state: StudioState; ctx: any })
                     </button>
                   )}
                 </div>
+                {extremesDirty && (
+                  <div className="oc-dirty-bar" role="status">
+                    <span>{t('hci.dirtyExtremes', undefined, locale)}</span>
+                    <button type="button" className="ocean-btn ocean-btn-sm ocean-btn-primary" disabled={Boolean(state.busyAction)} onClick={runExtremesNow}>
+                      {t('hci.recomputeNow', undefined, locale)}
+                    </button>
+                  </div>
+                )}
                 {eventsRes?.summary && (
                   <MetricStrip
                     items={eventsRes.summary.mode === 'sst_anomaly'

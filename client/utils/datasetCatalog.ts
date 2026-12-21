@@ -193,3 +193,38 @@ export function formatDatasetSize(bytes: number): string {
   if (bytes >= 1024 * 1024) return `${(bytes / (1024 * 1024)).toFixed(1)} MB`;
   return `${Math.max(1, Math.round(bytes / 1024))} KB`;
 }
+
+export interface SpatialBoundsLike {
+  west?: number;
+  south?: number;
+  east?: number;
+  north?: number;
+}
+
+/**
+ * Return true when the active study ROI overlaps a rectilinear dataset and strictly
+ * narrows its spatial extent by more than 0.5 deg on any edge.
+ */
+export function doesRoiNarrowDataset(
+  roi: [number, number, number, number],
+  sb?: SpatialBoundsLike | null,
+): boolean {
+  if (!sb) return false;
+  const w = Number(sb.west);
+  const s = Number(sb.south);
+  const e = Number(sb.east);
+  const n = Number(sb.north);
+  if (![w, s, e, n].every(Number.isFinite)) return false;
+  if (e - w < 0.5 || n - s < 0.5) return false;
+  const [rw, rs, re, rn] = roi;
+  const overlaps = Math.min(e, re) > Math.max(w, rw) && Math.min(n, rn) > Math.max(s, rs);
+  if (!overlaps) return false;
+  return (rw > w + 0.5) || (re < e - 0.5) || (rs > s + 0.5) || (rn < n - 0.5);
+}
+
+export function formatBoundsShort(sb?: SpatialBoundsLike | null): string {
+  if (!sb) return '';
+  const vals = [sb.west, sb.south, sb.east, sb.north].map(v => Number(v));
+  if (!vals.every(Number.isFinite)) return '';
+  return vals.map(v => Number(v.toFixed(1))).join(', ');
+}

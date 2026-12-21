@@ -1,5 +1,5 @@
 import { useMemo, useState } from 'react';
-import { History, MessageSquare, Pin } from 'lucide-react';
+import { ArrowLeftRight, Columns2, History, MessageSquare, Pin, X } from 'lucide-react';
 import { type MessageKey, t, useLocale } from '../i18n';
 import { type OceanRunEntry, openRun, togglePinRun } from '../state/studioStore';
 
@@ -75,11 +75,105 @@ function analysisActionLabelKey(action: string): MessageKey {
   }
 }
 
+export function formatPlotParamTags(run: OceanRunEntry): string[] {
+  const tags: string[] = [];
+  const p = run.params || {};
+  const s = run.summary || {};
+  const kind = s.kind || p.kind || 'map';
+  if (kind !== 'timeseries' && p.time_index != null && Number.isFinite(Number(p.time_index))) {
+    tags.push(`t#${p.time_index}`);
+  }
+  if (kind === 'section' && p.axis && p.slice_index != null) {
+    tags.push(`${p.axis}#${p.slice_index}`);
+  } else if (kind !== 'section' && kind !== 'timeseries' && p.depth_index != null && Number(p.depth_index) > 0) {
+    tags.push(`z#${p.depth_index}`);
+  }
+  if (p.cmap && p.cmap !== 'auto') {
+    tags.push(String(p.cmap).replace(/^cmo\./i, ''));
+  }
+  return tags.slice(0, 3);
+}
+
+export function FigureCompareStage({
+  runA,
+  runB,
+  onSwap,
+  onClose,
+  onAskAgent,
+  onOpenRun,
+}: {
+  runA: OceanRunEntry;
+  runB: OceanRunEntry;
+  onSwap: () => void;
+  onClose: () => void;
+  onAskAgent: () => void;
+  onOpenRun: (run: OceanRunEntry) => void;
+}) {
+  const locale = useLocale();
+  const renderPane = (slot: 'A' | 'B', run: OceanRunEntry) => {
+    const k = run.summary?.kind || 'map';
+    const subj = k === 'currents'
+      ? `${run.summary?.bg_var || 'speed'} + uv`
+      : (run.summary?.variable || run.params?.variable || '');
+    const tags = formatPlotParamTags(run);
+    return (
+      <div className="oc-compare-pane">
+        <div className="oc-compare-imgwrap">
+          <img src={run.artifactUrls.figure_png} alt={`${slot} ${k} ${subj}`} />
+          <span className={`oc-compare-badge ${slot === 'B' ? 'is-b' : ''}`}>{slot}</span>
+        </div>
+        <div className="oc-compare-foot">
+          <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 6 }}>
+            <strong className="ocean-mono">{t(plotKindLabelKey(k), undefined, locale)} · {subj}</strong>
+            <button type="button" className="ocean-btn ocean-btn-sm ocean-btn-ghost" onClick={() => onOpenRun(run)}>
+              {t('live.open', undefined, locale)}
+            </button>
+          </div>
+          <div className="oc-plot-thumb-tags">
+            {tags.map(tag => <span key={tag} className="oc-param-mini">{tag}</span>)}
+            <span className="ocean-muted ocean-mono" style={{ fontSize: 10 }}>{shortFile(runPath(run))}</span>
+          </div>
+        </div>
+      </div>
+    );
+  };
+
+  return (
+    <div className="oc-compare-stage">
+      <div className="oc-compare-head">
+        <span className="oc-hist-title">
+          <Columns2 size={14} />
+          <span>{t('hci.compareToggle', undefined, locale)} (A / B)</span>
+        </span>
+        <div className="ocean-row" style={{ gap: 5 }}>
+          <button type="button" className="ocean-btn ocean-btn-sm" onClick={onSwap}>
+            <ArrowLeftRight size={11} /> {t('hci.compareSwap', undefined, locale)}
+          </button>
+          <button type="button" className="ocean-btn ocean-btn-sm ocean-btn-blue" onClick={onAskAgent}>
+            <MessageSquare size={11} /> {t('hci.compareAskAgent', undefined, locale)}
+          </button>
+          <button type="button" className="ocean-btn ocean-btn-sm ocean-btn-ghost" onClick={onClose} aria-label={t('hci.compareExit', undefined, locale)}>
+            <X size={13} /> {t('hci.compareExit', undefined, locale)}
+          </button>
+        </div>
+      </div>
+      <div className="oc-compare-grid">
+        {renderPane('A', runA)}
+        {renderPane('B', runB)}
+      </div>
+    </div>
+  );
+}
+
 export function PlotHistoryStrip({
   runs,
   pinnedRunIds,
   activePath,
   activeRunId,
+  compareMode = false,
+  compareIds = [],
+  onToggleCompareMode,
+  onToggleComparePick,
   onSelectRun,
   onAskAgent,
   onCompareRecent,
@@ -88,6 +182,10 @@ export function PlotHistoryStrip({
   pinnedRunIds: string[];
   activePath: string;
   activeRunId?: string;
+  compareMode?: boolean;
+  compareIds?: string[];
+  onToggleCompareMode?: () => void;
+  onToggleComparePick?: (runId: string) => void;
   onSelectRun: (run: OceanRunEntry) => void;
   onAskAgent: (run: OceanRunEntry) => void;
   onCompareRecent: (pair: [OceanRunEntry, OceanRunEntry]) => void;
@@ -137,7 +235,16 @@ export function PlotHistoryStrip({
           <button type="button" className={`oc-chip oc-chip-xs ${filter === 'pinned' ? 'is-on tone-sun' : ''}`} onClick={() => setFilter('pinned')}>
             {t('hist.filterPinned', { n: pinnedRuns.length }, locale)}
           </button>
-          {comparePair && (
+          {plotRuns.length >= 2 && onToggleCompareMode && (
+            <button
+              type="button"
+              className={`ocean-btn ocean-btn-sm ${compareMode ? 'ocean-btn-primary' : ''}`}
+              onClick={onToggleCompareMode}
+            >
+              <Columns2 size={11} /> {t(compareMode ? 'hci.compareExit' : 'hci.compareToggle', undefined, locale)}
+            </button>
+          )}
+          {comparePair && !compareMode && (
             <button
               type="button"
               className="ocean-btn ocean-btn-sm ocean-btn-blue"
@@ -150,6 +257,10 @@ export function PlotHistoryStrip({
         </div>
       </div>
 
+      {compareMode && compareIds.length < 2 && (
+        <div className="ocean-muted" style={{ fontSize: 11 }}>{t('hci.compareHint', undefined, locale)}</div>
+      )}
+
       {visible.length === 0 ? (
         <div className="ocean-muted" style={{ fontSize: 11.5, padding: '6px 2px' }}>
           {t('hist.emptyFilter', undefined, locale)}
@@ -157,22 +268,32 @@ export function PlotHistoryStrip({
       ) : (
         <div className="oc-plot-strip" role="list" aria-label={t('hist.plotTitle', { n: visible.length }, locale)}>
           {visible.slice(0, 18).map(run => {
-            const isSelected = Boolean(activeRunId && run.runId === activeRunId);
+            const compareSlotIdx = compareMode ? compareIds.indexOf(run.runId) : -1;
+            const isSelected = compareMode ? compareSlotIdx >= 0 : Boolean(activeRunId && run.runId === activeRunId);
             const isPinned = pinnedRunIds.includes(run.runId);
             const kind = run.summary?.kind || 'map';
             const subj = kind === 'currents'
               ? `${run.summary?.bg_var || 'speed'} + uv`
               : (run.summary?.variable || run.params?.variable || '');
+            const tags = formatPlotParamTags(run);
             return (
               <div
                 key={run.runId}
                 role="listitem"
                 className={`oc-plot-thumb-card ${isSelected ? 'is-on' : ''}`}
-                onClick={() => onSelectRun(run)}
+                onClick={() => {
+                  if (compareMode && onToggleComparePick) onToggleComparePick(run.runId);
+                  else onSelectRun(run);
+                }}
                 title={`${t(plotKindLabelKey(kind), undefined, locale)} · ${subj}\n${shortFile(runPath(run))}`}
               >
                 <div className="oc-plot-thumb-imgwrap">
                   <img src={run.artifactUrls.figure_png} alt={`${kind} ${subj}`} loading="lazy" />
+                  {compareSlotIdx >= 0 && (
+                    <span className={`oc-compare-badge ${compareSlotIdx === 1 ? 'is-b' : ''}`}>
+                      {compareSlotIdx === 0 ? 'A' : 'B'}
+                    </span>
+                  )}
                   <span className={`oc-hist-src ${run.source === 'agent' ? 'is-agent' : ''}`}>
                     {sourceTag(run.source)}
                   </span>
@@ -185,6 +306,11 @@ export function PlotHistoryStrip({
                     <span>{t(plotKindLabelKey(kind), undefined, locale)}</span>
                     <span>{shortTime(run.createdAt)}</span>
                   </div>
+                  {tags.length > 0 && (
+                    <div className="oc-plot-thumb-tags">
+                      {tags.map(tag => <span key={tag} className="oc-param-mini">{tag}</span>)}
+                    </div>
+                  )}
                   <div className="oc-plot-thumb-file ocean-mono">{shortFile(runPath(run))}</div>
                 </div>
                 <div className="oc-plot-thumb-actions" onClick={e => e.stopPropagation()}>

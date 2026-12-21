@@ -2,6 +2,7 @@ import { FormEvent, useState } from 'react';
 import { ExternalLink, Code2, FlaskConical, Search, ShieldCheck, Sparkles } from 'lucide-react';
 import { sendToAgent } from '../../api/client';
 import { LogbookIcon, SeagullIcon } from '../../components/Icons';
+import { LineageStrip } from '../../components/LineageStrip';
 import { t, useLocale } from '../../i18n';
 import { executeStudioAction, showToast, StudioState } from '../../state/studioStore';
 import { getDatasetDisplayName } from '../../utils/datasetCatalog';
@@ -193,6 +194,9 @@ export function ResearchModule({ state, ctx }: { state: StudioState; ctx: any })
         </div>
       </div>
 
+
+      {/* Data Lineage & Provenance */}
+      <LineageStrip datasets={state.datasets} runs={state.runs} pinnedRunIds={state.pinnedRunIds} defaultExpanded />
 
       <div className="oc-card">
         <div className="oc-card-h">

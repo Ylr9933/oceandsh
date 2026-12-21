@@ -919,4 +919,22 @@ export const ZH_MESSAGES: Record<MessageKey, string> = {
   'hist.prompt.synthesize': '请综合解读以下近期 OceanDSH 分析记录，提炼物理发现、数据局限与后续验证建议：\n{items}',
   'hist.qcDiscuss': '请 AI 诊断质控结果',
   'hist.eventsDiscuss': '请 AI 分析物理成因',
+
+  // 人机交互增强：脏状态提示、ROI 裁剪桥接、并排对比与数据血缘
+  'hci.dirtyPlot': '参数已变更，当前预览仍为上一次出图。',
+  'hci.dirtyArgo': '剖面或混合层参数已变更，下方指标为上一次结果。',
+  'hci.dirtyExtremes': '模式、变量或阈值已变更，下方结果为上一次检测。',
+  'hci.reRenderNow': '立即重绘',
+  'hci.recomputeNow': '立即重算',
+  'hci.roiScopeHint': '当前文件范围 [{fileBounds}] 大于你框选的海域 [{roi}]。',
+  'hci.subsetToRoi': '按 ROI 裁剪并切换',
+  'hci.toastSubsetSwitched': '已按当前海域 ROI 裁剪并自动切换。',
+  'hci.compareToggle': '并排对比',
+  'hci.compareExit': '退出对比',
+  'hci.compareHint': '点击下方任意 2 张缩略图即可左右并排对比。',
+  'hci.compareSwap': '互换 A/B',
+  'hci.compareAskAgent': '请 AI 对比 A 与 B',
+  'hci.lineageTitle': '数据血缘与派生链 ({n})',
+  'hci.lineageEmpty': '执行质控、裁剪、绘图或统计后，将在此自动串联可溯源的派生链。',
+  'hci.lineageOutputs': '{n} 项派生记录',
 };

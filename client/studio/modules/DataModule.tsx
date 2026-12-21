@@ -3,6 +3,7 @@ import { Download, MessageSquare, Play, RefreshCw } from 'lucide-react';
 import { focusAgentChat, sendToAgent } from '../../api/client';
 import { BasinMap, DEFAULT_BASINS, getBasinDesc, getBasinLabel } from '../../components/BasinMap';
 import { BuoyIcon, FishIcon, OceanHorizonMotif, OceanWaveIcon } from '../../components/Icons';
+import { LineageStrip } from '../../components/LineageStrip';
 import { RuntimeGate } from '../../components/RuntimeGate';
 import { formatHeaderBadge, t, useLocale } from '../../i18n';
 import {
@@ -82,7 +83,9 @@ export function DataModule({ state, ctx }: { state: StudioState; ctx: any }) {
     return Array.isArray(raw) ? raw.map((v: any) => String(v.name)).filter((n: string) => !n.toUpperCase().endsWith('_QC')) : [];
   }, [activeDataset, state.inspectMeta]);
 
-  const sb = state.inspectMeta?.metadata?.spatial_bounds;
+  const mapFocusPath = state.dataMapPath || state.scopedPaths.visual || state.activePath;
+  const mapFocusMeta = (mapFocusPath ? state.scopedInspectCache[mapFocusPath]?.metadata : null) || state.inspectMeta?.metadata;
+  const sb = mapFocusMeta?.spatial_bounds;
   const datasetBounds: [number, number, number, number] | null = sb
     ? [Number(sb.west), Number(sb.south), Number(sb.east), Number(sb.north)]
     : null;
@@ -426,10 +429,14 @@ export function DataModule({ state, ctx }: { state: StudioState; ctx: any }) {
                         onKeyDown={e => {
                           if (e.target === e.currentTarget && (e.key === 'Enter' || e.key === ' ')) {
                             e.preventDefault();
+                            patchStudio({ dataMapPath: ds.path }, { syncToHost: false });
                             void selectActiveDataset(ds.path);
                           }
                         }}
-                        onClick={() => void selectActiveDataset(ds.path)}>
+                        onClick={() => {
+                          patchStudio({ dataMapPath: ds.path }, { syncToHost: false });
+                          void selectActiveDataset(ds.path);
+                        }}>
                         <div className="oc-ds-card-top">
                           <span className="oc-ds-card-name ocean-mono" title={ds.relativePath || ds.name}>{getDatasetDisplayName(ds)}</span>
                           <span className="oc-ds-card-size">{formatDatasetSize(ds.bytes)}</span>
@@ -468,6 +475,9 @@ export function DataModule({ state, ctx }: { state: StudioState; ctx: any }) {
           )}
         </div>
       </div>
+
+      {/* Visual Data Lineage & Provenance */}
+      <LineageStrip datasets={state.datasets} runs={state.runs} pinnedRunIds={state.pinnedRunIds} />
     </div>
   );
 }
