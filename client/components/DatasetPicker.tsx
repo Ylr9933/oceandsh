@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'react';
-import { ChevronDown, ChevronRight, FolderOpen } from 'lucide-react';
+import { ChevronDown, ChevronRight, FolderOpen, Search } from 'lucide-react';
 import { formatHeaderBadge, type MessageKey, t, useLocale } from '../i18n';
 import type { WorkspaceDataset } from '../state/studioStore';
 import {
@@ -8,6 +8,7 @@ import {
   type DatasetScope,
   filterDatasetsForScope,
   formatDatasetSize,
+  getDatasetDisambiguator,
   getDatasetDisplayName,
   getDatasetOrigin,
   getDatasetRole,
@@ -70,18 +71,33 @@ export function DatasetPicker({
   const locale = useLocale();
   const [open, setOpen] = useState(false);
   const [showDerived, setShowDerived] = useState(false);
+  const [search, setSearch] = useState('');
+  const [cursor, setCursor] = useState(0);
   const rootRef = useRef<HTMLDivElement>(null);
 
   const { primary, derived, all } = filterDatasetsForScope(datasets, scope);
   const selected = all.find(d => d.path === selectedPath) || null;
   const selectedIsDerived = selected ? derived.some(d => d.path === selected.path) : false;
+  const q = search.trim().toLowerCase();
+  const matchesQuery = (ds: WorkspaceDataset) => {
+    if (!q) return true;
+    const vars = (ds.header?.variables || []).map(v => v.name).join(' ');
+    return `${getDatasetDisplayName(ds)} ${ds.name} ${ds.relativePath || ''} ${vars}`.toLowerCase().includes(q);
+  };
+  const visiblePrimary = q ? primary.filter(matchesQuery) : primary;
+  const visibleDerived = q ? derived.filter(matchesQuery) : derived;
+  const flatVisible = [...visiblePrimary, ...(showDerived || q ? visibleDerived : [])];
 
   useEffect(() => {
     if (selectedIsDerived && !showDerived) setShowDerived(true);
   }, [selectedIsDerived]);
 
   useEffect(() => {
-    if (!open) return;
+    if (!open) {
+      setSearch('');
+      setCursor(0);
+      return;
+    }
     const onKey = (ev: KeyboardEvent) => {
       if (ev.key === 'Escape') setOpen(false);
     };
@@ -101,12 +117,15 @@ export function DatasetPicker({
   const roleForSelected = selected ? getDatasetRole(selected) : 'other';
   const originForSelected = selected ? getDatasetOrigin(selected) : 'local';
   const displayName = selected ? getDatasetDisplayName(selected) : t('ds.picker.noneSelected', undefined, locale);
+  const selectedDisambig = selected ? getDatasetDisambiguator(selected, datasets) : '';
   const previewVars = selected ? (scope === 'analysis_schema' ? (selected.header?.variables || []).map(v => v.name) : getPhysicalVariables(selected)) : [];
 
   function renderOptionRow(ds: WorkspaceDataset) {
     const active = ds.path === selectedPath;
+    const focused = flatVisible[cursor]?.path === ds.path;
     const role = getDatasetRole(ds);
     const origin = getDatasetOrigin(ds);
+    const disambig = getDatasetDisambiguator(ds, datasets);
     const vars = scope === 'analysis_schema'
       ? (ds.header?.variables || []).map(v => v.name)
       : getPhysicalVariables(ds);
@@ -114,7 +133,9 @@ export function DatasetPicker({
       <button
         key={ds.path}
         type="button"
-        className={`oc-picker-item ${active ? 'is-on' : ''}`}
+        role="option"
+        aria-selected={active}
+        className={`oc-picker-item ${active ? 'is-on' : ''} ${focused && q ? 'is-focus' : ''}`}
         onClick={() => {
           onSelect(ds.path);
           setOpen(false);
@@ -128,6 +149,7 @@ export function DatasetPicker({
           </span>
           <span className="oc-picker-item-size">{formatDatasetSize(ds.bytes)}</span>
         </div>
+        {disambig && <div className="oc-ds-disambig ocean-mono">{disambig}</div>}
         <div className="oc-picker-item-meta">
           <span className={getOriginPillClass(origin)}>{t(getOriginLabelKey(origin), undefined, locale)}</span>
           <span className="oc-picker-badge">{formatHeaderBadge(ds.header, ds.kind, locale)}</span>
@@ -147,6 +169,7 @@ export function DatasetPicker({
         type="button"
         className={`oc-picker-trigger ${open ? 'is-open' : ''} ${all.length === 0 ? 'is-empty' : ''}`}
         aria-expanded={open}
+        title={selected ? `${selected.relativePath || selected.path}${selectedDisambig ? ` (${selectedDisambig})` : ''}` : undefined}
         onClick={() => {
           if (all.length === 0 && onEmptyAction) {
             onEmptyAction();
@@ -188,37 +211,68 @@ export function DatasetPicker({
 
       {open && all.length > 0 && (
         <div className="oc-picker-panel" role="listbox" aria-label={label || t('ds.picker.label', undefined, locale)}>
-          {primary.length > 0 && (
+          {all.length > 5 && (
+            <div className="oc-picker-search">
+              <Search size={12} style={{ color: 'var(--oc-ink-3)', flexShrink: 0 }} />
+              <input
+                autoFocus
+                type="text"
+                value={search}
+                placeholder={t('hci.searchDatasets', undefined, locale)}
+                onChange={e => { setSearch(e.target.value); setCursor(0); }}
+                onKeyDown={e => {
+                  if (e.key === 'ArrowDown') {
+                    e.preventDefault();
+                    setCursor(c => Math.min(c + 1, Math.max(0, flatVisible.length - 1)));
+                  } else if (e.key === 'ArrowUp') {
+                    e.preventDefault();
+                    setCursor(c => Math.max(0, c - 1));
+                  } else if (e.key === 'Enter' && flatVisible[cursor]) {
+                    e.preventDefault();
+                    onSelect(flatVisible[cursor].path);
+                    setOpen(false);
+                  }
+                }}
+              />
+            </div>
+          )}
+          {visiblePrimary.length > 0 && (
             <div className="oc-picker-section">
               <div className="oc-picker-sec-head">
                 <span>{t('ds.picker.coreGroup', undefined, locale)}</span>
-                <span>{primary.length}</span>
+                <span>{visiblePrimary.length}</span>
               </div>
               <div className="oc-picker-list">
-                {primary.map(renderOptionRow)}
+                {visiblePrimary.map(renderOptionRow)}
               </div>
             </div>
           )}
 
-          {derived.length > 0 && (
+          {visibleDerived.length > 0 && (
             <div className="oc-picker-section">
               <button
                 type="button"
                 className="oc-picker-derived-toggle"
-                aria-expanded={showDerived}
+                aria-expanded={showDerived || Boolean(q)}
                 onClick={() => setShowDerived(v => !v)}
               >
                 <span style={{ display: 'inline-flex', alignItems: 'center', gap: 4 }}>
-                  <ChevronRight size={12} className={`oc-picker-chev-r ${showDerived ? 'is-open' : ''}`} />
+                  <ChevronRight size={12} className={`oc-picker-chev-r ${showDerived || Boolean(q) ? 'is-open' : ''}`} />
                   {t('ds.picker.derivedGroup', undefined, locale)}
                 </span>
-                <span>{derived.length}</span>
+                <span>{visibleDerived.length}</span>
               </button>
-              {showDerived && (
+              {(showDerived || Boolean(q)) && (
                 <div className="oc-picker-list" style={{ marginTop: 4 }}>
-                  {derived.map(renderOptionRow)}
+                  {visibleDerived.map(renderOptionRow)}
                 </div>
               )}
+            </div>
+          )}
+
+          {flatVisible.length === 0 && (
+            <div className="ocean-muted" style={{ fontSize: 11.5, padding: '8px 6px' }}>
+              {t('ds.empty.filteredNone', undefined, locale)}
             </div>
           )}
         </div>

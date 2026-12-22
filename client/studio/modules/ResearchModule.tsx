@@ -156,8 +156,8 @@ export function ResearchModule({ state, ctx }: { state: StudioState; ctx: any })
       <div className="oc-card">
         <div className="oc-card-h">
           <span className="ocean-card-title"><SeagullIcon size={14} /> <span className="oc-heading-mark">{t('v5.res.litTitle', undefined, locale)}</span></span>
-          <span className={`ocean-pill ${state.statusInfo?.health?.oceangraph_installed ? 'ocean-pill-ok' : 'ocean-pill-accent'}`}>
-            {state.statusInfo?.health?.oceangraph_installed ? t('lab.ogLinked', undefined, locale) : t('lab.ogLocal', undefined, locale)}
+          <span className={`ocean-pill ${online ? 'ocean-pill-ok' : state.statusInfo?.health?.oceangraph_installed ? 'ocean-pill-warn' : 'ocean-pill-accent'}`}>
+            {online ? t('lab.ogConnected', undefined, locale) : state.statusInfo?.health?.oceangraph_installed ? t('lab.ogKeyMissing', undefined, locale) : t('lab.ogLocal', undefined, locale)}
           </span>
         </div>
         <div className="oc-card-b">

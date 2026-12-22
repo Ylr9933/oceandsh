@@ -382,6 +382,12 @@ test('client TSX contains zero native <select> elements, zero <OceanSelect> drop
   assert.ok(dataMod.includes('dataMapPath'), 'DataModule must isolate map focus path');
   const researchMod = readFileSync(join(ROOT, 'client', 'studio', 'modules', 'ResearchModule.tsx'), 'utf8');
   assert.ok(researchMod.includes('<LineageStrip'), 'ResearchModule must render data lineage strip');
+  assert.equal(researchMod.includes("oceangraph_installed ? t('lab.ogLinked'"), false, 'ResearchModule must not show contradictory readiness badge');
+  const lineageMod = readFileSync(join(ROOT, 'client', 'components', 'LineageStrip.tsx'), 'utf8');
+  assert.ok(lineageMod.includes('directRuns') && lineageMod.includes('branches'), 'LineageStrip must separate parallel runs from derived branches');
+  assert.ok(visualMod.includes('oc-visual-workspace') && visualMod.includes('scale_mode'), 'VisualModule must support responsive split layout and color scale mode');
+  assert.ok(analysisMod.includes('coverage_pct') && analysisMod.includes('oc-events-table'), 'AnalysisModule must show QC coverage rate and structured events table');
+  assert.ok(dataMod.includes('mapCollapsed') && dataMod.includes('oc-bbox-editor'), 'DataModule must support collapsible map and exact bounds editor');
 
   // Verify en.ts and zh.ts share 100% identical translation keys
   const enSrc = readFileSync(join(ROOT, 'client', 'i18n', 'en.ts'), 'utf8');

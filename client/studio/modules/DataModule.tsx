@@ -1,5 +1,5 @@
 import { useMemo, useState } from 'react';
-import { Download, MessageSquare, Play, RefreshCw } from 'lucide-react';
+import { ChevronDown, ChevronRight, Download, MessageSquare, Play, RefreshCw, Search } from 'lucide-react';
 import { focusAgentChat, sendToAgent } from '../../api/client';
 import { BasinMap, DEFAULT_BASINS, getBasinDesc, getBasinLabel } from '../../components/BasinMap';
 import { BuoyIcon, FishIcon, OceanHorizonMotif, OceanWaveIcon } from '../../components/Icons';
@@ -21,6 +21,7 @@ import {
 import {
   formatDatasetSize,
   getCompatibleSlots,
+  getDatasetDisambiguator,
   getDatasetDisplayName,
   getDatasetOrigin,
   getDatasetRole,
@@ -61,6 +62,39 @@ export function DataModule({ state, ctx }: { state: StudioState; ctx: any }) {
   const [endDate, setEndDate] = useState('2024-05-15');
   const [customDatesOpen, setCustomDatesOpen] = useState(false);
   const [repoFilter, setRepoFilter] = useState<RepoFilter>('core');
+  const [repoQuery, setRepoQuery] = useState('');
+  const [repoSort, setRepoSort] = useState<'newest' | 'name'>('newest');
+  const [mapCollapsed, setMapCollapsed] = useState<boolean>(() => {
+    try { return typeof localStorage !== 'undefined' && localStorage.getItem('oceandsh.mapCollapsed') === '1'; } catch { return false; }
+  });
+  const [boundsOpen, setBoundsOpen] = useState(false);
+  const [boundDraft, setBoundDraft] = useState<[string, string, string, string]>(() => [
+    String(state.bbox[0]), String(state.bbox[1]), String(state.bbox[2]), String(state.bbox[3]),
+  ]);
+
+  function toggleMapCollapsed() {
+    setMapCollapsed(prev => {
+      const next = !prev;
+      try { if (typeof localStorage !== 'undefined') localStorage.setItem('oceandsh.mapCollapsed', next ? '1' : '0'); } catch { /* ignore */ }
+      return next;
+    });
+  }
+
+  function applyExactBounds() {
+    const vals = boundDraft.map(v => Number(v.trim()));
+    if (vals.length !== 4 || !vals.every(Number.isFinite)) {
+      showToast(t('hci.boundsInvalid', undefined, locale));
+      return;
+    }
+    const [w, s, e, n] = vals;
+    if (w < -180 || e > 180 || s < -90 || n > 90 || w >= e || s >= n) {
+      showToast(t('hci.boundsInvalid', undefined, locale));
+      return;
+    }
+    const nextBbox: [number, number, number, number] = [w, s, e, n];
+    patchStudio({ selectedBasinId: 'custom', bbox: nextBbox });
+    showToast(t('atlas.toastCustomRoi', { bbox: nextBbox.join(', ') }, locale));
+  }
 
   const days = 1 + (Date.parse(endDate) - Date.parse(startDate)) / 86400000;
   const [west, south, east, north] = state.bbox;
@@ -107,6 +141,15 @@ export function DataModule({ state, ctx }: { state: StudioState; ctx: any }) {
   }
 
   async function runOneClickBenchmark() {
+    const existingGrid = state.datasets.find(d => getDatasetOrigin(d) === 'benchmark' && getDatasetRole(d) === 'grid' && d.name.includes('scs_synthetic_field'));
+    if (existingGrid) {
+      await selectScopedDataset('visual', existingGrid.path);
+      const plot = await executeStudioAction('plot', { path: existingGrid.path, kind: 'map', variable: 'sst' });
+      if (!plot) return;
+      patchStudio({ activeTab: 'visual', plotKind: 'map', activeVariable: 'sst', activeTimeIndex: 0, activeDepthIndex: 0 });
+      showToast(t('hci.toastReusedBenchmark', undefined, locale));
+      return;
+    }
     const res = await executeStudioAction('sample');
     const primary = res?.summary?.primary_path;
     if (primary) {
@@ -195,12 +238,29 @@ export function DataModule({ state, ctx }: { state: StudioState; ctx: any }) {
   }, [state.datasets]);
 
   const visibleDatasets = useMemo(() => {
-    if (repoFilter === 'derived') return state.datasets.filter(d => isDatasetDerived(d));
-    const core = state.datasets.filter(d => !isDatasetDerived(d));
-    if (repoFilter === 'core') return core;
-    if (repoFilter === 'hindcast') return core.filter(d => isValidHindcastDataset(d));
-    return core.filter(d => getDatasetRole(d) === repoFilter);
-  }, [state.datasets, repoFilter]);
+    let list: WorkspaceDataset[];
+    if (repoFilter === 'derived') list = state.datasets.filter(d => isDatasetDerived(d));
+    else {
+      const core = state.datasets.filter(d => !isDatasetDerived(d));
+      if (repoFilter === 'core') list = core;
+      else if (repoFilter === 'hindcast') list = core.filter(d => isValidHindcastDataset(d));
+      else list = core.filter(d => getDatasetRole(d) === repoFilter);
+    }
+    const q = repoQuery.trim().toLowerCase();
+    if (q) {
+      list = list.filter(ds => {
+        const vars = (ds.header?.variables || []).map(v => v.name).join(' ');
+        return `${getDatasetDisplayName(ds)} ${ds.name} ${ds.relativePath || ''} ${vars}`.toLowerCase().includes(q);
+      });
+    }
+    const copy = [...list];
+    if (repoSort === 'name') {
+      copy.sort((a, b) => getDatasetDisplayName(a).localeCompare(getDatasetDisplayName(b)) || b.modifiedAt.localeCompare(a.modifiedAt));
+    } else {
+      copy.sort((a, b) => b.modifiedAt.localeCompare(a.modifiedAt));
+    }
+    return copy;
+  }, [state.datasets, repoFilter, repoQuery, repoSort]);
 
   async function focusWithDataset(path?: string) {
     if (path && path !== state.activePath) await selectActiveDataset(path);
@@ -225,8 +285,9 @@ export function DataModule({ state, ctx }: { state: StudioState; ctx: any }) {
         <div className="oc-context-main">
           <span className="ocean-muted" style={{ fontSize: 11.5, fontWeight: 700, whiteSpace: 'nowrap' }}>{t('atlas.contextLabel', undefined, locale)}</span>
           <div className="oc-params">
+            <span className="oc-param" title={state.cwd || ''}><i>dir</i>{workspaceTitle}</span>
             <span className="oc-param"><i>roi</i>[{state.bbox.join(',')}]</span>
-            {activeDataset && <span className="oc-param" title={activeDataset.name}><i>file</i>{activeDataset.name}</span>}
+            {activeDataset && <span className="oc-param" title={activeDataset.relativePath || activeDataset.name}><i>file</i>{activeDataset.name}</span>}
             {activeVars.length > 0 && (
               <span className="oc-param" title={activeVars.join(', ')}>
                 <i>vars</i>{activeVars.slice(0, 3).join(',')}{activeVars.length > 3 ? `+${activeVars.length - 3}` : ''}
@@ -248,45 +309,93 @@ export function DataModule({ state, ctx }: { state: StudioState; ctx: any }) {
       {/* Study Domain & Bathymetry Map */}
       <div className="oc-card">
         <div className="oc-card-h">
-          <span className="ocean-card-title">
+          <button
+            type="button"
+            className="oc-card-toggle"
+            aria-expanded={!mapCollapsed}
+            onClick={toggleMapCollapsed}
+          >
             <OceanWaveIcon size={14} /> <span className="oc-heading-mark">{t('atlas.mapHeader', undefined, locale)}</span>
-          </span>
+            {mapCollapsed ? <ChevronRight size={13} /> : <ChevronDown size={13} />}
+          </button>
           <span className="ocean-pill ocean-pill-sun">{activePreset ? getBasinLabel(activePreset.id, locale) : t('atlas.customRoi', undefined, locale)}</span>
         </div>
-        <div className="oc-card-b">
-          <BasinMap
-            selectedId={state.selectedBasinId}
-            bbox={state.bbox}
-            basemap={state.basemap}
-            onChangeBasemap={bm => patchStudio({ basemap: bm })}
-            nasaSstEnabled={state.nasaSstEnabled}
-            nasaSstDate={state.nasaSstDate}
-            onToggleNasaSst={enabled => patchStudio({ nasaSstEnabled: enabled, ...(enabled && state.showDatasetOverlay ? { showDatasetOverlay: false } : {}) })}
-            onChangeNasaSstDate={d => patchStudio({ nasaSstDate: d })}
-            overlayUrl={state.mapOverlayUrl}
-            overlayBounds={state.mapOverlayBounds}
-            overlayMeta={state.mapOverlayMeta}
-            showOverlay={state.showDatasetOverlay}
-            overlayOpacity={state.datasetOverlayOpacity}
-            onToggleOverlay={v => patchStudio({ showDatasetOverlay: v }, { syncToHost: false })}
-            onChangeOverlayOpacity={v => patchStudio({ datasetOverlayOpacity: v }, { syncToHost: false })}
-            datasetBounds={datasetBounds}
-            argoStation={argoStation}
-            floats={state.discoveredFloats}
-            onSelectFloat={fl => void handleSelectFloat(fl)}
-            onSelectBasin={basin => {
-              patchStudio({ selectedBasinId: basin.id, bbox: basin.bbox });
-              showToast(t('atlas.toastRoiSynced', { name: getBasinLabel(basin.id, locale), bbox: basin.bbox.join(', ') }, locale));
-            }}
-            onChangeBbox={nextBbox => {
-              patchStudio({ selectedBasinId: 'custom', bbox: nextBbox });
-              showToast(t('atlas.toastCustomRoi', { bbox: nextBbox.join(', ') }, locale));
-            }}
-          />
-          <div className="ocean-muted" style={{ fontSize: 11.5 }}>
-            {activePreset ? `${getBasinLabel(activePreset.id, locale)} · ${getBasinDesc(activePreset.id, locale)}` : t('atlas.customRoiDesc', undefined, locale)}
+        {!mapCollapsed && (
+          <div className="oc-card-b">
+            <BasinMap
+              selectedId={state.selectedBasinId}
+              bbox={state.bbox}
+              basemap={state.basemap}
+              onChangeBasemap={bm => patchStudio({ basemap: bm })}
+              nasaSstEnabled={state.nasaSstEnabled}
+              nasaSstDate={state.nasaSstDate}
+              onToggleNasaSst={enabled => patchStudio({ nasaSstEnabled: enabled, ...(enabled && state.showDatasetOverlay ? { showDatasetOverlay: false } : {}) })}
+              onChangeNasaSstDate={d => patchStudio({ nasaSstDate: d })}
+              overlayUrl={state.mapOverlayUrl}
+              overlayBounds={state.mapOverlayBounds}
+              overlayMeta={state.mapOverlayMeta}
+              showOverlay={state.showDatasetOverlay}
+              overlayOpacity={state.datasetOverlayOpacity}
+              onToggleOverlay={v => patchStudio({ showDatasetOverlay: v }, { syncToHost: false })}
+              onChangeOverlayOpacity={v => patchStudio({ datasetOverlayOpacity: v }, { syncToHost: false })}
+              datasetBounds={datasetBounds}
+              argoStation={argoStation}
+              floats={state.discoveredFloats}
+              onSelectFloat={fl => void handleSelectFloat(fl)}
+              onSelectBasin={basin => {
+                patchStudio({ selectedBasinId: basin.id, bbox: basin.bbox });
+                setBoundDraft([String(basin.bbox[0]), String(basin.bbox[1]), String(basin.bbox[2]), String(basin.bbox[3])]);
+                showToast(t('atlas.toastRoiSynced', { name: getBasinLabel(basin.id, locale), bbox: basin.bbox.join(', ') }, locale));
+              }}
+              onChangeBbox={nextBbox => {
+                patchStudio({ selectedBasinId: 'custom', bbox: nextBbox });
+                setBoundDraft([String(nextBbox[0]), String(nextBbox[1]), String(nextBbox[2]), String(nextBbox[3])]);
+                showToast(t('atlas.toastCustomRoi', { bbox: nextBbox.join(', ') }, locale));
+              }}
+            />
+            <div className="ocean-row" style={{ justifyContent: 'space-between', alignItems: 'center' }}>
+              <span className="ocean-muted" style={{ fontSize: 11.5 }}>
+                {activePreset ? `${getBasinLabel(activePreset.id, locale)} · ${getBasinDesc(activePreset.id, locale)}` : t('atlas.customRoiDesc', undefined, locale)}
+              </span>
+              <button
+                type="button"
+                className="ocean-btn ocean-btn-sm ocean-btn-ghost"
+                aria-expanded={boundsOpen}
+                onClick={() => {
+                  if (!boundsOpen) {
+                    setBoundDraft([String(state.bbox[0]), String(state.bbox[1]), String(state.bbox[2]), String(state.bbox[3])]);
+                  }
+                  setBoundsOpen(v => !v);
+                }}
+              >
+                {t('hci.exactBounds', undefined, locale)}
+              </button>
+            </div>
+            {boundsOpen && (
+              <div className="oc-bbox-editor">
+                {(['W', 'S', 'E', 'N'] as const).map((edge, idx) => (
+                  <label key={edge} className="oc-bbox-field">
+                    <span>{edge}</span>
+                    <input
+                      type="number"
+                      step="any"
+                      className="ocean-input ocean-mono"
+                      value={boundDraft[idx]}
+                      onChange={e => {
+                        const next = [...boundDraft] as [string, string, string, string];
+                        next[idx] = e.target.value;
+                        setBoundDraft(next);
+                      }}
+                    />
+                  </label>
+                ))}
+                <button type="button" className="ocean-btn ocean-btn-sm ocean-btn-primary" onClick={applyExactBounds}>
+                  {t('hci.applyBounds', undefined, locale)}
+                </button>
+              </div>
+            )}
           </div>
-        </div>
+        )}
       </div>
 
       {/* Module 1: One-Click Data Acquisition */}
@@ -410,6 +519,24 @@ export function DataModule({ state, ctx }: { state: StudioState; ctx: any }) {
                   </button>
                 ))}
               </div>
+              <div className="oc-repo-toolbar">
+                <div className="oc-search-pill oc-repo-search">
+                  <Search size={12} style={{ color: 'var(--oc-ink-3)', flexShrink: 0 }} />
+                  <input
+                    type="text"
+                    value={repoQuery}
+                    onChange={e => setRepoQuery(e.target.value)}
+                    placeholder={t('hci.searchDatasets', undefined, locale)}
+                  />
+                </div>
+                <button
+                  type="button"
+                  className="oc-chip oc-chip-xs"
+                  onClick={() => setRepoSort(s => (s === 'newest' ? 'name' : 'newest'))}
+                >
+                  {t(repoSort === 'newest' ? 'hci.sortNewest' : 'hci.sortName', undefined, locale)}
+                </button>
+              </div>
               {visibleDatasets.length === 0 ? (
                 <div className="ocean-muted" style={{ fontSize: 12, padding: '8px 4px' }}>
                   {t('ds.empty.filteredNone', undefined, locale)}
@@ -441,6 +568,9 @@ export function DataModule({ state, ctx }: { state: StudioState; ctx: any }) {
                           <span className="oc-ds-card-name ocean-mono" title={ds.relativePath || ds.name}>{getDatasetDisplayName(ds)}</span>
                           <span className="oc-ds-card-size">{formatDatasetSize(ds.bytes)}</span>
                         </div>
+                        {getDatasetDisambiguator(ds, state.datasets) && (
+                          <div className="oc-ds-disambig ocean-mono">{getDatasetDisambiguator(ds, state.datasets)}</div>
+                        )}
                         <div className="ocean-row" style={{ gap: 4 }}>
                           <span className={originBadge.cls}>{originBadge.label}</span>
                           <span className="ocean-pill ocean-pill-accent" style={{ height: 19, fontSize: 10 }}>{formatHeaderBadge(ds.header, ds.kind, locale)}</span>

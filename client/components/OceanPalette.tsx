@@ -5,7 +5,7 @@ import { focusAgentChat } from '../api/client';
 import { DEFAULT_BASINS, getBasinDesc, getBasinLabel } from './BasinMap';
 import { formatHeaderBadge, t, useLocale } from '../i18n';
 import { patchStudio, selectScopedDataset, StudioState } from '../state/studioStore';
-import { getDatasetDisplayName, getPreferredSlotForDataset } from '../utils/datasetCatalog';
+import { getDatasetDisambiguator, getDatasetDisplayName, getPreferredSlotForDataset } from '../utils/datasetCatalog';
 
 interface PaletteItem {
   key: string;
@@ -112,12 +112,14 @@ export function OceanPalette({ state, ctx, onClose }: { state: StudioState; ctx:
     for (const ds of state.datasets) {
       const vars = ds.header?.variables?.map(v => v.name).join(' ') || '';
       const displayName = getDatasetDisplayName(ds);
+      const disambig = getDatasetDisambiguator(ds, state.datasets);
+      const baseHint = formatHeaderBadge(ds.header, ds.kind, locale);
       all.push({
         key: `ds-${ds.path}`,
         group: gDatasets,
         label: displayName,
-        hint: formatHeaderBadge(ds.header, ds.kind, locale),
-        searchText: `${displayName} ${ds.name} ${vars} ${ds.role || ds.header?.kind || ''}`,
+        hint: disambig ? `${baseHint} · ${disambig}` : baseHint,
+        searchText: `${displayName} ${ds.name} ${ds.relativePath || ''} ${vars} ${ds.role || ds.header?.kind || ''}`,
         icon: FileSpreadsheet,
         run: () => {
           const slot = getPreferredSlotForDataset(ds);

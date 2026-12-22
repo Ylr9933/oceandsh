@@ -19,10 +19,10 @@ function runPath(run: OceanRunEntry): string {
   return run.inputPath || run.primaryDatasetPath || '';
 }
 
-function sourceTag(source?: string): string {
-  if (source === 'agent') return 'Agent';
-  if (source === 'studio') return 'Studio';
-  return 'Disk';
+function sourceTag(source: string | undefined, locale: any): string {
+  if (source === 'agent') return t('hist.src.agent', undefined, locale);
+  if (source === 'studio') return t('hist.src.studio', undefined, locale);
+  return t('hist.src.disk', undefined, locale);
 }
 
 function plotKindLabelKey(kind?: string): MessageKey {
@@ -110,12 +110,29 @@ export function FigureCompareStage({
   onOpenRun: (run: OceanRunEntry) => void;
 }) {
   const locale = useLocale();
+  const kindA = runA.summary?.kind || 'map';
+  const kindB = runB.summary?.kind || 'map';
+  const varA = kindA === 'currents' ? `${runA.summary?.bg_var || 'speed'}+uv` : (runA.summary?.variable || runA.params?.variable || '');
+  const varB = kindB === 'currents' ? `${runB.summary?.bg_var || 'speed'}+uv` : (runB.summary?.variable || runB.params?.variable || '');
+  const limA = runA.summary?.color_limits || (runA.summary?.overlay_meta ? [runA.summary.overlay_meta.vmin, runA.summary.overlay_meta.vmax] : null);
+  const limB = runB.summary?.color_limits || (runB.summary?.overlay_meta ? [runB.summary.overlay_meta.vmin, runB.summary.overlay_meta.vmax] : null);
+  const scaleDiff = Boolean(
+    Array.isArray(limA) && Array.isArray(limB)
+    && limA.length === 2 && limB.length === 2
+    && (Math.abs(Number(limA[0]) - Number(limB[0])) > 1e-3 || Math.abs(Number(limA[1]) - Number(limB[1])) > 1e-3),
+  );
+  const mismatchReasons: string[] = [];
+  if (kindA !== kindB) mismatchReasons.push(t('hci.cmpDiffKind', undefined, locale));
+  if (varA && varB && varA !== varB) mismatchReasons.push(t('hci.cmpDiffVar', undefined, locale));
+  if (scaleDiff) mismatchReasons.push(t('hci.cmpDiffScale', { a: `${limA![0]}–${limA![1]}`, b: `${limB![0]}–${limB![1]}` }, locale));
+
   const renderPane = (slot: 'A' | 'B', run: OceanRunEntry) => {
     const k = run.summary?.kind || 'map';
     const subj = k === 'currents'
       ? `${run.summary?.bg_var || 'speed'} + uv`
       : (run.summary?.variable || run.params?.variable || '');
     const tags = formatPlotParamTags(run);
+    const lim = run.summary?.color_limits || (run.summary?.overlay_meta ? [run.summary.overlay_meta.vmin, run.summary.overlay_meta.vmax] : null);
     return (
       <div className="oc-compare-pane">
         <div className="oc-compare-imgwrap">
@@ -131,6 +148,7 @@ export function FigureCompareStage({
           </div>
           <div className="oc-plot-thumb-tags">
             {tags.map(tag => <span key={tag} className="oc-param-mini">{tag}</span>)}
+            {Array.isArray(lim) && lim.length === 2 && <span className="oc-param-mini">[{lim[0]}, {lim[1]}]</span>}
             <span className="ocean-muted ocean-mono" style={{ fontSize: 10 }}>{shortFile(runPath(run))}</span>
           </div>
         </div>
@@ -157,6 +175,11 @@ export function FigureCompareStage({
           </button>
         </div>
       </div>
+      {mismatchReasons.length > 0 && (
+        <div className="oc-compare-warn" role="status">
+          {t('hci.cmpWarnPrefix', { reasons: mismatchReasons.join(' · ') }, locale)}
+        </div>
+      )}
       <div className="oc-compare-grid">
         {renderPane('A', runA)}
         {renderPane('B', runB)}
@@ -295,7 +318,7 @@ export function PlotHistoryStrip({
                     </span>
                   )}
                   <span className={`oc-hist-src ${run.source === 'agent' ? 'is-agent' : ''}`}>
-                    {sourceTag(run.source)}
+                    {sourceTag(run.source, locale)}
                   </span>
                 </div>
                 <div className="oc-plot-thumb-meta">
@@ -429,7 +452,7 @@ export function AnalysisHistoryCard({
                       {vName && <strong className="ocean-mono" style={{ fontSize: 11.5 }}>{vName}</strong>}
                       {metric && <span className="oc-ahist-metric ocean-mono">{metric}</span>}
                       <span className={`oc-hist-src-inline ${run.source === 'agent' ? 'is-agent' : ''}`}>
-                        {sourceTag(run.source)}
+                        {sourceTag(run.source, locale)}
                       </span>
                     </div>
                     <div className="oc-ahist-sub">

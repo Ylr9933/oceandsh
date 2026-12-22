@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useState } from 'react';
-import { BarChart3, Flame, LineChart, MessageSquare, Minus, Play, Plus, Sparkles } from 'lucide-react';
+import { BarChart3, Download, Flame, LineChart, MessageSquare, Minus, Play, Plus, Sparkles } from 'lucide-react';
 import { sendToAgent } from '../../api/client';
 import { DatasetPicker } from '../../components/DatasetPicker';
 import { FigureStage } from '../../components/FigureStage';
@@ -39,10 +39,11 @@ export function AnalysisModule({ state, ctx }: { state: StudioState; ctx: any })
   );
 
   useEffect(() => {
+    if (state.scopedPaths.schema && !state.datasets.some(d => d.path === state.scopedPaths.schema)) return;
     if (lens === 'schema' && schemaPath && !schemaMeta) {
       void selectScopedDataset('schema', schemaPath);
     }
-  }, [lens, schemaPath, schemaMeta]);
+  }, [lens, schemaPath, schemaMeta, state.scopedPaths.schema, state.datasets]);
 
   const rawSummaryRes = state.lastResults.summary;
   const summaryRes = rawSummaryRes && (!rawSummaryRes._path || rawSummaryRes._path === schemaPath) ? rawSummaryRes : null;
@@ -281,30 +282,61 @@ export function AnalysisModule({ state, ctx }: { state: StudioState; ctx: any })
                   </div>
                 )}
                 {schemaMeta.vertical_coordinate?.warning && <div className="ocean-warning-box">{schemaMeta.vertical_coordinate.warning}</div>}
-                {qcRes && <>
-                  <div className="ocean-row" style={{ justifyContent: 'space-between' }}>
-                    <strong>QARTOD · {qcRes.summary.variable} · {qcRes.summary.pass_pct}% PASS</strong>
-                    <button
-                      type="button"
-                      className="ocean-btn ocean-btn-sm"
-                      onClick={() => void askAgent(t('prompt.qcDiagnose', {
-                        file: activeTargetLabel || 'dataset.nc',
-                        variable: qcRes.summary.variable,
-                        fail: qcRes.summary.fail_count ?? 0,
-                        suspect: qcRes.summary.suspect_count ?? 0,
-                        missing: qcRes.summary.missing_count ?? 0,
-                        checks: Object.entries(qcRes.summary.checks || {}).map(([k, n]) => `${k}=${n}`).join(', '),
-                      }, locale))}
-                    >
-                      <MessageSquare size={11} /> {t('hist.qcDiscuss', undefined, locale)}
-                    </button>
-                  </div>
-                  <div className="ocean-row">
-                    {Object.entries(qcRes.summary.checks).map(([k,n]) => <span key={k} className="ocean-pill">{k} {String(n)}</span>)}
-                    {qcRes.artifact_urls?.dataset_nc && <a className="ocean-btn ocean-btn-sm" href={qcRes.artifact_urls.dataset_nc} download>NetCDF</a>}
-                  </div>
-                  {qcRes.artifact_urls?.figure_png && <FigureStage imageUrl={qcRes.artifact_urls.figure_png} pdfUrl={qcRes.artifact_urls.figure_pdf} caption={'QC · ' + qcRes.summary.variable} />}
-                </>}
+                {qcRes && (() => {
+                  const qs = qcRes.summary;
+                  const qcLabel = (k: string) => {
+                    switch (k) {
+                      case 'missing': return t('hci.qc.missing', undefined, locale);
+                      case 'gross_range': return t('hci.qc.range', undefined, locale);
+                      case 'climatology_outlier': return t('hci.qc.clim', undefined, locale);
+                      case 'spike': return t('hci.qc.spike', undefined, locale);
+                      case 'flatline': return t('hci.qc.flatline', undefined, locale);
+                      case 'density_inversions': return t('hci.qc.inversion', undefined, locale);
+                      default: return k;
+                    }
+                  };
+                  return (
+                    <>
+                      <div className="ocean-row" style={{ justifyContent: 'space-between' }}>
+                        <strong>QARTOD · {qs.variable}</strong>
+                        <button
+                          type="button"
+                          className="ocean-btn ocean-btn-sm"
+                          onClick={() => void askAgent(t('prompt.qcDiagnose', {
+                            file: activeTargetLabel || 'dataset.nc',
+                            variable: qs.variable,
+                            fail: qs.fail_count ?? 0,
+                            suspect: qs.suspect_count ?? 0,
+                            missing: qs.missing_count ?? 0,
+                            checks: Object.entries(qs.checks || {}).map(([k, n]) => `${k}=${n}`).join(', '),
+                          }, locale))}
+                        >
+                          <MessageSquare size={11} /> {t('hist.qcDiscuss', undefined, locale)}
+                        </button>
+                      </div>
+                      <MetricStrip
+                        items={[
+                          { label: t('hci.qcValidPass', undefined, locale), value: `${qs.pass_pct}%`, unit: `${qs.pass_count}/${qs.valid_total}` },
+                          { label: t('hci.qcCoverage', undefined, locale), value: `${qs.coverage_pct ?? '—'}%`, unit: `${qs.valid_total}/${qs.total}` },
+                          { label: t('qc.kpi.suspect', undefined, locale), value: qs.suspect_count ?? 0 },
+                          { label: t('qc.kpi.fail', undefined, locale), value: qs.fail_count ?? 0 },
+                        ]}
+                      />
+                      <div className="ocean-row">
+                        {Object.entries(qs.checks || {}).map(([k, n]) => (
+                          <span key={k} className="ocean-pill" title={k}>{qcLabel(k)} {String(n)}</span>
+                        ))}
+                        {Array.isArray(qs.bounds) && qs.bounds.length === 2 && (
+                          <span className="ocean-muted ocean-mono" style={{ fontSize: 10.5 }}>
+                            [{qs.bounds[0]}, {qs.bounds[1]}] {formatUnits(qs.units)}
+                          </span>
+                        )}
+                        {qcRes.artifact_urls?.dataset_nc && <a className="ocean-btn ocean-btn-sm" href={qcRes.artifact_urls.dataset_nc} download>NetCDF</a>}
+                      </div>
+                      {qcRes.artifact_urls?.figure_png && <FigureStage imageUrl={qcRes.artifact_urls.figure_png} pdfUrl={qcRes.artifact_urls.figure_pdf} caption={'QC · ' + qs.variable} />}
+                    </>
+                  );
+                })()}
                 <div className="oc-var-grid">
                   {vars.map((v: any) => (
                     <div key={v.name} className="oc-var-card">
@@ -361,11 +393,34 @@ export function AnalysisModule({ state, ctx }: { state: StudioState; ctx: any })
                     <MetricStrip
                       items={[
                         { label: t('live.mean') + ' · ' + summaryRes.summary.weight_mode, value: summaryRes.summary.area_weighted_mean ?? summaryRes.summary.mean, unit: formatUnits(summaryRes.summary.units) },
-                        { label: t('data.kpi.stdDev', undefined, locale), value: summaryRes.summary.area_weighted_std ?? summaryRes.summary.std },
-                        { label: t('data.kpi.median', undefined, locale), value: summaryRes.summary.median ?? '—' },
-                        { label: t('data.kpi.missingCells', undefined, locale), value: summaryRes.summary.missing_cells ?? 0 },
+                        { label: t('data.kpi.stdDev', undefined, locale), value: summaryRes.summary.area_weighted_std ?? summaryRes.summary.std, unit: formatUnits(summaryRes.summary.units) },
+                        { label: t('data.kpi.median', undefined, locale), value: summaryRes.summary.median ?? '—', unit: formatUnits(summaryRes.summary.units) },
+                        {
+                          label: t('data.kpi.missingCells', undefined, locale),
+                          value: summaryRes.summary.total_cells
+                            ? `${summaryRes.summary.missing_cells ?? 0} / ${summaryRes.summary.total_cells}`
+                            : (summaryRes.summary.missing_cells ?? 0),
+                          unit: summaryRes.summary.missing_pct != null ? `${summaryRes.summary.missing_pct}%` : '',
+                        },
                       ]}
                     />
+                    <div className="oc-scope-strip ocean-mono">
+                      {summaryRes.summary.valid_cells != null && (
+                        <span>N={summaryRes.summary.valid_cells}</span>
+                      )}
+                      {summaryRes.summary.dims && summaryRes.summary.shape && (
+                        <span>{summaryRes.summary.dims.map((d: string, i: number) => `${d}(${summaryRes.summary.shape[i]})`).join('×')}</span>
+                      )}
+                      {summaryRes.summary.spatial_bounds && (
+                        <span>[{formatBoundsShort(summaryRes.summary.spatial_bounds)}]</span>
+                      )}
+                      {summaryRes.summary.time_range && (
+                        <span>{String(summaryRes.summary.time_range[0]).slice(0, 10)}→{String(summaryRes.summary.time_range[1]).slice(0, 10)}</span>
+                      )}
+                      {summaryRes.summary.depth_range && (
+                        <span>z: {summaryRes.summary.depth_range[0]}–{summaryRes.summary.depth_range[1]} {summaryRes.summary.depth_range[2]}</span>
+                      )}
+                    </div>
                   </div>
                 )}
               </>
@@ -563,26 +618,102 @@ export function AnalysisModule({ state, ctx }: { state: StudioState; ctx: any })
                   </div>
                 )}
                 {eventsRes?.summary && (
-                  <MetricStrip
-                    items={eventsRes.summary.mode === 'sst_anomaly'
-                      ? [
-                          { label: t('ext.kpi.warmEvents', undefined, locale), value: eventsRes.summary.warm_event_count ?? 0 },
-                          { label: t('ext.kpi.coldEvents', undefined, locale), value: eventsRes.summary.cold_event_count ?? 0 },
-                          { label: t('ext.kpi.warmPeak', undefined, locale), value: `+${eventsRes.summary.max_warm_anomaly_c ?? 0}`, unit: '°C' },
-                          { label: t('ext.kpi.coldPeak', undefined, locale), value: eventsRes.summary.max_cold_anomaly_c ?? 0, unit: '°C' },
-                        ]
-                      : eventsRes.summary.mode === 'hypoxia' ? [
-                          { label: t('ext.kpi.events'), value: eventsRes.summary.event_count },
-                          { label: t('live.minimum'), value: eventsRes.summary.min_observed, unit: formatUnits(eventsRes.summary.units) },
-                          { label: t('live.threshold'), value: eventsRes.summary.threshold, unit: formatUnits(eventsRes.summary.units) },
-                          { label: t('live.duration'), value: eventsRes.summary.max_duration_days, unit: 'd' },
-                        ] : [
-                          { label: t('ext.kpi.events', undefined, locale), value: eventsRes.summary.event_count },
-                          { label: t('ext.kpi.peak', undefined, locale), value: eventsRes.summary.max_intensity_c ?? 0, unit: '°C' },
-                          { label: t('live.duration'), value: eventsRes.summary.max_duration_days ?? 0, unit: 'd' },
-                          { label: t('ext.kpi.baseline', undefined, locale), value: eventsRes.summary.baseline_years ?? '—', unit: 'yr' },
-                        ]}
-                  />
+                  <>
+                    <MetricStrip
+                      items={eventsRes.summary.mode === 'sst_anomaly'
+                        ? [
+                            { label: t('ext.kpi.warmEvents', undefined, locale), value: eventsRes.summary.warm_event_count ?? 0 },
+                            { label: t('ext.kpi.coldEvents', undefined, locale), value: eventsRes.summary.cold_event_count ?? 0 },
+                            { label: t('ext.kpi.warmPeak', undefined, locale), value: `+${eventsRes.summary.max_warm_anomaly_c ?? 0}`, unit: '°C' },
+                            { label: t('ext.kpi.coldPeak', undefined, locale), value: eventsRes.summary.max_cold_anomaly_c ?? 0, unit: '°C' },
+                          ]
+                        : eventsRes.summary.mode === 'hypoxia' ? [
+                            { label: t('ext.kpi.events'), value: eventsRes.summary.event_count },
+                            { label: t('live.minimum'), value: eventsRes.summary.min_observed, unit: formatUnits(eventsRes.summary.units) },
+                            { label: t('live.threshold'), value: eventsRes.summary.threshold, unit: formatUnits(eventsRes.summary.units) },
+                            { label: t('live.duration'), value: eventsRes.summary.max_duration_days, unit: 'd' },
+                          ] : [
+                            { label: t('ext.kpi.events', undefined, locale), value: eventsRes.summary.event_count },
+                            { label: t('ext.kpi.peak', undefined, locale), value: eventsRes.summary.max_intensity_c ?? 0, unit: '°C' },
+                            { label: t('live.duration'), value: eventsRes.summary.max_duration_days ?? 0, unit: 'd' },
+                            { label: t('ext.kpi.baseline', undefined, locale), value: eventsRes.summary.baseline_years ?? '—', unit: 'yr' },
+                          ]}
+                    />
+                    <div className="oc-scope-strip ocean-mono">
+                      {eventsRes.summary.record_start && eventsRes.summary.record_end && (
+                        <span>{t('hci.evtRecordSpan', { start: eventsRes.summary.record_start, end: eventsRes.summary.record_end }, locale)}</span>
+                      )}
+                      {eventsRes.summary.baseline_start_used && eventsRes.summary.baseline_end_used && (
+                        <span>{t('hci.evtBaselineSpan', { start: eventsRes.summary.baseline_start_used, end: eventsRes.summary.baseline_end_used }, locale)}</span>
+                      )}
+                      {eventsRes.summary.plot_window_start && eventsRes.summary.plot_window_event_count != null && (
+                        <span>{t('hci.evtWindowNote', { start: eventsRes.summary.plot_window_start, end: eventsRes.summary.plot_window_end, n: eventsRes.summary.plot_window_event_count }, locale)}</span>
+                      )}
+                    </div>
+                    {Array.isArray(eventsRes.summary.events) && eventsRes.summary.events.length > 0 && (
+                      <div className="oc-events-wrap">
+                        <div className="ocean-row" style={{ justifyContent: 'space-between', marginBottom: 4 }}>
+                          <span className="oc-chip-label" style={{ margin: 0 }}>{t('hci.evtTableTitle', { n: eventsRes.summary.events.length }, locale)}</span>
+                          <button
+                            type="button"
+                            className="ocean-btn ocean-btn-sm ocean-btn-ghost"
+                            onClick={() => {
+                              const evList = eventsRes.summary.events as any[];
+                              const header = 'start,end,peak_or_type,duration_days,intensity_or_value,category_or_severity';
+                              const rows = evList.map(ev => [
+                                ev.start || '',
+                                ev.end || '',
+                                ev.peak_date || ev.polarity || '',
+                                ev.duration_days ?? '',
+                                ev.intensity_max_c ?? ev.peak_anomaly_c ?? ev.min_value ?? ev.peak_value ?? '',
+                                String(ev.category || ev.severity || '').replace(/,/g, ';'),
+                              ].join(','));
+                              const blob = new Blob([[header, ...rows].join('\n')], { type: 'text/csv;charset=utf-8;' });
+                              const url = URL.createObjectURL(blob);
+                              const a = document.createElement('a');
+                              a.href = url;
+                              a.download = `ocean-events-${eventsRes.summary.mode || 'mhw'}.csv`;
+                              a.click();
+                              setTimeout(() => URL.revokeObjectURL(url), 1000);
+                            }}
+                          >
+                            <Download size={11} /> CSV
+                          </button>
+                        </div>
+                        <div className="ocean-table-wrap oc-events-table">
+                          <table className="ocean-table">
+                            <thead>
+                              <tr>
+                                <th>{t('ext.colStart', undefined, locale)}</th>
+                                <th>{t('ext.colEnd', undefined, locale)}</th>
+                                <th>{t('ext.colDays', undefined, locale)}</th>
+                                <th>{t('ext.colSeverity', undefined, locale)}</th>
+                              </tr>
+                            </thead>
+                            <tbody>
+                              {(eventsRes.summary.events as any[]).map((ev, idx) => (
+                                <tr key={`${ev.start}-${idx}`}>
+                                  <td className="ocean-mono">{ev.start}</td>
+                                  <td className="ocean-mono">{ev.end}</td>
+                                  <td className="ocean-mono">{ev.duration_days}</td>
+                                  <td>
+                                    <span className="ocean-mono">
+                                      {ev.intensity_max_c ?? ev.peak_anomaly_c ?? ev.min_value ?? ev.peak_value ?? '—'}
+                                    </span>
+                                    {(ev.category || ev.severity) && (
+                                      <span className="ocean-muted" style={{ marginLeft: 5, fontSize: 10.5 }}>
+                                        {ev.category || ev.severity}
+                                      </span>
+                                    )}
+                                  </td>
+                                </tr>
+                              ))}
+                            </tbody>
+                          </table>
+                        </div>
+                      </div>
+                    )}
+                  </>
                 )}
               </>
             )}

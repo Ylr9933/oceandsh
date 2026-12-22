@@ -2725,3 +2725,247 @@ body[data-ds-dark-theme] .oc-tile-count.has-items {
   color: #0b334f;
   font-weight: 700;
 }
+
+/* ---- Usability, Disambiguation & Scientific Clarity Upgrades ---- */
+.oc-cwd-warn,
+.oc-undo-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin: 0 12px 6px;
+  padding: 7px 11px;
+  border-radius: 11px;
+  font-size: 11.5px;
+  font-weight: 600;
+  color: var(--oc-ink);
+}
+
+.oc-cwd-warn {
+  background: var(--oc-amber-soft);
+  border: 1.4px solid var(--oc-amber);
+}
+
+.oc-undo-bar {
+  background: var(--oc-sky);
+  border: 1.4px solid var(--oc-accent-border);
+}
+
+.oc-ds-disambig {
+  font-size: 10px;
+  color: var(--oc-ink-3);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.oc-picker-search {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 5px 8px;
+  margin-bottom: 6px;
+  border-radius: 9px;
+  border: 1.2px solid var(--oc-border-soft);
+  background: var(--oc-surface-alt);
+}
+
+.oc-picker-search input {
+  flex: 1;
+  min-width: 0;
+  border: none;
+  background: transparent;
+  color: var(--oc-ink);
+  font-size: 11.5px;
+  outline: none;
+}
+
+.oc-picker-item.is-focus {
+  outline: 1.5px solid var(--oc-accent);
+  background: var(--oc-hover);
+}
+
+.oc-card-toggle {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  border: none;
+  background: transparent;
+  padding: 0;
+  color: var(--oc-ink);
+  cursor: pointer;
+  font: inherit;
+  font-weight: 700;
+}
+
+.oc-bbox-editor {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr)) auto;
+  gap: 6px;
+  align-items: end;
+  padding: 8px 10px;
+  border-radius: 10px;
+  border: 1.2px solid var(--oc-border-soft);
+  background: var(--oc-surface-alt);
+}
+
+@container (max-width: 460px) {
+  .oc-bbox-editor {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}
+
+.oc-bbox-field {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  font-size: 10.5px;
+  font-weight: 700;
+  color: var(--oc-ink-2);
+}
+
+.oc-bbox-field input {
+  height: 28px;
+  padding: 0 7px;
+  font-size: 11.5px;
+}
+
+.oc-repo-toolbar {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.oc-repo-search {
+  flex: 1;
+  min-width: 0;
+  padding: 4px 10px;
+  min-height: 30px;
+}
+
+.oc-visual-workspace {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+.oc-visual-main,
+.oc-visual-controls {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  min-width: 0;
+}
+
+@container (min-width: 780px) {
+  .oc-visual-workspace {
+    display: grid;
+    grid-template-columns: minmax(0, 1.35fr) minmax(300px, 0.9fr);
+    align-items: start;
+    gap: 12px;
+  }
+}
+
+.oc-time-row {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.oc-time-row input[type="range"] {
+  flex: 1;
+  min-width: 0;
+}
+
+.oc-adv-panel {
+  border: 1.2px solid var(--oc-border-soft);
+  border-radius: 10px;
+  background: var(--oc-surface-alt);
+  padding: 6px 10px;
+}
+
+.oc-adv-panel summary {
+  cursor: pointer;
+  font-size: 11.5px;
+  font-weight: 700;
+  color: var(--oc-ink-2);
+}
+
+.oc-adv-body {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding-top: 8px;
+}
+
+.oc-compare-warn {
+  padding: 6px 12px;
+  font-size: 11px;
+  font-weight: 600;
+  color: var(--oc-amber);
+  background: var(--oc-amber-soft);
+  border-bottom: 1.2px solid var(--oc-border-soft);
+}
+
+.oc-lineage-group-label {
+  font-size: 10px;
+  font-weight: 700;
+  color: var(--oc-ink-3);
+  margin-right: 2px;
+}
+
+.oc-lineage-branch {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 4px;
+  padding-left: 14px;
+  border-left: 2px solid var(--oc-border-soft);
+  margin-left: 6px;
+}
+
+.oc-lineage-derived-name {
+  font-size: 10.5px;
+  font-weight: 700;
+  color: var(--oc-ink-2);
+}
+
+.oc-scope-strip {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px 12px;
+  padding: 6px 9px;
+  border-radius: 9px;
+  background: var(--oc-surface-alt);
+  border: 1px solid var(--oc-border-soft);
+  font-size: 10.5px;
+  color: var(--oc-ink-2);
+}
+
+.oc-events-wrap {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.oc-events-table {
+  max-height: 220px;
+  overflow-y: auto;
+  border: 1.2px solid var(--oc-border-soft);
+  border-radius: 10px;
+}
+
+.oc-events-table th {
+  position: sticky;
+  top: 0;
+  background: var(--oc-surface-alt);
+  z-index: 1;
+}
+
+.oc-metric-glossary {
+  font-size: 10.5px;
+  line-height: 1.45;
+  color: var(--oc-ink-3);
+  padding: 2px 2px 0;
+}

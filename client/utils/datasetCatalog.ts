@@ -228,3 +228,28 @@ export function formatBoundsShort(sb?: SpatialBoundsLike | null): string {
   if (!vals.every(Number.isFinite)) return '';
   return vals.map(v => Number(v.toFixed(1))).join(', ');
 }
+
+/**
+ * When multiple datasets share the same display name, return a concise folder + date tag
+ * (e.g. "benchmark/run-0412 · 12-22 13:05") so users can tell duplicates apart immediately.
+ */
+export function getDatasetDisambiguator(ds: WorkspaceDataset, allDatasets: WorkspaceDataset[]): string {
+  const label = getDatasetDisplayName(ds);
+  const dupCount = allDatasets.filter(d => getDatasetDisplayName(d) === label).length;
+  if (dupCount < 2) return '';
+  const rawPath = (ds.relativePath || ds.path || '').replace(/\\/g, '/');
+  const segs = rawPath.split('/').filter(Boolean);
+  const parents = segs.length > 1 ? segs.slice(Math.max(0, segs.length - 3), segs.length - 1).join('/') : '';
+  let shortDate = '';
+  if (ds.modifiedAt) {
+    const dt = new Date(ds.modifiedAt);
+    if (!Number.isNaN(dt.getTime())) {
+      const mm = String(dt.getMonth() + 1).padStart(2, '0');
+      const dd = String(dt.getDate()).padStart(2, '0');
+      const hh = String(dt.getHours()).padStart(2, '0');
+      const mi = String(dt.getMinutes()).padStart(2, '0');
+      shortDate = `${mm}-${dd} ${hh}:${mi}`;
+    }
+  }
+  return [parents, shortDate].filter(Boolean).join(' · ');
+}

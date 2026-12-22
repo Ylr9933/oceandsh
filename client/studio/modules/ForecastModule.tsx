@@ -5,8 +5,9 @@ import { DatasetPicker } from '../../components/DatasetPicker';
 import { FigureStage } from '../../components/FigureStage';
 import { NauticalCompassIcon } from '../../components/Icons';
 import { t, useLocale } from '../../i18n';
-import { executeStudioAction, patchStudio, selectScopedDataset, showToast, StudioState, togglePinRun } from '../../state/studioStore';
+import { ensureInspectLoaded, executeStudioAction, patchStudio, selectScopedDataset, showToast, StudioState, togglePinRun } from '../../state/studioStore';
 import { filterDatasetsForScope, isFlagVariableName } from '../../utils/datasetCatalog';
+import { formatUnits } from '../../utils/formatters';
 
 export function ForecastModule({ state, ctx }: { state: StudioState; ctx: any }) {
   const locale = useLocale();
@@ -25,6 +26,20 @@ export function ForecastModule({ state, ctx }: { state: StudioState; ctx: any })
     || grids.find(d => !d.isDerived && d.runAction !== 'forecast') || grids[0];
   const fields = (grid?.header?.variables || []).filter(v => v.dims.some(dim => /^(time|time_counter|date|t)$/i.test(dim)) && !isFlagVariableName(v.name));
   const field = fields.find(v => v.name === baselineVar)?.name || fields[0]?.name;
+  useEffect(() => {
+    if (grid?.path && !state.scopedInspectCache[grid.path]?.metadata) {
+      void ensureInspectLoaded(grid.path);
+    }
+  }, [grid?.path, state.scopedInspectCache]);
+  const gridMeta = grid?.path ? state.scopedInspectCache[grid.path]?.metadata : null;
+  const gridInitTimeRaw = gridMeta?.time_coverage?.end || (Array.isArray(gridMeta?.coord_values?.time) ? gridMeta.coord_values.time[gridMeta.coord_values.time.length - 1] : '');
+  const gridInitDate = gridInitTimeRaw ? String(gridInitTimeRaw).slice(0, 10) : '';
+  const projectedEndDate = useMemo(() => {
+    if (!gridInitDate) return '';
+    const d = Date.parse(gridInitDate);
+    if (Number.isNaN(d)) return '';
+    return new Date(d + days * 86400 * 1000).toISOString().slice(0, 10);
+  }, [gridInitDate, days]);
   const baseline = state.lastResults.forecast;
 
   const validHindcasts = useMemo(
@@ -148,34 +163,37 @@ export function ForecastModule({ state, ctx }: { state: StudioState; ctx: any })
               </button>
             </div>
           </>}
-          {evalRes && !scoresChanged && <div className="ocean-muted">{evalRes.summary.obs_var} · {evalRes.summary.units} · {evalRes.summary.weight_mode}</div>}
+          {evalRes && !scoresChanged && <div className="ocean-muted">{evalRes.summary.obs_var} · {formatUnits(evalRes.summary.units)} · {evalRes.summary.weight_mode}</div>}
           {evalRows.length > 0 && !scoresChanged && (
-            <div className="ocean-table-wrap">
-              <table className="ocean-table">
-                <thead>
-                  <tr>
-                    <th>{t('skill.colModel', undefined, locale)}</th>
-                    <th>N</th><th>Bias</th><th>MAE</th>
-                    <th>RMSE</th>
-                    <th>r</th>
-                    <th>ACC</th>
-                    <th>{t('skill.colSkill', undefined, locale)}</th>
-                  </tr>
-                </thead>
-                <tbody>
-                  {evalRows.map(([mName, m]) => (
-                    <tr key={mName}>
-                      <td><strong>{mName}</strong></td>
-                      <td>{m.n_paired}</td><td>{m.bias}</td><td>{m.mae}</td>
-                      <td className="ocean-mono">{m.rmse}</td>
-                      <td className="ocean-mono">{m.pearson_r ?? '—'}</td>
-                      <td className="ocean-mono">{m.acc ?? '—'}</td>
-                      <td className="ocean-mono">{m.skill_score ?? m.murphy_skill_score ?? '—'}</td>
+            <>
+              <div className="ocean-table-wrap">
+                <table className="ocean-table">
+                  <thead>
+                    <tr>
+                      <th>{t('skill.colModel', undefined, locale)}</th>
+                      <th>N</th><th>Bias</th><th>MAE</th>
+                      <th>RMSE</th>
+                      <th>r</th>
+                      <th>ACC</th>
+                      <th>{t('skill.colSkill', undefined, locale)}</th>
                     </tr>
-                  ))}
-                </tbody>
-              </table>
-            </div>
+                  </thead>
+                  <tbody>
+                    {evalRows.map(([mName, m]) => (
+                      <tr key={mName}>
+                        <td><strong>{mName}</strong></td>
+                        <td>{m.n_paired}</td><td>{m.bias}</td><td>{m.mae}</td>
+                        <td className="ocean-mono">{m.rmse}</td>
+                        <td className="ocean-mono">{m.pearson_r ?? '—'}</td>
+                        <td className="ocean-mono">{m.acc ?? '—'}</td>
+                        <td className="ocean-mono">{m.skill_score ?? m.murphy_skill_score ?? '—'}</td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+              <div className="oc-metric-glossary">{t('hci.evalGlossary', undefined, locale)}</div>
+            </>
           )}
         </div>
       </div>
@@ -191,6 +209,11 @@ export function ForecastModule({ state, ctx }: { state: StudioState; ctx: any })
             <div className="oc-chip-group">
               {fields.map(v => <button className={'oc-chip' + (field === v.name ? ' is-on' : '')} key={v.name} onClick={() => setBaselineVar(v.name)}>{v.name}</button>)}
             </div>
+            {gridInitDate && (
+              <div className="oc-scope-strip ocean-mono">
+                <span>{t('hci.persistInitDate', { init: gridInitDate, valid: projectedEndDate || '—', n: days }, locale)}</span>
+              </div>
+            )}
             <div className="oc-chip-group">
               {[1, 3, 7, 10, 30].map(n => <button className={'oc-chip' + (days === n ? ' is-on tone-sun' : '')} key={n} onClick={() => setDays(n)}>{t('v5.fcst.leadDays', {n})}</button>)}
               <button className="ocean-btn ocean-btn-primary" disabled={!!state.busyAction} onClick={() => void runBaseline()}>{t('fmt.tool.ocean_forecast')}</button>

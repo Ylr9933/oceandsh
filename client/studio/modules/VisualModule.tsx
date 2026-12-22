@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useState } from 'react';
-import { MessageSquare, Play } from 'lucide-react';
+import { ChevronLeft, ChevronRight, MessageSquare, Play } from 'lucide-react';
 import { sendToAgent } from '../../api/client';
 import { DatasetPicker } from '../../components/DatasetPicker';
 import { FigureStage } from '../../components/FigureStage';
@@ -27,6 +27,10 @@ export function VisualModule({ state, ctx }: { state: StudioState; ctx: any }) {
   const [alongLon, setAlongLon] = useState(true);
   const [sliceIndex, setSliceIndex] = useState<number>();
   const [cmapName, setCmapName] = useState('auto');
+  const [scaleMode, setScaleMode] = useState<'robust' | 'full' | 'manual'>('robust');
+  const [manualVmin, setManualVmin] = useState('');
+  const [manualVmax, setManualVmax] = useState('');
+  const [quiverStep, setQuiverStep] = useState<string>('auto');
   const [compareMode, setCompareMode] = useState(false);
   const [compareIds, setCompareIds] = useState<string[]>([]);
 
@@ -127,6 +131,9 @@ export function VisualModule({ state, ctx }: { state: StudioState; ctx: any }) {
     || (hasDepth && depthIndex !== (renderedParams.depth_index ?? 0))
     || (plotKind === 'section' && sb && ((alongLon ? sb.lon_name : sb.lat_name) !== (renderedParams.axis || sb.lon_name) || (renderedParams.slice_index != null && sectionIndex !== renderedParams.slice_index)))
     || (plotKind !== 'timeseries' && cmapName !== (renderedParams.cmap || 'auto'))
+    || (plotKind !== 'timeseries' && scaleMode !== (renderedParams.scale_mode || (plotKind === 'section' ? 'full' : 'robust')))
+    || (plotKind !== 'timeseries' && scaleMode === 'manual' && (manualVmin !== String(renderedParams.vmin ?? '') || manualVmax !== String(renderedParams.vmax ?? '')))
+    || (plotKind === 'currents' && quiverStep !== String(renderedParams.quiver_step ?? 'auto'))
   ));
 
   const roiNarrowsFile = Boolean(targetMeta?.grid_geometry === 'rectilinear_1d' && doesRoiNarrowDataset(state.bbox, sb));
@@ -139,7 +146,16 @@ export function VisualModule({ state, ctx }: { state: StudioState; ctx: any }) {
       setCompareMode(false);
       return;
     }
-    const seed = plotRuns.slice(0, 2).map(r => r.runId);
+    const anchor = (currentRunId && plotRuns.find(r => r.runId === currentRunId)) || plotRuns[0];
+    let seed: string[] = [];
+    if (anchor) {
+      const aKind = anchor.summary?.kind || 'map';
+      const aVar = anchor.summary?.bg_var || anchor.summary?.variable || anchor.params?.variable || '';
+      const sameBoth = plotRuns.find(r => r.runId !== anchor.runId && (r.summary?.kind || 'map') === aKind && (r.summary?.bg_var || r.summary?.variable || r.params?.variable || '') === aVar);
+      const sameKind = plotRuns.find(r => r.runId !== anchor.runId && (r.summary?.kind || 'map') === aKind);
+      const mate = sameBoth || sameKind || plotRuns.find(r => r.runId !== anchor.runId);
+      seed = mate ? [anchor.runId, mate.runId] : [anchor.runId];
+    }
     setCompareIds(seed);
     setCompareMode(true);
   }
@@ -156,6 +172,14 @@ export function VisualModule({ state, ctx }: { state: StudioState; ctx: any }) {
     if (!targetPath || !selected) return;
     if (plotKind === 'section' && (!targetMeta || !sb)) return;
     if (plotKind === 'currents' && uVar === vVar) return;
+    if (plotKind !== 'timeseries' && scaleMode === 'manual') {
+      const lo = Number(manualVmin);
+      const hi = Number(manualVmax);
+      if (manualVmin.trim() && manualVmax.trim() && (!Number.isFinite(lo) || !Number.isFinite(hi) || lo >= hi)) {
+        showToast(t('hci.scaleInvalid', undefined, locale));
+        return;
+      }
+    }
     setCompareMode(false);
     await executeStudioAction('plot', {
       path: targetPath,
@@ -165,7 +189,11 @@ export function VisualModule({ state, ctx }: { state: StudioState; ctx: any }) {
       depth_index: depthIndex,
       ...(plotKind === 'section' && sb ? { axis: alongLon ? sb.lon_name : sb.lat_name, slice_index: sectionIndex } : {}),
       ...(plotKind === 'currents' ? { u_var: uVar, v_var: vVar, bg_var: background } : {}),
+      ...(plotKind === 'currents' && quiverStep !== 'auto' ? { quiver_step: Number(quiverStep) } : {}),
       ...(plotKind !== 'timeseries' && cmapName !== 'auto' ? { cmap: cmapName } : {}),
+      ...(plotKind !== 'timeseries' ? { scale_mode: scaleMode } : {}),
+      ...(plotKind !== 'timeseries' && scaleMode === 'manual' && manualVmin.trim() ? { vmin: Number(manualVmin) } : {}),
+      ...(plotKind !== 'timeseries' && scaleMode === 'manual' && manualVmax.trim() ? { vmax: Number(manualVmax) } : {}),
     });
   }
 
@@ -222,6 +250,10 @@ export function VisualModule({ state, ctx }: { state: StudioState; ctx: any }) {
     setAlongLon(!params.axis || params.axis !== sb?.lat_name);
     setSliceIndex(params.slice_index);
     setCmapName(params.cmap || 'auto');
+    setScaleMode(params.scale_mode || (plotKind === 'section' ? 'full' : 'robust'));
+    setManualVmin(params.vmin != null ? String(params.vmin) : '');
+    setManualVmax(params.vmax != null ? String(params.vmax) : '');
+    setQuiverStep(params.quiver_step != null ? String(params.quiver_step) : 'auto');
   }, [targetPath, plotRes, targetMeta]);
 
   async function loadBenchmark() {
@@ -260,7 +292,8 @@ export function VisualModule({ state, ctx }: { state: StudioState; ctx: any }) {
         : 'explore.noDatasetDesc';
 
   return (
-    <div style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>
+    <div className="oc-visual-workspace">
+      <div className="oc-visual-main">
       {compareMode && compareRunA && compareRunB ? (
         <FigureCompareStage
           runA={compareRunA}
@@ -313,7 +346,9 @@ export function VisualModule({ state, ctx }: { state: StudioState; ctx: any }) {
         onAskAgent={run => void askAboutPlotRun(run)}
         onCompareRecent={pair => void compareTwoPlots(pair)}
       />
+      </div>
 
+      <div className="oc-visual-controls">
       <div className="oc-card">
         <div className="oc-card-h">
           <span className="ocean-card-title">
@@ -448,7 +483,27 @@ export function VisualModule({ state, ctx }: { state: StudioState; ctx: any }) {
                         <span>{t('explore.timeLabel', undefined, locale)}</span>
                         <span className="ocean-mono">{String(coords.time?.[timeIndex] ?? '#' + timeIndex).slice(0, 16)} ({timeIndex + 1}/{nTime})</span>
                       </div>
-                      <input type="range" min={0} max={nTime - 1} value={timeIndex} aria-label={t('explore.timeLabel')} onChange={e => patchStudio({ activeTimeIndex: Number(e.target.value) })} />
+                      <div className="oc-time-row">
+                        <button
+                          type="button"
+                          className="oc-mini-icon-btn"
+                          disabled={timeIndex <= 0}
+                          aria-label={t('hci.prevStep', undefined, locale)}
+                          onClick={() => patchStudio({ activeTimeIndex: Math.max(0, timeIndex - 1) })}
+                        >
+                          <ChevronLeft size={13} />
+                        </button>
+                        <input type="range" min={0} max={nTime - 1} value={timeIndex} aria-label={t('explore.timeLabel')} onChange={e => patchStudio({ activeTimeIndex: Number(e.target.value) })} />
+                        <button
+                          type="button"
+                          className="oc-mini-icon-btn"
+                          disabled={timeIndex >= nTime - 1}
+                          aria-label={t('hci.nextStep', undefined, locale)}
+                          onClick={() => patchStudio({ activeTimeIndex: Math.min(nTime - 1, timeIndex + 1) })}
+                        >
+                          <ChevronRight size={13} />
+                        </button>
+                      </div>
                     </div>
                   )}
                   {hasDepth && (
@@ -470,6 +525,64 @@ export function VisualModule({ state, ctx }: { state: StudioState; ctx: any }) {
                   </button>
                 ))}
               </div>}
+              {plotKind !== 'timeseries' && (
+                <details className="oc-adv-panel">
+                  <summary>{t('hci.advScaleTitle', undefined, locale)}</summary>
+                  <div className="oc-adv-body">
+                    <div className="oc-chip-label">{t('hci.scaleModeLabel', undefined, locale)}</div>
+                    <div className="oc-chip-group">
+                      {(['robust', 'full', 'manual'] as const).map(sm => (
+                        <button
+                          key={sm}
+                          type="button"
+                          className={`oc-chip oc-chip-xs ${scaleMode === sm ? 'is-on tone-sun' : ''}`}
+                          onClick={() => {
+                            setScaleMode(sm);
+                            if (sm === 'manual' && !manualVmin && !manualVmax) {
+                              const lim = plotRes?.summary?.color_limits || (plotRes?.summary?.overlay_meta ? [plotRes.summary.overlay_meta.vmin, plotRes.summary.overlay_meta.vmax] : null);
+                              if (Array.isArray(lim) && lim.length === 2) {
+                                setManualVmin(String(lim[0]));
+                                setManualVmax(String(lim[1]));
+                              }
+                            }
+                          }}
+                        >
+                          {t(sm === 'robust' ? 'hci.scaleRobust' : sm === 'full' ? 'hci.scaleFull' : 'hci.scaleManual', undefined, locale)}
+                        </button>
+                      ))}
+                    </div>
+                    {scaleMode === 'manual' && (
+                      <div className="ocean-grid-2">
+                        <label className="oc-bbox-field">
+                          <span>vmin</span>
+                          <input type="number" step="any" className="ocean-input ocean-mono" value={manualVmin} onChange={e => setManualVmin(e.target.value)} placeholder="auto" />
+                        </label>
+                        <label className="oc-bbox-field">
+                          <span>vmax</span>
+                          <input type="number" step="any" className="ocean-input ocean-mono" value={manualVmax} onChange={e => setManualVmax(e.target.value)} placeholder="auto" />
+                        </label>
+                      </div>
+                    )}
+                    {plotKind === 'currents' && (
+                      <>
+                        <div className="oc-chip-label">{t('hci.quiverDensity', undefined, locale)}</div>
+                        <div className="oc-chip-group">
+                          {([['auto', 'hci.quiverAuto'], ['1', 'hci.quiverDense'], ['2', 'hci.quiverMed'], ['4', 'hci.quiverSparse']] as const).map(([val, lblKey]) => (
+                            <button
+                              key={val}
+                              type="button"
+                              className={`oc-chip oc-chip-xs ${quiverStep === val ? 'is-on tone-mint' : ''}`}
+                              onClick={() => setQuiverStep(val)}
+                            >
+                              {t(lblKey, undefined, locale)}
+                            </button>
+                          ))}
+                        </div>
+                      </>
+                    )}
+                  </div>
+                </details>
+              )}
               {targetMeta && !selected && <span className="ocean-warning-box">{t('live.noData')}</span>}
               {!targetMeta && plotKind === 'section' && <span className="ocean-muted" style={{ fontSize: 11.5 }}>{t('topbar.analyzing', undefined, locale)}</span>}
               <div className="ocean-row">
@@ -488,6 +601,7 @@ export function VisualModule({ state, ctx }: { state: StudioState; ctx: any }) {
             </>
           )}
         </div>
+      </div>
       </div>
     </div>
   );
