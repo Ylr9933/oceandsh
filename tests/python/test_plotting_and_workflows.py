@@ -12,10 +12,24 @@ def test_all_publication_figures(tmp_path: Path):
     sample = dispatch_action("sample", {}, cwd=tmp_path)
     files = sample["summary"]["files"]
 
-    # 1. Spatial SST map
+    # 1. Spatial SST map (default robust + explicit manual scale)
     m_fig = dispatch_action("plot", {"path": files["spatial_field"], "kind": "map", "variable": "sst"}, cwd=tmp_path)
     assert Path(m_fig["artifacts"]["figure_png"]).stat().st_size > 5000
     assert Path(m_fig["artifacts"]["figure_pdf"]).stat().st_size > 2000
+    m_man = dispatch_action(
+        "plot",
+        {"path": files["spatial_field"], "kind": "map", "variable": "sst", "scale_mode": "manual", "vmin": 26.0, "vmax": 31.0},
+        cwd=tmp_path,
+    )
+    assert m_man["summary"]["scale_mode"] == "manual"
+    assert m_man["summary"]["color_limits"] == [26.0, 31.0]
+
+    # 1b. Summary scope metadata
+    sum_res = dispatch_action("summary", {"path": files["spatial_field"], "variable": "sst"}, cwd=tmp_path)
+    assert sum_res["summary"]["dims"] == ["time", "lat", "lon"]
+    assert len(sum_res["summary"]["shape"]) == 3
+    assert "spatial_bounds" in sum_res["summary"]
+    assert "time_range" in sum_res["summary"]
 
     # 2. Current vectors over zero-centered diverging SSH
     c_fig = dispatch_action("plot", {"path": files["spatial_field"], "kind": "currents", "u_var": "u", "v_var": "v", "bg_var": "ssh"}, cwd=tmp_path)
@@ -33,6 +47,8 @@ def test_all_publication_figures(tmp_path: Path):
     # 4. Hobday MHW timeline
     e_fig = dispatch_action("events", {"path": files["extremes_series"], "mode": "mhw", "variable": "sst", "plot": True}, cwd=tmp_path)
     assert Path(e_fig["artifacts"]["figure_png"]).stat().st_size > 5000
+    assert "record_start" in e_fig["summary"] and "record_end" in e_fig["summary"]
+    assert "plot_window_start" in e_fig["summary"] and "plot_window_event_count" in e_fig["summary"]
 
     # 4b. Diverging SST anomaly episodes (warm & cold Z-score departures)
     anom_fig = dispatch_action(
@@ -129,6 +145,26 @@ def test_codegen_reproduction_and_report(tmp_path: Path):
     assert "data:image/png;base64," in html_text
     assert "SCS Warm Pool Study" in html_text
     assert "Reproducible Code Evidence" in html_text
+
+    # Structured scientific ordering & HTML tables (evaluate passed first, summary passed last)
+    sum_run = dispatch_action("summary", {"path": files["spatial_field"], "variable": "sst"}, cwd=tmp_path)
+    ev_run = dispatch_action("events", {"path": files["extremes_series"], "mode": "mhw", "variable": "sst", "plot": False}, cwd=tmp_path)
+    eval_run = dispatch_action(
+        "evaluate",
+        {"path": files["forecast_hindcast"], "obs_var": "obs_sst", "model_vars": ["model_xihe", "model_hycom"], "plot": False},
+        cwd=tmp_path,
+    )
+    rep2 = dispatch_action(
+        "report",
+        {"manifests": [eval_run["manifest"]["manifest_path"], ev_run["manifest"]["manifest_path"], sum_run["manifest"]["manifest_path"]], "title": "Structured Dossier"},
+        cwd=tmp_path,
+    )
+    html2 = Path(rep2["artifacts"]["report_html"]).read_text(encoding="utf-8")
+    assert html2.index("Summary — sst") < html2.index("Evaluate")
+    assert "<h3>Model Comparison</h3>" in html2
+    assert "<h3>Detected Events" in html2
+    assert '{"n_paired"' not in html2
+    assert "&quot;n_paired&quot;" not in html2.split("<details")[0]
 
 
 def test_oceangraph_bridge_local_and_xihe(tmp_path: Path):

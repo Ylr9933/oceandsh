@@ -86,6 +86,33 @@ def _export_map_overlay(lons: np.ndarray, lats: np.ndarray, arr: np.ndarray, cma
     return out_path
 
 
+def _resolve_color_limits(
+    arr: np.ndarray,
+    params: dict[str, Any],
+    default_mode: str = "robust",
+) -> tuple[float, float, np.ndarray, str]:
+    """Resolve color scale limits according to scale_mode ('robust' | 'full' | 'manual')."""
+    mode = str(params.get("scale_mode") or default_mode).strip().lower()
+    if mode not in {"robust", "full", "manual"}:
+        mode = "robust"
+    valid = arr[np.isfinite(arr)]
+    data_lo, data_hi = (float(np.min(valid)), float(np.max(valid))) if valid.size else (0.0, 1.0)
+    if mode == "manual":
+        raw_lo = params.get("vmin")
+        raw_hi = params.get("vmax")
+        lo = float(raw_lo) if raw_lo is not None and str(raw_lo).strip() != "" else data_lo
+        hi = float(raw_hi) if raw_hi is not None and str(raw_hi).strip() != "" else data_hi
+        if not (np.isfinite(lo) and np.isfinite(hi)) or lo >= hi:
+            raise ValueError("Manual color scale requires finite vmin < vmax.")
+        return lo, hi, np.zeros(arr.shape, dtype=bool), "manual"
+    if mode == "full":
+        if data_lo >= data_hi:
+            data_hi = data_lo + 1e-6
+        return data_lo, data_hi, np.zeros(arr.shape, dtype=bool), "full"
+    lo, hi, out_mask = _robust_limits(arr)
+    return lo, hi, out_mask, "robust"
+
+
 def render_ocean_plot(params: dict[str, Any], cwd: str | Path | None = None) -> dict[str, Any]:
     """Render publication-grade spatial map, currents quiver field, vertical section, or time series."""
     apply_editorial_style()
@@ -103,6 +130,8 @@ def render_ocean_plot(params: dict[str, Any], cwd: str | Path | None = None) -> 
     overlay_meta: dict[str, Any] | None = None
     spatial_bounds: dict[str, float] | None = None
     bg_used: str | None = None
+    color_limits: list[float] | None = None
+    scale_mode_used: str | None = None
 
     ds = open_netcdf_dataset(path)
     try:
@@ -145,10 +174,11 @@ def render_ocean_plot(params: dict[str, Any], cwd: str | Path | None = None) -> 
                 bg_da, _ = _select_slice(ds[bg_var], time_idx, depth_idx, time_name, vert_name)
                 bg_arr = np.asarray(bg_da.transpose(lat_name, lon_name).values, dtype=float)
                 cmap = pick_cmap(bg_var, cmap_name)
-                lo, hi, _ = _robust_limits(bg_arr)
-                if is_diverging_cmap(cmap) and lo < 0.0 < hi:
+                lo, hi, _, scale_mode_used = _resolve_color_limits(bg_arr, params)
+                if scale_mode_used != "manual" and is_diverging_cmap(cmap) and lo < 0.0 < hi:
                     bound = max(abs(lo), abs(hi))
                     lo, hi = -bound, bound
+                color_limits = [round(float(lo), 4), round(float(hi), 4)]
                 mesh = ax.pcolormesh(lons, lats, bg_arr, shading="auto", cmap=cmap, vmin=lo, vmax=hi, zorder=1)
                 units = format_units(ds[bg_var].attrs.get("units"))
                 cb_label = f"{bg_var} [{units}]" if units else bg_var
@@ -163,7 +193,13 @@ def render_ocean_plot(params: dict[str, Any], cwd: str | Path | None = None) -> 
                 }
             else:
                 cmap = pick_cmap("speed", cmap_name)
-                lo, hi = 0.0, max(0.2, float(np.nanpercentile(speed[np.isfinite(speed)], 98)) if np.any(np.isfinite(speed)) else 1.0)
+                raw_mode = str(params.get("scale_mode") or "robust").strip().lower()
+                if raw_mode in {"manual", "full"}:
+                    lo, hi, _, scale_mode_used = _resolve_color_limits(speed, params)
+                else:
+                    lo, hi = 0.0, max(0.2, float(np.nanpercentile(speed[np.isfinite(speed)], 98)) if np.any(np.isfinite(speed)) else 1.0)
+                    scale_mode_used = "robust"
+                color_limits = [round(float(lo), 4), round(float(hi), 4)]
                 mesh = ax.pcolormesh(lons, lats, speed, shading="auto", cmap=cmap, vmin=lo, vmax=hi, zorder=1)
                 cb_label = f"Current Speed [{u_unit}]"
                 title = "Ocean Current Velocity"
@@ -183,8 +219,14 @@ def render_ocean_plot(params: dict[str, Any], cwd: str | Path | None = None) -> 
             cbar = fig.colorbar(mesh, ax=ax, pad=0.025, extend="both", shrink=0.92)
             cbar.set_label(cb_label)
 
-            step_x = max(1, len(lons) // 18)
-            step_y = max(1, len(lats) // 18)
+            raw_qstep = params.get("quiver_step")
+            if raw_qstep is not None and str(raw_qstep).strip() != "":
+                q_step = max(1, int(raw_qstep))
+                step_x = q_step
+                step_y = q_step
+            else:
+                step_x = max(1, len(lons) // 18)
+                step_y = max(1, len(lats) // 18)
             ref_speed = round(float(np.nanpercentile(speed[np.isfinite(speed)], 90)), 2) if np.any(np.isfinite(speed)) else 0.5
             ref_speed = max(ref_speed, 0.1)
             q = ax.quiver(
@@ -236,7 +278,13 @@ def render_ocean_plot(params: dict[str, Any], cwd: str | Path | None = None) -> 
 
             fig, ax = plt.subplots(figsize=(8.6, 5.2))
             cmap = pick_cmap(var_name, cmap_name)
-            cf = ax.contourf(x_vals, z_vals, arr, levels=20, cmap=cmap, extend="both")
+            lo, hi, _, scale_mode_used = _resolve_color_limits(arr, params, default_mode="full")
+            if scale_mode_used != "manual" and is_diverging_cmap(cmap) and lo < 0.0 < hi:
+                bound = max(abs(lo), abs(hi))
+                lo, hi = -bound, bound
+            color_limits = [round(float(lo), 4), round(float(hi), 4)]
+            levels = np.linspace(lo, hi, 21) if (scale_mode_used in {"manual", "full"} and hi > lo) else 20
+            cf = ax.contourf(x_vals, z_vals, arr, levels=levels, cmap=cmap, extend="both")
             cs = ax.contour(x_vals, z_vals, arr, levels=8, colors="#1E293B", linewidths=0.55, alpha=0.55)
             ax.clabel(cs, inline=True, fontsize=7.5, fmt="%.1f")
             if vert.get("positive") != "up":
@@ -309,7 +357,7 @@ def render_ocean_plot(params: dict[str, Any], cwd: str | Path | None = None) -> 
             lons = np.asarray(ds[lon_name].values, dtype=float)
             lats = np.asarray(ds[lat_name].values, dtype=float)
 
-            lo, hi, out_mask = _robust_limits(arr)
+            lo, hi, out_mask, scale_mode_used = _resolve_color_limits(arr, params)
             n_clipped = int(np.sum(out_mask))
             if n_clipped > 0:
                 notes.append(f"{n_clipped} extreme outlier(s) clipped & flagged (\u25b3)")
@@ -317,9 +365,10 @@ def render_ocean_plot(params: dict[str, Any], cwd: str | Path | None = None) -> 
 
             fig, ax = plt.subplots(figsize=(8.6, 5.6))
             cmap = pick_cmap(var_name, cmap_name)
-            if is_diverging_cmap(cmap) and lo < 0.0 < hi:
+            if scale_mode_used != "manual" and is_diverging_cmap(cmap) and lo < 0.0 < hi:
                 bound = max(abs(lo), abs(hi))
                 lo, hi = -bound, bound
+            color_limits = [round(float(lo), 4), round(float(hi), 4)]
             mesh = ax.pcolormesh(lons, lats, arr, shading="auto", cmap=cmap, vmin=lo, vmax=hi, zorder=1)
             if params.get("contours", True) and np.sum(np.isfinite(arr)) >= 12:
                 try:
@@ -374,6 +423,10 @@ def render_ocean_plot(params: dict[str, Any], cwd: str | Path | None = None) -> 
             summary["overlay_meta"] = overlay_meta
         if spatial_bounds:
             summary["spatial_bounds"] = spatial_bounds
+        if color_limits:
+            summary["color_limits"] = color_limits
+        if scale_mode_used:
+            summary["scale_mode"] = scale_mode_used
     finally:
         ds.close()
 

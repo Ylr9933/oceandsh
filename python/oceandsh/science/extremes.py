@@ -193,6 +193,8 @@ def detect_extremes(params: dict[str, Any], cwd: str | Path | None = None) -> di
                 "variable": var_name,
                 "units": units_attr,
                 "baseline_years": round(span_years, 2),
+                "baseline_start_used": str(params.get("baseline_start") or dates[0].strftime("%Y-%m-%d")),
+                "baseline_end_used": str(params.get("baseline_end") or dates[-1].strftime("%Y-%m-%d")),
                 "percentile": pct,
                 "event_count": len(events),
                 "max_duration_days": max((e["duration_days"] for e in events), default=0),
@@ -293,6 +295,8 @@ def detect_extremes(params: dict[str, Any], cwd: str | Path | None = None) -> di
                 "variable": var_name,
                 "units": units_attr,
                 "baseline_years": round(span_years, 2),
+                "baseline_start_used": str(params.get("baseline_start") or dates[0].strftime("%Y-%m-%d")),
+                "baseline_end_used": str(params.get("baseline_end") or dates[-1].strftime("%Y-%m-%d")),
                 "threshold_sigma": threshold_sigma,
                 "sigma_c": round(std_anom, 3),
                 "event_count": len(events),
@@ -336,6 +340,22 @@ def detect_extremes(params: dict[str, Any], cwd: str | Path | None = None) -> di
                 "total_event_days": sum(e["duration_days"] for e in events),
                 "events": events[:20],
             }
+        # Annotate full record span vs displayed figure window (diagnostics.py plots final 730 days)
+        record_start = dates[0].strftime("%Y-%m-%d")
+        record_end = dates[-1].strftime("%Y-%m-%d")
+        win_start_dt = dates[-730] if len(dates) > 730 else dates[0]
+        win_start = win_start_dt.strftime("%Y-%m-%d")
+        win_end = record_end
+        win_events = [
+            e for e in events
+            if str(e.get("end", "")) >= win_start and str(e.get("start", "")) <= win_end
+        ]
+        summary["record_start"] = record_start
+        summary["record_end"] = record_end
+        summary["record_days"] = int(len(dates))
+        summary["plot_window_start"] = win_start
+        summary["plot_window_end"] = win_end
+        summary["plot_window_event_count"] = len(win_events)
     finally:
         ds.close()
 

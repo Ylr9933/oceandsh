@@ -10,6 +10,123 @@ from pathlib import Path
 from typing import Any
 
 from ..core.provenance import create_run_dir, verify_manifest, write_manifest
+from ..plotting.style import format_units
+
+SECTION_ORDER: dict[str, int] = {
+    "inspect": 10,
+    "subset": 20,
+    "quality": 30,
+    "summary": 40,
+    "argo": 50,
+    "events": 60,
+    "plot": 70,
+    "forecast": 80,
+    "evaluate": 90,
+    "code": 95,
+    "run_code": 96,
+    "reproduce": 97,
+}
+
+
+def _render_models_table(models: dict[str, Any]) -> tuple[list[str], str]:
+    md = [
+        "",
+        "| Model | N | Bias | MAE | RMSE | r | ACC | Skill |",
+        "|---|---|---|---|---|---|---|---|",
+    ]
+    rows = []
+    for name, m in models.items():
+        if not isinstance(m, dict):
+            continue
+        skill = m.get("skill_score", m.get("murphy_skill_score", "-"))
+        vals = [
+            str(name),
+            str(m.get("n_paired", "-")),
+            str(m.get("bias", "-")),
+            str(m.get("mae", "-")),
+            str(m.get("rmse", "-")),
+            str(m.get("pearson_r", "-")),
+            str(m.get("acc", "-")),
+            str(skill if skill is not None else "-"),
+        ]
+        md.append("| " + " | ".join(vals) + " |")
+        rows.append("<tr>" + "".join(f"<td>{html.escape(v)}</td>" for v in vals) + "</tr>")
+    html_tbl = (
+        "<table class='data-table'><thead><tr>"
+        "<th>Model</th><th>N</th><th>Bias</th><th>MAE</th><th>RMSE</th><th>r</th><th>ACC</th><th>Skill</th>"
+        f"</tr></thead><tbody>{''.join(rows)}</tbody></table>"
+    )
+    return md, html_tbl
+
+
+def _render_events_table(events: list[Any]) -> tuple[list[str], str]:
+    md = [
+        "",
+        "| Start | End | Peak / Min | Days | Intensity / Value | Category / Severity |",
+        "|---|---|---|---|---|---|",
+    ]
+    rows = []
+    for ev in events:
+        if not isinstance(ev, dict):
+            continue
+        peak_dt = str(ev.get("peak_date") or ev.get("polarity") or "-")
+        intensity = ev.get("intensity_max_c", ev.get("peak_anomaly_c", ev.get("min_value", ev.get("peak_value", "-"))))
+        cat = str(ev.get("category") or ev.get("severity") or "-")
+        vals = [
+            str(ev.get("start", "-")),
+            str(ev.get("end", "-")),
+            peak_dt,
+            str(ev.get("duration_days", "-")),
+            str(intensity),
+            cat,
+        ]
+        md.append("| " + " | ".join(vals) + " |")
+        rows.append("<tr>" + "".join(f"<td>{html.escape(v)}</td>" for v in vals) + "</tr>")
+    html_tbl = (
+        "<table class='data-table'><thead><tr>"
+        "<th>Start</th><th>End</th><th>Peak / Type</th><th>Days</th><th>Intensity / Value</th><th>Category / Severity</th>"
+        f"</tr></thead><tbody>{''.join(rows)}</tbody></table>"
+    )
+    return md, html_tbl
+
+
+def _render_checks_table(checks: dict[str, Any]) -> tuple[list[str], str]:
+    labels = {
+        "missing": "Missing / Masked",
+        "gross_range": "Gross Range Fail",
+        "climatology_outlier": "Climatology Outlier (MAD)",
+        "spike": "3-Point Spike",
+        "flatline": "Flat-line / Stuck",
+        "density_inversions": "Density Inversions (N² < 0)",
+    }
+    md = ["", "| QARTOD Check | Count |", "|---|---|"]
+    rows = []
+    for k, v in checks.items():
+        lbl = labels.get(k, str(k).replace("_", " ").title())
+        md.append(f"| {lbl} | `{v}` |")
+        rows.append(f"<tr><td>{html.escape(lbl)}</td><td>{html.escape(str(v))}</td></tr>")
+    html_tbl = f"<table class='data-table'><thead><tr><th>QARTOD Check</th><th>Count</th></tr></thead><tbody>{''.join(rows)}</tbody></table>"
+    return md, html_tbl
+
+
+def _render_variables_table(variables: list[Any]) -> tuple[list[str], str]:
+    md = ["", "| Variable | Dims | Units | Missing % |", "|---|---|---|---|"]
+    rows = []
+    for v in variables:
+        if not isinstance(v, dict):
+            continue
+        dims = "×".join(str(d) for d in (v.get("dims") or [])) or "scalar"
+        units = format_units(v.get("units")) if v.get("units") else "-"
+        miss = f"{v.get('missing_pct')}%" if v.get("missing_pct") is not None else "-"
+        vals = [str(v.get("name", "-")), dims, units, miss]
+        md.append("| " + " | ".join(vals) + " |")
+        rows.append("<tr>" + "".join(f"<td>{html.escape(val)}</td>" for val in vals) + "</tr>")
+    html_tbl = (
+        "<table class='data-table'><thead><tr>"
+        "<th>Variable</th><th>Dims</th><th>Units</th><th>Missing %</th>"
+        f"</tr></thead><tbody>{''.join(rows)}</tbody></table>"
+    )
+    return md, html_tbl
 
 
 def _oceandsh_version() -> str:
@@ -90,6 +207,14 @@ def build_report(params: dict[str, Any], cwd: str | Path | None = None) -> dict[
     html_sections: list[str] = []
     figure_count = 0
 
+    # Order sections logically for scientific reading instead of raw reverse-chronological order
+    verified_entries.sort(
+        key=lambda entry: (
+            SECTION_ORDER.get(str(entry["manifest"].get("action") or ""), 99),
+            str(entry["manifest"].get("created_utc") or ""),
+        )
+    )
+
     for idx, entry in enumerate(verified_entries, 1):
         m = entry["manifest"]
         action = m.get("action", "analysis")
@@ -110,15 +235,50 @@ def build_report(params: dict[str, Any], cwd: str | Path | None = None) -> dict[
             "|---|---|",
         ])
         rows_html = []
+        structured_html: list[str] = []
+        structured_md: list[str] = []
+        extra_json_fields: dict[str, Any] = {}
         for k, v in summary.items():
-            if k in {"figure_png", "figure_pdf", "overlay_png", "python_path", "matlab_path", "report_md", "report_html"}:
+            if k in {"figure_png", "figure_pdf", "overlay_png", "python_path", "matlab_path", "report_md", "report_html", "ts_figure_png", "ts_figure_pdf"}:
+                continue
+            if action == "evaluate" and k == "models" and isinstance(v, dict):
+                t_md, t_html = _render_models_table(v)
+                structured_md.extend(["", "### Model Comparison"] + t_md)
+                structured_html.append("<h3>Model Comparison</h3>" + t_html)
+                continue
+            if action == "events" and k == "events" and isinstance(v, list):
+                t_md, t_html = _render_events_table(v)
+                structured_md.extend(["", f"### Detected Events (showing {len(v)})"] + t_md)
+                structured_html.append(f"<h3>Detected Events (showing {len(v)})</h3>" + t_html)
+                continue
+            if action == "quality" and k == "checks" and isinstance(v, dict):
+                t_md, t_html = _render_checks_table(v)
+                structured_md.extend(["", "### QARTOD Rule Triggers"] + t_md)
+                structured_html.append("<h3>QARTOD Rule Triggers</h3>" + t_html)
+                continue
+            if action == "inspect" and k == "variables" and isinstance(v, list):
+                t_md, t_html = _render_variables_table(v)
+                structured_md.extend(["", "### Variable Inventory"] + t_md)
+                structured_html.append("<h3>Variable Inventory</h3>" + t_html)
                 continue
             if not isinstance(v, (dict, list)):
-                val_str = str(v)
+                val_str = format_units(str(v)) if k == "units" and v else str(v)
+                md_lines.append(f"| `{k}` | `{val_str}` |")
+                rows_html.append(f"<tr><td>{html.escape(str(k).replace('_', ' ').title())}</td><td>{html.escape(val_str)}</td></tr>")
             else:
-                val_str = json.dumps(v, ensure_ascii=False)
-            md_lines.append(f"| `{k}` | `{val_str}` |")
-            rows_html.append(f"<tr><td>{html.escape(str(k).replace('_', ' ').title())}</td><td>{html.escape(val_str)}</td></tr>")
+                extra_json_fields[k] = v
+
+        if structured_md:
+            md_lines.extend(structured_md)
+
+        appendix_html = ""
+        if extra_json_fields:
+            raw_json = json.dumps(extra_json_fields, ensure_ascii=False, indent=2)
+            md_lines.extend(["", "<details><summary>Structured Metadata (JSON)</summary>", "", "```json", raw_json, "```", "", "</details>"])
+            appendix_html = (
+                "<details class='raw-appendix'><summary>Structured Metadata (JSON)</summary>"
+                f"<pre><code>{html.escape(raw_json)}</code></pre></details>"
+            )
 
         figs_html = []
         for out in m.get("outputs", []):
@@ -138,11 +298,12 @@ def build_report(params: dict[str, Any], cwd: str | Path | None = None) -> dict[
         if m.get("warnings"):
             warn_html = "<div class='caveats'>" + "".join(f"<p>{html.escape(w)}</p>" for w in m["warnings"]) + "</div>"
 
+        kv_table = f"<table><tbody>{''.join(rows_html)}</tbody></table>" if rows_html else ""
         html_sections.append(
             f"<section class='card'><h2>{idx}. {html.escape(heading)} <span>{html.escape(m.get('created_utc', '')[:19])}</span></h2>"
-            f"<p>{html.escape(run_id)}</p>"
-            f"<table><tbody>{''.join(rows_html)}</tbody></table>"
-            f"{''.join(figs_html)}{warn_html}</section>"
+            f"<p class='run-meta'>{html.escape(run_id)}</p>"
+            f"{kv_table}{''.join(structured_html)}"
+            f"{''.join(figs_html)}{warn_html}{appendix_html}</section>"
         )
 
     if citations:
@@ -197,8 +358,15 @@ def build_report(params: dict[str, Any], cwd: str | Path | None = None) -> dict[
   .card h2 {{ margin: 0 0 12px; font-size: 17px; display: flex; justify-content: space-between; align-items: center; }}
   .card h2 span {{ font-size: 12px; font-family: monospace; color: #0b334f; font-weight: normal; background: #d5f0fa; padding: 2px 8px; border-radius: 999px; border: 1.2px solid #0b334f; }}
   table {{ width: 100%; border-collapse: collapse; font-size: 13px; margin-bottom: 14px; }}
+  th {{ text-align: left; background: #e8f5fa; color: #0b334f; font-weight: 700; padding: 7px 8px; border-bottom: 1.5px solid #0b334f; font-size: 12px; }}
   td {{ border-bottom: 1px solid #cce3ec; padding: 6px 8px; vertical-align: top; }}
   td:first-child {{ width: 32%; color: #3a607a; font-weight: 600; }}
+  .data-table td:first-child {{ width: auto; color: #0b334f; }}
+  .run-meta {{ margin: 0 0 10px; font-size: 11.5px; color: #4e748f; font-family: monospace; }}
+  h3 {{ margin: 14px 0 6px; font-size: 14px; color: #0b334f; }}
+  .raw-appendix {{ margin-top: 12px; border: 1.2px dashed #8cb8ca; border-radius: 10px; padding: 6px 10px; background: #f5fbfd; }}
+  .raw-appendix summary {{ cursor: pointer; font-size: 12px; font-weight: 700; color: #3a607a; }}
+  .raw-appendix pre {{ margin-top: 8px; border-radius: 8px; max-height: 260px; overflow: auto; }}
   figure {{ margin: 14px 0 0; }}
   figure img {{ max-width: 100%; border-radius: 10px; border: 1.5px solid #0b334f; }}
   figcaption {{ font-size: 12px; color: #3a607a; margin-top: 4px; }}

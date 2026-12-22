@@ -9,7 +9,7 @@ from scipy import stats
 
 from ..core.provenance import create_run_dir, write_manifest
 from ..core.validation import open_netcdf_dataset, resolve_input_path
-from ..data.inspect import LAT_ALIASES, find_coord_name
+from ..data.inspect import LAT_ALIASES, LON_ALIASES, TIME_ALIASES, classify_vertical_coordinate, find_coord_name
 
 
 def compute_summary(params: dict[str, Any], cwd: str | Path | None = None) -> dict[str, Any]:
@@ -73,9 +73,46 @@ def compute_summary(params: dict[str, Any], cwd: str | Path | None = None) -> di
                 "stderr": round(float(stderr), 6),
             }
 
+        lon_name = find_coord_name(ds, LON_ALIASES, {"longitude"})
+        time_name = find_coord_name(ds, TIME_ALIASES, {"time"})
+        vert = classify_vertical_coordinate(ds)
+        vert_name = vert.get("name")
+
+        spatial_bounds = None
+        if lat_name and lon_name and lat_name in da.dims and lon_name in da.dims:
+            lat_v = np.asarray(ds[lat_name].values, dtype=float)
+            lon_v = np.asarray(ds[lon_name].values, dtype=float)
+            if lat_v.size and lon_v.size and np.any(np.isfinite(lat_v)) and np.any(np.isfinite(lon_v)):
+                spatial_bounds = {
+                    "west": round(float(np.nanmin(lon_v)), 4),
+                    "south": round(float(np.nanmin(lat_v)), 4),
+                    "east": round(float(np.nanmax(lon_v)), 4),
+                    "north": round(float(np.nanmax(lat_v)), 4),
+                }
+
+        time_range = None
+        time_steps = None
+        if time_name and time_name in da.dims and time_name in ds.coords:
+            t_vals = ds[time_name].values
+            if len(t_vals):
+                time_steps = int(len(t_vals))
+                time_range = [str(t_vals[0])[:19], str(t_vals[-1])[:19]]
+
+        depth_range = None
+        if vert_name and vert_name in da.dims and vert_name in ds.coords:
+            z_vals = np.asarray(ds[vert_name].values, dtype=float)
+            if z_vals.size and np.any(np.isfinite(z_vals)):
+                depth_range = [
+                    round(float(np.nanmin(z_vals)), 3),
+                    round(float(np.nanmax(z_vals)), 3),
+                    str(vert.get("units") or "m"),
+                ]
+
         summary = {
             "variable": var_name,
             "units": da.attrs.get("units"),
+            "dims": list(da.dims),
+            "shape": [int(s) for s in da.shape],
             "weight_mode": weight_mode,
             "total_cells": total_cells,
             "valid_cells": int(valid.size),
@@ -92,6 +129,13 @@ def compute_summary(params: dict[str, Any], cwd: str | Path | None = None) -> di
             "max": round(float(np.max(valid)), 5),
             "trend": trend_info,
         }
+        if spatial_bounds:
+            summary["spatial_bounds"] = spatial_bounds
+        if time_range:
+            summary["time_range"] = time_range
+            summary["time_steps"] = time_steps
+        if depth_range:
+            summary["depth_range"] = depth_range
     finally:
         ds.close()
 
