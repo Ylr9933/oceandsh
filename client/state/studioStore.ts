@@ -134,6 +134,13 @@ export interface MapOverlayEntry {
   meta: { variable?: string; units?: string; vmin?: number; vmax?: number; cmap?: string } | null;
 }
 
+export interface LastAutoSwitch {
+  slot: ScopedSlot;
+  previousPath: string;
+  nextPath: string;
+  action: string;
+}
+
 export interface StudioState {
   activeTab: StudioTabId;
   activeSubLab: 'schema' | 'argo' | 'extremes' | 'plots' | 'quality' | 'evaluate';
@@ -152,6 +159,7 @@ export interface StudioState {
   mapOverlayMeta: { variable?: string; units?: string; vmin?: number; vmax?: number; cmap?: string } | null;
   mapOverlayByPath: Record<string, MapOverlayEntry>;
   dataMapPath: string;
+  lastAutoSwitch: LastAutoSwitch | null;
   discoveredFloats: DiscoveredFloat[];
   activePath: string;
   scopedPaths: ScopedPaths;
@@ -207,6 +215,7 @@ const initialState: StudioState = {
   mapOverlayMeta: null,
   mapOverlayByPath: {},
   dataMapPath: '',
+  lastAutoSwitch: null,
   discoveredFloats: [],
   activePath: '',
   scopedPaths: {
@@ -606,6 +615,20 @@ export async function selectScopedDataset(slot: ScopedSlot, path: string) {
   return ensureInspectLoaded(path);
 }
 
+export function dismissAutoSwitch() {
+  if (!state.lastAutoSwitch) return;
+  patchStudio({ lastAutoSwitch: null }, { syncToHost: false });
+}
+
+export async function undoLastAutoSwitch() {
+  const sw = state.lastAutoSwitch;
+  if (!sw) return;
+  patchStudio({ lastAutoSwitch: null }, { syncToHost: false });
+  if (sw.previousPath) {
+    await selectScopedDataset(sw.slot, sw.previousPath);
+  }
+}
+
 export async function selectActiveDataset(path: string) {
   if (!path) return null;
   const ds = state.datasets.find(d => d.path === path);
@@ -680,6 +703,8 @@ export async function executeStudioAction(action: string, params: Record<string,
     };
 
     if (action === 'sample' && result.summary?.files) {
+      await refreshWorkspace(state.cwd);
+      if (epoch !== generation) return null;
       const files = result.summary.files;
       const nextScoped: ScopedPaths = {
         visual: files.spatial_field || state.scopedPaths.visual,
@@ -694,34 +719,44 @@ export async function executeStudioAction(action: string, params: Record<string,
       nextPatch.plotKind = 'map';
       if (result.summary.primary_path) nextPatch.activePath = result.summary.primary_path;
       patchStudio(nextPatch, { syncToHost: false });
-      await refreshWorkspace(state.cwd);
       return result;
     }
     if (['download', 'forecast'].includes(action) && result.artifacts?.dataset_nc) {
       const p = result.artifacts.dataset_nc;
+      const prevVisual = state.scopedPaths.visual;
+      await refreshWorkspace(state.cwd);
+      if (epoch !== generation) return null;
       nextPatch.activePath = p;
       nextPatch.scopedPaths = { ...state.scopedPaths, visual: p, schema: p };
       nextPatch.activeTimeIndex = nextPatch.activeDepthIndex = 0;
       nextPatch.activeVariable = result.summary.variable;
       nextPatch.plotKind = 'map';
+      if (prevVisual && prevVisual !== p) {
+        nextPatch.lastAutoSwitch = { slot: 'visual', previousPath: prevVisual, nextPath: p, action };
+      }
       patchStudio(nextPatch, { syncToHost: false });
-      await refreshWorkspace(state.cwd);
       return result;
     }
     if (action === 'float' && result.artifacts?.dataset_nc) {
       const p = result.artifacts.dataset_nc;
+      await refreshWorkspace(state.cwd);
+      if (epoch !== generation) return null;
       nextPatch.activePath = p;
       nextPatch.scopedPaths = { ...state.scopedPaths, argo: p, schema: p };
       patchStudio(nextPatch, { syncToHost: false });
-      await refreshWorkspace(state.cwd);
       return result;
     }
     if (action === 'subset' && result.artifacts?.dataset_nc) {
       const p = result.artifacts.dataset_nc;
+      const prevSchema = state.scopedPaths.schema;
+      await refreshWorkspace(state.cwd);
+      if (epoch !== generation) return null;
       nextPatch.activePath = p;
       nextPatch.scopedPaths = { ...state.scopedPaths, schema: p };
+      if (prevSchema && prevSchema !== p) {
+        nextPatch.lastAutoSwitch = { slot: 'schema', previousPath: prevSchema, nextPath: p, action };
+      }
       patchStudio(nextPatch, { syncToHost: false });
-      await refreshWorkspace(state.cwd);
       return result;
     }
     if (action === 'quality') void refreshWorkspace(state.cwd);

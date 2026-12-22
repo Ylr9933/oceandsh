@@ -6,6 +6,7 @@ import { ActivityLog } from '../components/ActivityLog';
 import { OceanPalette } from '../components/OceanPalette';
 import { t, toggleLocale, useLocale } from '../i18n';
 import {
+  dismissAutoSwitch,
   getStudioState,
   normalizeStudioTab,
   patchStudio,
@@ -16,6 +17,7 @@ import {
   selectScopedDataset,
   StudioTabId,
   subscribeStudio,
+  undoLastAutoSwitch,
 } from '../state/studioStore';
 import { AnalysisModule } from './modules/AnalysisModule';
 import { DataModule } from './modules/DataModule';
@@ -116,6 +118,10 @@ export function OceanStudio({ ctx, useTabInfo, useSessions, useWorkspaces, sessi
   const activeFileName = tabDs?.displayLabel && tabDs.displayLabel !== tabDs.name
     ? tabDs.displayLabel
     : (tabScopedPath ? tabScopedPath.split(/[\\/]/).pop() : '');
+  const normDir = (p?: string) => (p || '').replace(/\\/g, '/').replace(/\/+$/, '').toLowerCase();
+  const baseDir = (p?: string) => (p || '').split(/[\\/]/).filter(Boolean).pop() || p || '';
+  const cwdMismatch = Boolean(activeWorkspaceDir && state.cwd && normDir(activeWorkspaceDir) !== normDir(state.cwd));
+  const autoSwitch = state.lastAutoSwitch;
   const isMac = typeof navigator !== 'undefined' && /Mac|iPhone|iPad/i.test(navigator.platform || '');
   const kbdShortcut = isMac ? '⌘K' : 'Ctrl+K';
 
@@ -235,6 +241,36 @@ export function OceanStudio({ ctx, useTabInfo, useSessions, useWorkspaces, sessi
         >
           <span>{state.toast}</span>
           <span aria-hidden="true" style={{ fontSize: 12, opacity: 0.75 }}>×</span>
+        </div>
+      )}
+
+      {cwdMismatch && (
+        <div className="oc-cwd-warn" role="status">
+          <span title={`${state.cwd} ≠ ${activeWorkspaceDir}`}>
+            {t('hci.cwdMismatch', { actual: baseDir(state.cwd), host: baseDir(activeWorkspaceDir) }, locale)}
+          </span>
+          <button type="button" className="ocean-btn ocean-btn-sm" onClick={() => connectStudio(currentSessionId, activeWorkspaceDir)}>
+            {t('hci.cwdSwitchBtn', undefined, locale)}
+          </button>
+        </div>
+      )}
+
+      {autoSwitch && (
+        <div className="oc-undo-bar" role="status">
+          <span>
+            {t('hci.autoSwitched', {
+              slot: t((autoSwitch.slot === 'visual' ? 'v5.data.slotGrid' : autoSwitch.slot === 'argo' ? 'v5.data.slotArgo' : autoSwitch.slot === 'extremes' ? 'v5.data.slotSeries' : autoSwitch.slot === 'forecast' ? 'v5.data.slotForecast' : 'hist.act.inspect') as any, undefined, locale),
+              file: baseDir(autoSwitch.nextPath),
+            }, locale)}
+          </span>
+          <div className="ocean-row" style={{ gap: 4 }}>
+            <button type="button" className="ocean-btn ocean-btn-sm ocean-btn-primary" onClick={() => void undoLastAutoSwitch()}>
+              {t('hci.undoSwitch', { file: baseDir(autoSwitch.previousPath) }, locale)}
+            </button>
+            <button type="button" className="ocean-btn ocean-btn-sm ocean-btn-ghost" onClick={() => dismissAutoSwitch()} aria-label={t('live.close', undefined, locale)}>
+              ×
+            </button>
+          </div>
         </div>
       )}
 

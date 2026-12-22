@@ -105,7 +105,11 @@ test('Studio follows new plot runs, respects pause and ignores late events after
     close() { this.closed = true; }
   }
   const module = {};
-  const fetch = async () => Response.json({ ok: true, data: { updatedBy: 'init', datasets: [] } });
+  const mockDatasets = [
+    { path: 'o.nc', name: 'o.nc', kind: 'grid_4d', modifiedAt: '2026-01-01T00:00:00Z', header: { kind: 'grid_4d', has_latlon: true, variables: [{ name: 'temp', dims: ['time', 'lat', 'lon'] }] } },
+    { path: 'orig.nc', name: 'orig.nc', kind: 'grid_4d', modifiedAt: '2026-01-01T00:00:00Z', header: { kind: 'grid_4d', has_latlon: true, variables: [{ name: 'sst', dims: ['time', 'lat', 'lon'] }] } },
+  ];
+  const fetch = async () => Response.json({ ok: true, data: { updatedBy: 'init', datasets: mockDatasets } });
   new Function('module', 'EventSource', 'fetch', outputFiles[0].text)(module, EventSource, fetch);
   const studio = module.exports;
   studio.connectStudio('A');
@@ -127,6 +131,11 @@ test('Studio follows new plot runs, respects pause and ignores late events after
   studio.patchStudio({ mapOverlayUrl: '', mapOverlayBounds: null, activePath: 'other.nc' });
   studio.openRun(run, false);
   assert.equal(studio.getStudioState().mapOverlayUrl, run.artifactUrls.overlay_png, 'openRun must restore cached map overlay');
+  studio.patchStudio({ lastAutoSwitch: { slot: 'visual', previousPath: 'orig.nc', nextPath: 'fcst.nc', action: 'forecast' } });
+  assert.equal(studio.getStudioState().lastAutoSwitch?.previousPath, 'orig.nc');
+  await studio.undoLastAutoSwitch();
+  assert.equal(studio.getStudioState().lastAutoSwitch, null);
+  assert.equal(studio.getStudioState().scopedPaths.visual, 'orig.nc');
   studio.patchStudio({ followAgent: false, activeTab: 'research' });
   const next = { ...run, runId: 'r2' };
   stream.run({ run: next, runs: [next, run] });

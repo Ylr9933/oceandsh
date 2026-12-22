@@ -52,27 +52,40 @@ function runChipLabel(run: OceanRunEntry, locale: any): string {
     case 'inspect':
       return t('hist.act.inspect', undefined, locale);
     case 'plot': {
-      const k = s.kind === 'currents' ? 'uv' : (s.kind || 'map');
+      const k = s.kind === 'currents'
+        ? t('fmt.plotKind.currents', undefined, locale)
+        : s.kind === 'section'
+          ? t('fmt.plotKind.section', undefined, locale)
+          : s.kind === 'timeseries'
+            ? t('fmt.plotKind.timeseries', undefined, locale)
+            : t('fmt.plotKind.map', undefined, locale);
       return `${k}${v ? ` · ${v}` : ''}`;
     }
     case 'argo':
-      return `Argo${s.mld_m != null ? ` · MLD ${s.mld_m}m` : ''}`;
+      return `${t('hist.act.argo', undefined, locale)}${s.mld_m != null ? ` · MLD ${s.mld_m}m` : ''}`;
     case 'events':
-      return `${String(s.mode || 'events').toUpperCase()}${v ? ` · ${v}` : ''}`;
+      return `${t('hist.act.events', undefined, locale)}${v ? ` · ${v}` : ''}`;
     case 'forecast':
-      return `persist${s.lead_days ? ` ${s.lead_days}d` : ''}`;
+      return `${t('hci.act.forecast', undefined, locale)}${s.lead_days ? ` ${s.lead_days}d` : ''}`;
     case 'evaluate':
-      return `eval${s.best_rmse_model ? ` · ${s.best_rmse_model}` : ''}`;
+      return `${t('hci.act.evaluate', undefined, locale)}${s.best_rmse_model ? ` · ${s.best_rmse_model}` : ''}`;
     case 'report':
-      return 'report';
+      return t('hci.act.report', undefined, locale);
     case 'code':
     case 'run_code':
-      return 'code';
+      return t('hci.act.code', undefined, locale);
     case 'reproduce':
-      return 'repro';
+      return t('hci.act.reproduce', undefined, locale);
     default:
       return run.action;
   }
+}
+
+export interface LineageBranch {
+  outputPath: string;
+  outputLabel: string;
+  producerRun: OceanRunEntry;
+  downstreamRuns: OceanRunEntry[];
 }
 
 export interface LineageChain {
@@ -80,20 +93,29 @@ export interface LineageChain {
   rootLabel: string;
   origin: string;
   latestAt: string;
-  runs: OceanRunEntry[];
+  directRuns: OceanRunEntry[];
+  branches: LineageBranch[];
+  totalRuns: number;
 }
 
 export function buildLineageChains(datasets: WorkspaceDataset[], runs: OceanRunEntry[]): LineageChain[] {
   const dsByNorm = new Map<string, WorkspaceDataset>();
   for (const ds of datasets) dsByNorm.set(normPath(ds.path), ds);
 
-  // Map derived output file paths back to their parent input dataset path
+  const validRuns = runs.filter(r => !IGNORED_ACTIONS.has(r.action) && r.status !== 'error');
+
+  // Map derived output file paths back to their producer run & parent input dataset path
+  const producerByOutput = new Map<string, OceanRunEntry>();
   const parentByOutput = new Map<string, string>();
-  for (const r of runs) {
+  for (const r of validRuns) {
     if ((r.action === 'subset' || r.action === 'quality' || r.action === 'forecast') && r.inputPath) {
       const outNc = r.artifacts?.dataset_nc || r.primaryDatasetPath;
       if (outNc && normPath(outNc) !== normPath(r.inputPath)) {
-        parentByOutput.set(normPath(outNc), r.inputPath);
+        const key = normPath(outNc);
+        if (!producerByOutput.has(key)) {
+          producerByOutput.set(key, r);
+          parentByOutput.set(key, r.inputPath);
+        }
       }
     }
   }
@@ -110,31 +132,78 @@ export function buildLineageChains(datasets: WorkspaceDataset[], runs: OceanRunE
     return cur;
   }
 
-  const buckets = new Map<string, { rootPath: string; runs: OceanRunEntry[]; latestAt: string }>();
-  for (const r of runs) {
-    if (IGNORED_ACTIONS.has(r.action) || r.status === 'error') continue;
+  const producerRunIds = new Set(Array.from(producerByOutput.values()).map(r => r.runId));
+  const buckets = new Map<string, {
+    rootPath: string;
+    directRuns: OceanRunEntry[];
+    branchMap: Map<string, LineageBranch>;
+    latestAt: string;
+  }>();
+
+  const ensureBucket = (rootPath: string) => {
+    const key = normPath(rootPath);
+    let b = buckets.get(key);
+    if (!b) {
+      b = { rootPath, directRuns: [], branchMap: new Map(), latestAt: '' };
+      buckets.set(key, b);
+    }
+    return b;
+  };
+
+  // Seed derived branches first so downstream runs attach cleanly
+  for (const [outKey, prod] of producerByOutput.entries()) {
+    const outPath = prod.artifacts?.dataset_nc || prod.primaryDatasetPath || '';
+    const rootPath = resolveRoot(prod.inputPath || outPath);
+    const b = ensureBucket(rootPath);
+    const outDs = dsByNorm.get(outKey);
+    b.branchMap.set(outKey, {
+      outputPath: outPath,
+      outputLabel: outDs ? getDatasetDisplayName(outDs) : shortName(outPath),
+      producerRun: prod,
+      downstreamRuns: [],
+    });
+    if (String(prod.createdAt || '') > b.latestAt) b.latestAt = String(prod.createdAt || '');
+  }
+
+  for (const r of validRuns) {
+    if (producerRunIds.has(r.runId)) continue;
     const src = r.inputPath || r.primaryDatasetPath;
     if (!src) continue;
+    const srcKey = normPath(src);
     const rootPath = resolveRoot(src);
-    const key = normPath(rootPath);
-    const cur = buckets.get(key) || { rootPath, runs: [], latestAt: '' };
-    cur.runs.push(r);
-    if (String(r.createdAt || '') > cur.latestAt) cur.latestAt = String(r.createdAt || '');
-    buckets.set(key, cur);
+    const b = ensureBucket(rootPath);
+    if (String(r.createdAt || '') > b.latestAt) b.latestAt = String(r.createdAt || '');
+    const branch = b.branchMap.get(srcKey);
+    if (branch) {
+      branch.downstreamRuns.push(r);
+    } else {
+      b.directRuns.push(r);
+    }
   }
 
   return Array.from(buckets.values())
     .map(b => {
       const ds = dsByNorm.get(normPath(b.rootPath));
-      const sorted = [...b.runs].sort((a, bRun) => a.createdAt.localeCompare(bRun.createdAt));
+      const directRuns = [...b.directRuns].sort((a, bRun) => bRun.createdAt.localeCompare(a.createdAt)).slice(0, 8);
+      const branches = Array.from(b.branchMap.values())
+        .map(br => ({
+          ...br,
+          downstreamRuns: [...br.downstreamRuns].sort((a, bRun) => bRun.createdAt.localeCompare(a.createdAt)).slice(0, 6),
+        }))
+        .sort((a, br) => String(br.producerRun.createdAt || '').localeCompare(String(a.producerRun.createdAt || '')))
+        .slice(0, 6);
+      const totalRuns = directRuns.length + branches.reduce((acc, br) => acc + 1 + br.downstreamRuns.length, 0);
       return {
         rootPath: b.rootPath,
         rootLabel: ds ? getDatasetDisplayName(ds) : shortName(b.rootPath),
         origin: ds ? getDatasetOrigin(ds) : 'local',
         latestAt: b.latestAt,
-        runs: sorted.slice(-10),
+        directRuns,
+        branches,
+        totalRuns,
       };
     })
+    .filter(c => c.totalRuns > 0)
     .sort((a, b) => b.latestAt.localeCompare(a.latestAt))
     .slice(0, 6);
 }
@@ -154,9 +223,25 @@ export function LineageStrip({
   const [expanded, setExpanded] = useState(defaultExpanded);
 
   const chains = useMemo(() => buildLineageChains(datasets, runs), [datasets, runs]);
-  const totalRuns = useMemo(() => chains.reduce((acc, c) => acc + c.runs.length, 0), [chains]);
+  const totalRuns = useMemo(() => chains.reduce((acc, c) => acc + c.totalRuns, 0), [chains]);
 
   if (chains.length === 0) return null;
+
+  const renderChip = (run: OceanRunEntry) => {
+    const isPinned = pinnedRunIds.includes(run.runId);
+    return (
+      <button
+        key={run.runId}
+        type="button"
+        className={`oc-lineage-chip ${isPinned ? 'is-pinned' : ''}`}
+        title={`${run.humanTitle || run.action} (${run.runId})`}
+        onClick={() => openRun(run)}
+      >
+        {isPinned && <Pin size={9} />}
+        <span className="ocean-mono">{runChipLabel(run, locale)}</span>
+      </button>
+    );
+  };
 
   return (
     <div className="oc-card">
@@ -177,6 +262,9 @@ export function LineageStrip({
       </button>
       {expanded && (
         <div className="oc-card-b" style={{ gap: 8 }}>
+          <div className="ocean-muted" style={{ fontSize: 10.5 }}>
+            {t('hci.lineageLegend', undefined, locale)}
+          </div>
           <div className="oc-lineage-list">
             {chains.map(chain => (
               <div key={chain.rootPath} className="oc-lineage-row">
@@ -184,25 +272,21 @@ export function LineageStrip({
                   <span className={originPillClass(chain.origin)}>{t(originLabelKey(chain.origin), undefined, locale)}</span>
                   <span className="ocean-mono">{chain.rootLabel}</span>
                 </div>
-                <div className="oc-lineage-nodes">
-                  {chain.runs.map((run, idx) => {
-                    const isPinned = pinnedRunIds.includes(run.runId);
-                    return (
-                      <span key={run.runId} className="oc-lineage-step">
-                        {idx > 0 && <span className="oc-lineage-arrow" aria-hidden="true">→</span>}
-                        <button
-                          type="button"
-                          className={`oc-lineage-chip ${isPinned ? 'is-pinned' : ''}`}
-                          title={`${run.humanTitle || run.action} (${run.runId})`}
-                          onClick={() => openRun(run)}
-                        >
-                          {isPinned && <Pin size={9} />}
-                          <span className="ocean-mono">{runChipLabel(run, locale)}</span>
-                        </button>
-                      </span>
-                    );
-                  })}
-                </div>
+                {chain.directRuns.length > 0 && (
+                  <div className="oc-lineage-nodes">
+                    <span className="oc-lineage-group-label">{t('hci.lineageParallel', undefined, locale)}</span>
+                    {chain.directRuns.map(renderChip)}
+                  </div>
+                )}
+                {chain.branches.map(br => (
+                  <div key={br.outputPath} className="oc-lineage-branch">
+                    <span className="oc-lineage-arrow" aria-hidden="true">↳</span>
+                    {renderChip(br.producerRun)}
+                    <span className="oc-lineage-arrow" aria-hidden="true">→</span>
+                    <span className="oc-lineage-derived-name ocean-mono" title={br.outputPath}>{br.outputLabel}</span>
+                    {br.downstreamRuns.map(renderChip)}
+                  </div>
+                ))}
               </div>
             ))}
           </div>
