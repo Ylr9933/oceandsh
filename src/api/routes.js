@@ -3,6 +3,7 @@ import { Readable } from 'node:stream';
 import { mkdir, writeFile } from 'node:fs/promises';
 import { basename, extname, isAbsolute, relative, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { getPublicOceanGptConfig, saveOceanGptConfig } from '../runtime/oceangpt-config.js';
 import { executePythonAction } from '../runtime/python-bridge.js';
 import { scanWorkspace } from '../runtime/workspace-scanner.js';
 
@@ -48,9 +49,18 @@ export function createOceanApiHandlers({ subprocess, bootstrap, runsStore, conte
     return {
       ...status,
       cwd,
+      oceangpt: getPublicOceanGptConfig(),
       pinnedCount: runsStore.getPinned().length,
       recentRunsCount: runsStore.list().length,
     };
+  }
+
+  async function handleConfig(req) {
+    if (req.method === 'GET') {
+      return getPublicOceanGptConfig();
+    }
+    const body = await req.json().catch(() => ({}));
+    return saveOceanGptConfig(body);
   }
 
   async function handleBootstrap(req) {
@@ -113,6 +123,14 @@ export function createOceanApiHandlers({ subprocess, bootstrap, runsStore, conte
       }
     }
     if (headerCache.size > 500) headerCache.clear();
+    if (contextStore) {
+      const workspaceFiles = (scanned.datasets || []).slice(0, 12).map(ds => ({
+        name: ds.name,
+        relativePath: ds.relativePath || ds.name,
+        vars: (ds.header?.variables || []).map(v => v.name).slice(0, 6),
+      }));
+      contextStore.update({ workspaceFiles }, 'workspace');
+    }
     return scanned;
   }
 
@@ -285,6 +303,7 @@ export function createOceanApiHandlers({ subprocess, bootstrap, runsStore, conte
 
   return {
     status: { methods: ['GET'], handler: handleStatus },
+    config: { methods: ['GET', 'POST'], handler: handleConfig },
     bootstrap: { methods: ['GET', 'POST'], handler: handleBootstrap },
     workspace: { methods: ['POST'], handler: handleWorkspace },
     context: { methods: ['GET', 'POST'], handler: handleContext },

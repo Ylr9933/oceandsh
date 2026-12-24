@@ -1,3 +1,5 @@
+import { getPublicOceanGptConfig } from '../runtime/oceangpt-config.js';
+
 /**
  * Live bidirectional workbench context shared between the Ocean Studio UI and the AI Agent.
  */
@@ -31,6 +33,7 @@ export function createContextStore(initialCwd = '') {
     datasetBounds: null,
     argoStation: null,
     discoveredFloats: [],
+    workspaceFiles: [],
     featuredRunId: '',
     featuredFigureUrl: '',
     featuredPdfUrl: '',
@@ -222,6 +225,19 @@ export function createContextStore(initialCwd = '') {
     }
     if (context.featuredCaption) {
       lines.push(`- Current Figure on Stage: ${context.featuredCaption}${context.featuredRunId ? ` (${context.featuredRunId})` : ''}`);
+    }
+    if (Array.isArray(context.workspaceFiles) && context.workspaceFiles.length > 0) {
+      const filesSummary = context.workspaceFiles
+        .slice(0, 12)
+        .map(f => `${f.relativePath || f.name}${f.vars?.length ? ` (${f.vars.slice(0, 4).join(',')})` : ''}`)
+        .join('; ');
+      lines.push(`- Workspace NetCDF Files (${context.workspaceFiles.length}): ${filesSummary}`);
+    }
+    const ogpt = getPublicOceanGptConfig();
+    if (ogpt.configured) {
+      lines.push(`- OceanGPT Service Mode: OceanGPT Key active (${ogpt.keyPreview}; cloud_forecast_backend=${ogpt.forecastBackendReady ? 'connected' : 'pending_launch'})`);
+    } else {
+      lines.push('- OceanGPT Service Mode: Free BYOK Local (using DSH model; local analysis, plotting & public NOAA/Argo downloads are unlimited; cloud XiHe forecast service requires an OceanGPT Key once enabled)');
     }
     lines.push('- Collaboration rule: Reuse this active workspace, active dataset, and active ROI unless the user explicitly asks to switch; you can call ocean_studio_focus to update the Ocean Studio map/tab/dataset live for the user.');
     return lines.join('\n');

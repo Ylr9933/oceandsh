@@ -65,9 +65,9 @@ export const TOOL_SPECS = {
     required: ['bbox'],
   },
   inspect: {
-    description: 'Inspect CF-1.10 metadata, dimensions, coordinates, calendar, vertical coordinate classification (warning on sigma coordinates), and missing statistics.',
+    description: 'Inspect CF-1.10 metadata for a single NetCDF/CSV file, OR pass a directory path (e.g. "." or omit path) to discover and summarize all NetCDF files in the workspace.',
     properties: { path: str },
-    required: ['path'],
+    required: [],
   },
   subset: {
     description: 'Create a lossless geographic, temporal, vertical, and variable subset of a rectilinear NetCDF file without mutating the source.',
@@ -113,6 +113,10 @@ export const TOOL_SPECS = {
       v_var: str,
       bg_var: str,
       cmap: str,
+      scale_mode: { type: 'string', enum: ['robust', 'full', 'manual'], default: 'robust' },
+      vmin: num,
+      vmax: num,
+      quiver_step: { type: 'integer', minimum: 1 },
       time_index: int,
       depth_index: int,
       slice_index: int,
@@ -175,9 +179,9 @@ export const TOOL_SPECS = {
     required: ['path', 'obs_var', 'model_vars'],
   },
   code: {
-    description: 'Generate runnable Python (xarray/gsw/cmocean) and MATLAB (ncread/gsw) analysis scripts populated for the target dataset, with AST and oceanographic anti-pattern verification.',
+    description: 'Generate runnable Python (xarray/gsw/cmocean) and MATLAB (ncread/gsw) analysis scripts populated for the target dataset or workspace batch monthly SST, with AST and oceanographic anti-pattern verification.',
     properties: {
-      task: { type: 'string', enum: ['inspect', 'plot_sst', 'plot_currents', 'argo_mld_ts', 'mhw_hobday', 'forecast_eval'] },
+      task: { type: 'string', enum: ['inspect', 'plot_sst', 'plot_currents', 'argo_mld_ts', 'mhw_hobday', 'monthly_sst', 'forecast_eval'] },
       path: str,
       variable: str,
       lat_name: str,
@@ -191,7 +195,7 @@ export const TOOL_SPECS = {
     required: ['task'],
   },
   run_code: {
-    description: 'Execute Python ocean analysis code inside the scientific environment, capture stdout/stderr and PNG outputs, and return structured diagnostics. Use open_netcdf_dataset()/engine="h5netcdf" for NetCDF (Unicode-safe on Windows) and matplotlib+cmocean+oceandsh.plotting.coastlines.draw_land_mask (Cartopy is not bundled).',
+    description: 'Execute Python ocean analysis code inside the scientific environment (up to 120s), capture stdout/stderr and PNG/PDF figures automatically into Ocean Studio, and return structured diagnostics. Use open_netcdf_dataset()/engine="h5netcdf" for NetCDF (Unicode-safe on Windows) and matplotlib+cmocean+oceandsh.plotting.coastlines.draw_land_mask (Cartopy is not bundled).',
     properties: {
       code: str,
       task: str,

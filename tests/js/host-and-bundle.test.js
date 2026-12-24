@@ -13,7 +13,7 @@ import { TOOL_SPECS } from '../../src/tools/catalog.js';
 
 const ROOT = resolve(import.meta.dirname, '..', '..');
 
-test('host plugin registers 22 ocean tools with presentationMeta, 6 skills, 2 system prompts, and clean disposal', () => {
+test('host plugin registers 22 ocean tools with presentationMeta, 3 OceanGPT skills, 2 system prompts, and clean disposal', () => {
   const disposers = [];
   const tools = [];
   const skills = [];
@@ -57,11 +57,12 @@ test('host plugin registers 22 ocean tools with presentationMeta, 6 skills, 2 sy
     assert.deepStrictEqual(meta, JSON.parse(JSON.stringify(meta)));
     assert.equal(Object.hasOwn(meta.oceandshCard, 'citations'), false);
   }
-  assert.equal(skills.length, 6);
+  assert.equal(skills.length, 3);
+  assert.deepStrictEqual(skills.map(s => s.name), ['ocean-data', 'ocean-analysis', 'ocean-forecast']);
   assert.equal(prompts.length, 2);
   assert.equal(prompts[0].name, 'oceandsh:scientist');
   assert.equal(prompts[1].name, 'oceandsh:live-context');
-  assert.equal(routes.length, 11);
+  assert.equal(routes.length, 12);
 
   for (const d of disposers) d();
 });
@@ -307,7 +308,39 @@ test('contextStore, SSE events stream, save_script safety, and disk run hydratio
     assert.ok(text.includes('event: context'));
     abort.abort();
 
-    // 5. Verify /api/oceandsh/save_script writes workspace script & blocks path traversal
+    // 5. Verify /api/oceandsh/config persists OceanGPT Key safely without exposing raw secret
+    const prevCfgPath = process.env.OCEANGPT_CONFIG_PATH;
+    const prevEnvKey = process.env.OCEANGPT_API_KEY;
+    process.env.OCEANGPT_CONFIG_PATH = join(workDir, 'oceangpt-config.json');
+    delete process.env.OCEANGPT_API_KEY;
+    try {
+      const cfgInit = await handlers.config.handler(new Request('http://localhost/api/oceandsh/config'));
+      assert.equal(cfgInit.mode, 'byok');
+      assert.equal(cfgInit.configured, false);
+
+      const secretKey = 'ogpt-secret-test-key-987654321';
+      const cfgSaved = await handlers.config.handler(new Request('http://localhost/api/oceandsh/config', {
+        method: 'POST',
+        body: JSON.stringify({ apiKey: secretKey, apiBase: 'https://api.oceangpt.org/v1' }),
+      }));
+      assert.equal(cfgSaved.mode, 'oceangpt');
+      assert.equal(cfgSaved.configured, true);
+      assert.equal(JSON.stringify(cfgSaved).includes(secretKey), false, 'Raw OceanGPT Key must never be returned by API');
+      assert.ok(cfgSaved.keyPreview.endsWith('4321'));
+
+      const cfgCleared = await handlers.config.handler(new Request('http://localhost/api/oceandsh/config', {
+        method: 'POST',
+        body: JSON.stringify({ clear: true }),
+      }));
+      assert.equal(cfgCleared.mode, 'byok');
+      assert.equal(cfgCleared.configured, false);
+    } finally {
+      if (prevCfgPath === undefined) delete process.env.OCEANGPT_CONFIG_PATH;
+      else process.env.OCEANGPT_CONFIG_PATH = prevCfgPath;
+      if (prevEnvKey !== undefined) process.env.OCEANGPT_API_KEY = prevEnvKey;
+    }
+
+    // 6. Verify /api/oceandsh/save_script writes workspace script & blocks path traversal
     const saveOk = await handlers.save_script.handler(new Request('http://localhost/api/oceandsh/save_script', {
       method: 'POST',
       body: JSON.stringify({ cwd: workDir, filename: 'analysis_mhw.py', content: 'print("hello ocean")\n' }),
@@ -351,7 +384,7 @@ test('client TSX contains zero native <select> elements, zero <OceanSelect> drop
   const bundle = readFileSync(join(ROOT, 'client', 'dist', 'panel.js'), 'utf8');
   assert.equal(bundle.includes('Use ocean-scientist:'), false, 'Canned Use ocean-scientist prompt forbidden');
   assert.equal(bundle.includes('with ocean_inspect'), false, 'Canned Inspect prompt forbidden');
-  assert.ok(bundle.includes('\u6d77\u6d0b\u5de5\u4f5c\u53f0') && bundle.includes('Ocean Studio'), 'Bundle must ship both zh and en UI dictionaries');
+  assert.ok(bundle.includes('\u6d77\u6d0b\u5de5\u4f5c\u53f0') && bundle.includes('OceanGPT Studio'), 'Bundle must ship both zh and en UI dictionaries');
 
   // Verify feature-driven scoped selection invariants (no global ribbon, no unsafe hindcast fallback)
   const studioShell = readFileSync(join(ROOT, 'client', 'studio', 'OceanStudio.tsx'), 'utf8');
