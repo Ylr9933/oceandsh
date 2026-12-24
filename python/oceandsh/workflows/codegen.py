@@ -119,6 +119,63 @@ p90 = np.array([np.nanpercentile(vals[np.minimum(np.abs(doy - d), 365 - np.abs(d
 exceed = vals > p90[np.clip(doy - 1, 0, 364)]
 print(f"Days above P90 threshold: {{int(np.sum(exceed))}} / {{len(vals)}}")
 ''',
+    "monthly_sst": '''"""Batch-load all local NetCDF files in the workspace and plot monthly mean SST."""
+from pathlib import Path
+import cmocean
+import matplotlib.pyplot as plt
+import numpy as np
+import xarray as xr
+from oceandsh.core.validation import open_netcdf_dataset
+from oceandsh.plotting.coastlines import draw_land_mask
+
+nc_files = sorted(
+    p for p in Path(".").rglob("*.nc")
+    if ".venv" not in p.parts and "node_modules" not in p.parts and not p.name.startswith("qc_")
+)
+if not nc_files:
+    raise FileNotFoundError("No NetCDF (.nc) files found in the current directory.")
+
+datasets = []
+for p in nc_files:
+    ds = open_netcdf_dataset(p)
+    if "{variable}" in ds.data_vars and "{time}" in ds["{variable}"].dims:
+        da = ds["{variable}"]
+        for zdim in {z_tuple}:
+            if zdim in da.dims:
+                da = da.isel({{zdim: 0}})
+        datasets.append(da.load())
+    ds.close()
+
+if not datasets:
+    raise ValueError("No NetCDF files contained variable '{variable}' with a '{time}' dimension.")
+
+combined = xr.concat(datasets, dim="{time}").sortby("{time}")
+monthly = combined.groupby("{time}.month").mean(dim="{time}", skipna=True)
+months = [int(m) for m in monthly["month"].values]
+print(f"Combined {{len(datasets)}} file(s), {{combined.sizes['{time}']}} time steps across months: {{months}}")
+
+ncols = min(4, len(months))
+nrows = int(np.ceil(len(months) / ncols))
+fig, axes = plt.subplots(nrows, ncols, figsize=(4.2 * ncols, 3.4 * nrows), squeeze=False)
+vmin = float(np.nanpercentile(monthly.values, 2))
+vmax = float(np.nanpercentile(monthly.values, 98))
+mesh = None
+for idx, m in enumerate(months):
+    ax = axes[idx // ncols][idx % ncols]
+    sl = monthly.sel(month=m)
+    lons = sl["{lon}"].values
+    lats = sl["{lat}"].values
+    mesh = ax.pcolormesh(lons, lats, sl.values, shading="auto", cmap=cmocean.cm.thermal, vmin=vmin, vmax=vmax)
+    draw_land_mask(ax, float(np.min(lons)), float(np.max(lons)), float(np.min(lats)), float(np.max(lats)))
+    ax.set_title(f"Month {{m:02d}}")
+for idx in range(len(months), nrows * ncols):
+    axes[idx // ncols][idx % ncols].set_visible(False)
+if mesh is not None:
+    fig.colorbar(mesh, ax=axes.ravel().tolist(), shrink=0.88, label="{variable} [°C]")
+fig.suptitle("Monthly Mean Sea Surface Temperature", fontweight="bold")
+plt.savefig("monthly_mean_sst.png", dpi=240, bbox_inches="tight")
+plt.savefig("monthly_mean_sst.pdf", bbox_inches="tight")
+''',
     "forecast_eval": '''"""Area-weighted multi-model ocean forecast evaluation with common mask."""
 import numpy as np
 import xarray as xr
@@ -204,6 +261,10 @@ end
 thresh = p90_doy(min(doy, 365));
 exceed = sst(:) > thresh(:);
 fprintf('Exceedance days above seasonal P90 = %d / %d\\n', sum(exceed), numel(sst));
+""",
+    "monthly_sst": """% Batch-load NetCDF files and compute monthly mean SST in MATLAB
+files = dir('**/*.nc');
+fprintf('Found %d NetCDF files.\\n', numel(files));
 """,
     "forecast_eval": """% Area-weighted forecast Bias and RMSE in MATLAB
 ncfile = '{path}';
@@ -427,7 +488,7 @@ def run_and_debug_code(params: dict[str, Any], cwd: str | Path | None = None) ->
     code_text = str(params.get("code") or "").strip()
     if not code_text:
         raise ValueError("Provide Python source code in 'code' to execute and debug.")
-    timeout_s = max(5, min(45, int(params.get("timeout_s") or 25)))
+    timeout_s = max(5, min(120, int(params.get("timeout_s") or 45)))
 
     work_root = Path(cwd).resolve() if cwd else Path.cwd()
     run_dir = create_run_dir(cwd=work_root)
@@ -471,23 +532,40 @@ def run_and_debug_code(params: dict[str, Any], cwd: str | Path | None = None) ->
     passed = (returncode == 0) and not timed_out
     diagnostics = None if passed else _diagnose_execution_failure(stderr, timed_out)
 
-    # Detect PNG figures produced during this execution (in run_dir or work_root)
+    # Detect PNG & PDF figures produced during this execution (in run_dir, work_root, or common figure folders)
     outputs: list[Path] = [script_path]
     artifacts: dict[str, str] = {"script_py": str(script_path.resolve())}
-    generated_fig: Path | None = None
-    for search_dir in (run_dir, work_root):
+    search_dirs = [run_dir, work_root, work_root / "figures", work_root / "output", work_root / "plots"]
+    generated_pngs: list[Path] = []
+    generated_pdfs: list[Path] = []
+    seen_figs: set[Path] = set()
+    for search_dir in search_dirs:
+        if not search_dir.is_dir():
+            continue
         for cand in sorted(search_dir.glob("*.png"), key=lambda p: p.stat().st_mtime, reverse=True):
-            if cand.stat().st_mtime >= started_epoch:
-                generated_fig = cand
-                break
-        if generated_fig:
-            break
+            resolved = cand.resolve()
+            if resolved not in seen_figs and cand.stat().st_mtime >= started_epoch:
+                seen_figs.add(resolved)
+                generated_pngs.append(cand)
+        for cand in sorted(search_dir.glob("*.pdf"), key=lambda p: p.stat().st_mtime, reverse=True):
+            resolved = cand.resolve()
+            if resolved not in seen_figs and cand.stat().st_mtime >= started_epoch:
+                seen_figs.add(resolved)
+                generated_pdfs.append(cand)
+
+    generated_fig: Path | None = generated_pngs[0] if generated_pngs else None
     if generated_fig is not None:
         dest_png = run_dir / "output_figure.png"
         if generated_fig.resolve() != dest_png.resolve():
             shutil.copy2(generated_fig, dest_png)
         outputs.append(dest_png)
         artifacts["figure_png"] = str(dest_png.resolve())
+    if generated_pdfs:
+        dest_pdf = run_dir / "output_figure.pdf"
+        if generated_pdfs[0].resolve() != dest_pdf.resolve():
+            shutil.copy2(generated_pdfs[0], dest_pdf)
+        outputs.append(dest_pdf)
+        artifacts["figure_pdf"] = str(dest_pdf.resolve())
 
     summary = {
         "task": str(params.get("task") or "custom"),
@@ -497,6 +575,7 @@ def run_and_debug_code(params: dict[str, Any], cwd: str | Path | None = None) ->
         "error_type": diagnostics["error_type"] if diagnostics else None,
         "stdout_lines": len(stdout.splitlines()),
         "generated_figure": generated_fig is not None,
+        "generated_figures": [str(p.resolve()) for p in generated_pngs[:8]],
     }
     warnings = list(audit["anti_patterns"])
     if diagnostics:

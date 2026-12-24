@@ -185,9 +185,74 @@ def _inspect_csv(path: Path) -> dict[str, Any]:
     }
 
 
+_SKIP_SCAN_DIRS = {".venv", "venv", "node_modules", ".git", "__pycache__", "dist", "build"}
+_NC_EXTS = {".nc", ".nc4", ".cdf", ".h5", ".hdf5"}
+
+
+def _inspect_directory(dir_path: Path, cwd: str | Path | None = None) -> dict[str, Any]:
+    """Discover and summarize all NetCDF/HDF5 datasets in a directory for batch workflows."""
+    discovered: list[Path] = []
+    for p in sorted(dir_path.rglob("*")):
+        if len(discovered) >= 60:
+            break
+        if not p.is_file() or p.suffix.lower() not in _NC_EXTS:
+            continue
+        if any(part in _SKIP_SCAN_DIRS or part.startswith(".partial-") for part in p.parts):
+            continue
+        discovered.append(p.resolve())
+
+    hdr_res = scan_dataset_headers({"paths": [str(p) for p in discovered]}, cwd=cwd) if discovered else {"headers": {}}
+    hdrs = hdr_res.get("headers") or {}
+    files_meta: list[dict[str, Any]] = []
+    for p in discovered:
+        h = hdrs.get(str(p)) or {}
+        try:
+            rel = p.relative_to(dir_path).as_posix()
+        except ValueError:
+            rel = p.name
+        files_meta.append({
+            "name": p.name,
+            "path": str(p),
+            "relative_path": rel,
+            "bytes": p.stat().st_size,
+            "kind": h.get("kind") or "dataset",
+            "role": h.get("role") or "other",
+            "dimensions": h.get("dimensions") or {},
+            "variables": [v.get("name") for v in (h.get("variables") or []) if isinstance(v, dict) and v.get("name")],
+            "has_time": bool(h.get("has_time")),
+            "has_latlon": bool(h.get("has_latlon")),
+            "has_depth": bool(h.get("has_depth")),
+            "is_derived": bool(h.get("is_derived")),
+        })
+
+    run_dir = create_run_dir(cwd=cwd)
+    summary = {
+        "mode": "directory",
+        "directory": str(dir_path),
+        "count": len(files_meta),
+        "files": files_meta,
+    }
+    manifest = write_manifest(run_dir, "inspect", {"path": str(dir_path)}, summary=summary)
+    return {
+        "action": "inspect",
+        "status": "ok",
+        "summary": summary,
+        "metadata": {"format": "directory", "directory": str(dir_path), "files": files_meta},
+        "warnings": [] if files_meta else [f"No NetCDF files found in {dir_path}."],
+        "manifest": manifest,
+    }
+
+
 def inspect_dataset(params: dict[str, Any], cwd: str | Path | None = None) -> dict[str, Any]:
-    """Inspect a NetCDF/CDF/CSV dataset and extract CF metadata, grid, vertical axis, and QC status."""
-    path = resolve_input_path(params["path"], cwd=cwd)
+    """Inspect a NetCDF/CDF/CSV file OR inventory all NetCDF files in a directory."""
+    raw_input = str(params.get("path") or ".").strip() or "."
+    candidate = Path(raw_input)
+    if not candidate.is_absolute() and cwd:
+        candidate = Path(cwd) / candidate
+    if candidate.exists() and candidate.is_dir():
+        return _inspect_directory(candidate.resolve(), cwd=cwd)
+
+    path = resolve_input_path(raw_input, cwd=cwd)
     preview = bool(params.get("preview"))
     warnings: list[str] = []
 

@@ -13,6 +13,27 @@ BASIN_PRESETS: dict[str, dict[str, Any]] = {
         "center": [113.5, 13.5],
         "description": "Marginal sea governed by East Asian monsoon, Kuroshio intrusion, and spring warm pool.",
     },
+    "east_china_sea": {
+        "id": "east_china_sea",
+        "name": "East China Sea",
+        "bbox": [118.0, 24.0, 130.0, 34.0],
+        "center": [124.0, 29.0],
+        "description": "Continental shelf fronts, Yangtze River diluted water plume, and Kuroshio branch current.",
+    },
+    "zhoushan": {
+        "id": "zhoushan",
+        "name": "Zhoushan Offshore",
+        "bbox": [121.0, 29.0, 125.0, 32.0],
+        "center": [123.0, 30.5],
+        "description": "Zhejiang nearshore upwelling, tidal mixing fronts, and coastal current dynamics.",
+    },
+    "changjiang": {
+        "id": "changjiang",
+        "name": "Yangtze Estuary",
+        "bbox": [120.5, 30.0, 124.0, 32.5],
+        "center": [122.25, 31.25],
+        "description": "Changjiang river plume stratification and seasonal coastal hypoxia zone.",
+    },
     "kuroshio": {
         "id": "kuroshio",
         "name": "Kuroshio Extension",

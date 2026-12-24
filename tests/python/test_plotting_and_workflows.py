@@ -2,9 +2,11 @@
 
 from __future__ import annotations
 
+from datetime import date
 import json
 from pathlib import Path
 
+from oceandsh.data.acquire import split_date_chunks
 from oceandsh.engine import dispatch_action
 
 
@@ -30,6 +32,24 @@ def test_all_publication_figures(tmp_path: Path):
     assert len(sum_res["summary"]["shape"]) == 3
     assert "spatial_bounds" in sum_res["summary"]
     assert "time_range" in sum_res["summary"]
+
+    # 1c. Catalog includes East China Sea & Zhoushan; quarterly chunker splits full year 2025
+    cat = dispatch_action("catalog", {}, cwd=tmp_path)
+    basin_ids = {b["id"] for b in cat["catalog"]["basins"]}
+    assert {"east_china_sea", "zhoushan", "south_china_sea"}.issubset(basin_ids)
+    chunks = split_date_chunks(date(2025, 1, 1), date(2025, 12, 31), max_days=90)
+    assert len(chunks) == 5
+    assert chunks[0][0] == date(2025, 1, 1) and chunks[-1][1] == date(2025, 12, 31)
+    assert all((c_end - c_start).days < 90 for c_start, c_end in chunks)
+
+    # 1d. Directory inspection discovers all NetCDF files in workspace & monthly_sst codegen validates
+    dir_inv = dispatch_action("inspect", {"path": "."}, cwd=tmp_path)
+    assert dir_inv["summary"]["mode"] == "directory"
+    assert dir_inv["summary"]["count"] >= 4
+    monthly_code = dispatch_action("code", {"task": "monthly_sst", "variable": "sst"}, cwd=tmp_path)
+    assert monthly_code["code"]["audit"]["syntax_valid"] is True
+    assert "open_netcdf_dataset" in monthly_code["code"]["python"]
+    assert "groupby" in monthly_code["code"]["python"]
 
     # 2. Current vectors over zero-centered diverging SSH
     c_fig = dispatch_action("plot", {"path": files["spatial_field"], "kind": "currents", "u_var": "u", "v_var": "v", "bg_var": "ssh"}, cwd=tmp_path)

@@ -5,7 +5,8 @@ from __future__ import annotations
 import hashlib
 import json
 import re
-from datetime import timedelta
+import time
+from datetime import date, timedelta
 from tempfile import TemporaryDirectory
 
 import xarray as xr
@@ -22,6 +23,10 @@ from ..core.validation import open_netcdf_dataset, save_netcdf_dataset, validate
 ERDDAP_DATASETS: dict[str, dict[str, Any]] = {
     "noaa_oisst_v21": {
         "base": "https://coastwatch.pfeg.noaa.gov/erddap/griddap/ncdcOisst21Agg_LonPM180.nc",
+        "mirrors": [
+            "https://coastwatch.pfeg.noaa.gov/erddap/griddap/ncdcOisst21Agg_LonPM180.nc",
+            "https://upwell.pfeg.noaa.gov/erddap/griddap/ncdcOisst21Agg_LonPM180.nc",
+        ],
         "variables": {"sst", "anom", "err", "ice"},
         "has_zlev": True,
         "lon_mode": "pm180",
@@ -30,6 +35,10 @@ ERDDAP_DATASETS: dict[str, dict[str, Any]] = {
     },
     "noaa_ersst_v5": {
         "base": "https://coastwatch.pfeg.noaa.gov/erddap/griddap/nceiErsst5.nc",
+        "mirrors": [
+            "https://coastwatch.pfeg.noaa.gov/erddap/griddap/nceiErsst5.nc",
+            "https://upwell.pfeg.noaa.gov/erddap/griddap/nceiErsst5.nc",
+        ],
         "variables": {"sst", "ssta"},
         "has_zlev": False,
         "lon_mode": "0_360",
@@ -39,10 +48,58 @@ ERDDAP_DATASETS: dict[str, dict[str, Any]] = {
 }
 
 
-def _fetch_bytes(url: str, timeout: int = 90) -> bytes:
-    req = Request(url, headers={"User-Agent": "OceanDSH/0.2.0 (+https://github.com/oceandsh)"})
-    with urlopen(req, timeout=timeout) as resp:  # noqa: S310
-        return resp.read()
+def _fetch_bytes(url: str, timeout: int = 90, retries: int = 2, backoff_s: float = 1.5) -> bytes:
+    last_exc: Exception | None = None
+    for attempt in range(retries + 1):
+        req = Request(url, headers={"User-Agent": "OceanGPT-DSH/0.2.0 (+https://github.com/oceandsh)"})
+        try:
+            with urlopen(req, timeout=timeout) as resp:  # noqa: S310
+                return resp.read()
+        except HTTPError as exc:
+            if 400 <= exc.code < 500:
+                raise
+            last_exc = exc
+        except (URLError, OSError, TimeoutError) as exc:
+            last_exc = exc
+        if attempt < retries:
+            time.sleep(backoff_s * (attempt + 1))
+    assert last_exc is not None
+    raise last_exc
+
+
+def split_date_chunks(start: date, end: date, max_days: int = 90) -> list[tuple[date, date]]:
+    """Split a long date range into bounded chunks so annual ERDDAP subsets avoid SSL/timeout drops."""
+    if start > end:
+        return []
+    chunks: list[tuple[date, date]] = []
+    cur = start
+    step = max(1, int(max_days))
+    while cur <= end:
+        nxt = min(end, cur + timedelta(days=step - 1))
+        chunks.append((cur, nxt))
+        cur = nxt + timedelta(days=1)
+    return chunks
+
+
+def _build_erddap_query(cfg: dict[str, Any], variable: str, d_start: date, d_end: date, south: float, north: float, west_q: float, east_q: float) -> str:
+    t0 = f"{d_start.isoformat()}{cfg['time_suffix'][0]}"
+    t1 = f"{d_end.isoformat()}{cfg['time_suffix'][1]}"
+    if cfg["has_zlev"]:
+        return f"{variable}[({t0}):1:({t1})][(0.0):1:(0.0)][({south}):1:({north})][({west_q}):1:({east_q})]"
+    return f"{variable}[({t0}):1:({t1})][({south}):1:({north})][({west_q}):1:({east_q})]"
+
+
+def _download_erddap_bytes(mirrors: list[str], query: str, timeout: int = 90) -> tuple[bytes, str]:
+    encoded = quote(query, safe="[]():")
+    last_exc: Exception | None = None
+    for idx, base in enumerate(mirrors):
+        url = f"{base}?{encoded}"
+        try:
+            return _fetch_bytes(url, timeout=timeout, retries=2 if idx == 0 else 1), url
+        except (HTTPError, URLError, OSError, TimeoutError) as exc:
+            last_exc = exc
+    assert last_exc is not None
+    raise last_exc
 
 
 def _daily_oisst(directory, target, variable, start, end, bounds):
@@ -94,13 +151,9 @@ def download_erddap(params: dict[str, Any], cwd: str | Path | None = None) -> di
         west_q = ((west + 180.0) % 360.0) - 180.0 if west > 180.0 else west
         east_q = ((east + 180.0) % 360.0) - 180.0 if east > 180.0 else east
 
-    t0 = f"{d_start.isoformat()}{cfg['time_suffix'][0]}"
-    t1 = f"{d_end.isoformat()}{cfg['time_suffix'][1]}"
-    if cfg["has_zlev"]:
-        query = f"{variable}[({t0}):1:({t1})][(0.0):1:(0.0)][({south}):1:({north})][({west_q}):1:({east_q})]"
-    else:
-        query = f"{variable}[({t0}):1:({t1})][({south}):1:({north})][({west_q}):1:({east_q})]"
-    url = f"{cfg['base']}?{quote(query, safe='[]():')}"
+    query = _build_erddap_query(cfg, variable, d_start, d_end, south, north, west_q, east_q)
+    mirrors = list(cfg.get("mirrors") or [cfg["base"]])
+    url = f"{mirrors[0]}?{quote(query, safe='[]():')}"
 
     run_dir = create_run_dir(cwd=cwd)
     data_dir = create_data_dir("noaa", cwd=cwd)
@@ -111,21 +164,49 @@ def download_erddap(params: dict[str, Any], cwd: str | Path | None = None) -> di
     warnings = []
     # Validate in staging. A failed retry must not destroy an existing result.
     with TemporaryDirectory(dir=data_dir, prefix=".partial-") as tmp:
-        staged = Path(tmp) / "subset.nc"
+        tmp_dir = Path(tmp)
+        staged = tmp_dir / "subset.nc"
         try:
             if west_q >= east_q:
                 raise ValueError("Study area crosses the product longitude seam. Split into two requests.")
-            staged.write_bytes(_fetch_bytes(url, timeout=90))
-            with open_netcdf_dataset(staged) as ds:
-                if variable not in ds or not ds[variable].size:
-                    raise ValueError(f"Empty or missing variable {variable} in ERDDAP response.")
-                dims = dict(ds.sizes)
+            if dataset_id == "noaa_oisst_v21" and (d_end - d_start).days > 92:
+                chunks = split_date_chunks(d_start, d_end, max_days=90)
+                pieces: list[xr.Dataset] = []
+                chunk_urls: list[str] = []
+                for idx, (c_start, c_end) in enumerate(chunks):
+                    c_query = _build_erddap_query(cfg, variable, c_start, c_end, south, north, west_q, east_q)
+                    payload, used_url = _download_erddap_bytes(mirrors, c_query, timeout=90)
+                    chunk_urls.append(used_url)
+                    c_path = tmp_dir / f"chunk_{idx:02d}.nc"
+                    c_path.write_bytes(payload)
+                    with open_netcdf_dataset(c_path) as c_ds:
+                        if variable not in c_ds or not c_ds[variable].size:
+                            raise ValueError(f"Empty chunk {c_start}..{c_end} for {variable}.")
+                        pieces.append(c_ds.load())
+                merged = xr.concat(pieces, dim="time", combine_attrs="drop_conflicts")
+                if "time" in merged.coords:
+                    _, unique_idx = merged["time"].to_index().factorize()
+                    if len(set(unique_idx)) < merged.sizes["time"]:
+                        merged = merged.isel(time=~merged["time"].to_index().duplicated(keep="first"))
+                    merged = merged.sortby("time")
+                save_netcdf_dataset(merged, staged)
+                urls = chunk_urls
+                dims = dict(merged.sizes)
+                warnings.append(f"Downloaded in {len(chunks)} quarterly chunks to avoid ERDDAP request timeouts.")
+            else:
+                payload, used_url = _download_erddap_bytes(mirrors, query, timeout=90)
+                urls = [used_url]
+                staged.write_bytes(payload)
+                with open_netcdf_dataset(staged) as ds:
+                    if variable not in ds or not ds[variable].size:
+                        raise ValueError(f"Empty or missing variable {variable} in ERDDAP response.")
+                    dims = dict(ds.sizes)
             warnings.append("ERDDAP snaps bounds to nearest native grid centers. Inspect coordinates before averaging.")
-        except (URLError, OSError, ValueError, TimeoutError) as exc:
+        except (HTTPError, URLError, OSError, ValueError, TimeoutError) as exc:
             if dataset_id != "noaa_oisst_v21" or (d_end - d_start).days >= 7:
-                raise RuntimeError(f"ERDDAP subset unavailable ({exc}). For OISST retry with at most 7 days to enable NCEI fallback.") from exc
+                raise RuntimeError(f"ERDDAP subset unavailable ({exc}). Retry with a narrower window, or try <=7 days for OISST NCEI fallback.") from exc
             provider = "NOAA NCEI OISST v2.1"
-            urls = _daily_oisst(Path(tmp), staged, variable, d_start, d_end, (west, south, east, north))
+            urls = _daily_oisst(tmp_dir, staged, variable, d_start, d_end, (west, south, east, north))
             with open_netcdf_dataset(staged) as ds:
                 dims = dict(ds.sizes)
             warnings.append("CoastWatch unavailable. Subset NCEI daily files by native grid centers within the requested bounds.")
