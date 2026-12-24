@@ -1,14 +1,17 @@
 import { useEffect, useState, useSyncExternalStore } from 'react';
-import { MessageSquare, Search } from 'lucide-react';
+import { KeyRound, MessageSquare, Search } from 'lucide-react';
 import { focusAgentChat } from '../api/client';
 import { BuoyIcon, DolphinIcon, FishIcon, NauticalCompassIcon, OceanWaveIcon, SeagullIcon } from '../components/Icons';
 import { ActivityLog } from '../components/ActivityLog';
+import { OceanGptKeyModal } from '../components/OceanGptKeyModal';
 import { OceanPalette } from '../components/OceanPalette';
 import { t, toggleLocale, useLocale } from '../i18n';
 import {
+  closeKeyModal,
   dismissAutoSwitch,
   getStudioState,
   normalizeStudioTab,
+  openKeyModal,
   patchStudio,
   connectStudio,
   openRun,
@@ -151,6 +154,15 @@ export function OceanStudio({ ctx, useTabInfo, useSessions, useWorkspaces, sessi
         <div className="ocean-row" style={{ gap: 5, flexWrap: 'nowrap' }}>
           <button
             type="button"
+            className={`ocean-btn ocean-btn-sm ${state.statusInfo?.oceangpt?.configured ? 'ocean-btn-blue' : 'ocean-btn-ghost'}`}
+            onClick={() => openKeyModal()}
+            title={t('ogpt.topbarKeyTitle', undefined, locale)}
+          >
+            <KeyRound size={11} />
+            <span>{t(state.statusInfo?.oceangpt?.configured ? 'ogpt.topbarKeyActive' : 'ogpt.topbarKeyFree', undefined, locale)}</span>
+          </button>
+          <button
+            type="button"
             className="ocean-btn ocean-btn-sm ocean-btn-ghost"
             onClick={() => toggleLocale()}
             title={t('lang.switchTitle', undefined, locale)}
@@ -290,6 +302,7 @@ export function OceanStudio({ ctx, useTabInfo, useSessions, useWorkspaces, sessi
       </div>
 
       {paletteOpen && <OceanPalette state={state} ctx={ctx} onClose={() => setPaletteOpen(false)} />}
+      {state.keyModalOpen && <OceanGptKeyModal config={state.statusInfo?.oceangpt} onClose={() => closeKeyModal()} />}
     </div>
   );
 }

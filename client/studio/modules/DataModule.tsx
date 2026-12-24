@@ -1,5 +1,5 @@
 import { useMemo, useState } from 'react';
-import { ChevronDown, ChevronRight, Download, MessageSquare, Play, RefreshCw, Search } from 'lucide-react';
+import { ChevronDown, ChevronRight, Download, MessageSquare, Play, RefreshCw, Search, Sparkles } from 'lucide-react';
 import { focusAgentChat, sendToAgent } from '../../api/client';
 import { BasinMap, DEFAULT_BASINS, getBasinDesc, getBasinLabel } from '../../components/BasinMap';
 import { BuoyIcon, FishIcon, OceanHorizonMotif, OceanWaveIcon } from '../../components/Icons';
@@ -44,10 +44,11 @@ function getOriginBadge(origin: DatasetOrigin, locale: any): { label: string; cl
   }
 }
 
-function getDateWindow(preset: 'may2024' | 'summer2024' | 'year2023' | 'recent30'): [string, string] {
+function getDateWindow(preset: 'may2024' | 'summer2024' | 'year2023' | 'year2025' | 'recent30'): [string, string] {
   if (preset === 'may2024') return ['2024-05-01', '2024-05-15'];
   if (preset === 'summer2024') return ['2024-06-01', '2024-08-31'];
   if (preset === 'year2023') return ['2023-01-01', '2023-12-31'];
+  if (preset === 'year2025') return ['2025-01-01', '2025-12-31'];
   const end = new Date();
   const start = new Date(end.getTime() - 29 * 86400 * 1000);
   return [start.toISOString().slice(0, 10), end.toISOString().slice(0, 10)];
@@ -57,7 +58,7 @@ export function DataModule({ state, ctx }: { state: StudioState; ctx: any }) {
   const locale = useLocale();
   const [sourceChoice, setSourceChoice] = useState<AcquireChoice>('oisst');
   const [oisstVar, setOisstVar] = useState('sst');
-  const [datePreset, setDatePreset] = useState<'may2024' | 'summer2024' | 'year2023' | 'recent30' | 'custom'>('may2024');
+  const [datePreset, setDatePreset] = useState<'may2024' | 'summer2024' | 'year2023' | 'year2025' | 'recent30' | 'custom'>('may2024');
   const [startDate, setStartDate] = useState('2024-05-01');
   const [endDate, setEndDate] = useState('2024-05-15');
   const [customDatesOpen, setCustomDatesOpen] = useState(false);
@@ -68,6 +69,7 @@ export function DataModule({ state, ctx }: { state: StudioState; ctx: any }) {
     try { return typeof localStorage !== 'undefined' && localStorage.getItem('oceandsh.mapCollapsed') === '1'; } catch { return false; }
   });
   const [boundsOpen, setBoundsOpen] = useState(false);
+  const [starterOpen, setStarterOpen] = useState<boolean>(() => state.datasets.length === 0);
   const [boundDraft, setBoundDraft] = useState<[string, string, string, string]>(() => [
     String(state.bbox[0]), String(state.bbox[1]), String(state.bbox[2]), String(state.bbox[3]),
   ]);
@@ -128,7 +130,7 @@ export function DataModule({ state, ctx }: { state: StudioState; ctx: any }) {
     ? { lat: Number(argoRes.summary.station.lat), lon: Number(argoRes.summary.station.lon), label: argoRes.summary.station.label }
     : null;
 
-  function applyDatePreset(preset: 'may2024' | 'summer2024' | 'year2023' | 'recent30' | 'custom') {
+  function applyDatePreset(preset: 'may2024' | 'summer2024' | 'year2023' | 'year2025' | 'recent30' | 'custom') {
     setDatePreset(preset);
     if (preset === 'custom') {
       setCustomDatesOpen(true);
@@ -276,9 +278,54 @@ export function DataModule({ state, ctx }: { state: StudioState; ctx: any }) {
         ? t('v5.data.ctaBench', undefined, locale)
         : t('v5.data.ctaSkill', undefined, locale);
 
+  async function launchSkillExample(skillIdx: 1 | 2 | 3) {
+    if (skillIdx === 1) {
+      patchStudio({ selectedBasinId: 'east_china_sea', bbox: [118, 24, 130, 34] });
+    } else if (skillIdx === 3) {
+      patchStudio({ selectedBasinId: 'zhoushan', bbox: [121, 29, 125, 32] });
+    }
+    const promptKey = skillIdx === 1 ? 'dock.ex1.prompt' : skillIdx === 2 ? 'dock.ex2.prompt' : 'dock.ex3.prompt';
+    const res = await sendToAgent(ctx, state.sessionId, t(promptKey, undefined, locale), { autoSend: true });
+    showToast(res.sent ? t('toast.askedAgent', undefined, locale) : res.ok ? t('toast.stagedPrompt', undefined, locale) : (res.error || t('toast.noSession', undefined, locale)));
+  }
+
   return (
     <div style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>
       {state.statusInfo && !ready && <RuntimeGate statusInfo={state.statusInfo} onReady={() => { void refreshStatusAndCatalog(); void refreshWorkspace(); }} />}
+
+      {/* OceanGPT 3 Core Skills Quick-Start */}
+      <div className="oc-card">
+        <div className="oc-card-h">
+          <button
+            type="button"
+            className="oc-card-toggle"
+            aria-expanded={starterOpen}
+            onClick={() => setStarterOpen(v => !v)}
+          >
+            <Sparkles size={14} /> <span className="oc-heading-mark">{t('ogpt.skillsTitle', undefined, locale)}</span>
+            {starterOpen ? <ChevronDown size={13} /> : <ChevronRight size={13} />}
+          </button>
+          <span className="ocean-pill ocean-pill-ok">{t('ogpt.skillsBadge', undefined, locale)}</span>
+        </div>
+        {starterOpen && (
+          <div className="oc-card-b" style={{ gap: 8 }}>
+            <div className="oc-tile-grid cols-3">
+              <button type="button" className="oc-mode-tile" onClick={() => void launchSkillExample(1)}>
+                <div className="oc-mode-tile-top"><span>{t('ogpt.skill1Name', undefined, locale)}</span></div>
+                <span className="oc-mode-tile-sub">{t('dock.ex1.prompt', undefined, locale)}</span>
+              </button>
+              <button type="button" className="oc-mode-tile tone-mint" onClick={() => void launchSkillExample(2)}>
+                <div className="oc-mode-tile-top"><span>{t('ogpt.skill2Name', undefined, locale)}</span></div>
+                <span className="oc-mode-tile-sub">{t('dock.ex2.prompt', undefined, locale)}</span>
+              </button>
+              <button type="button" className="oc-mode-tile tone-sun" onClick={() => void launchSkillExample(3)}>
+                <div className="oc-mode-tile-top"><span>{t('ogpt.skill3Name', undefined, locale)}</span></div>
+                <span className="oc-mode-tile-sub">{t('dock.ex3.prompt', undefined, locale)}</span>
+              </button>
+            </div>
+          </div>
+        )}
+      </div>
 
       {/* Context Sync Bar */}
       <div className="oc-context-bar">
@@ -434,9 +481,9 @@ export function DataModule({ state, ctx }: { state: StudioState; ctx: any }) {
                     <span className="ocean-mono">{v}</span>
                   </button>
                 ))}
-                {(['may2024', 'summer2024', 'year2023', 'recent30', 'custom'] as const).map(k => (
+                {(['year2025', 'may2024', 'summer2024', 'year2023', 'recent30', 'custom'] as const).map(k => (
                   <button key={k} type="button" className={`oc-chip ${datePreset === k ? 'is-on tone-sun' : ''}`} onClick={() => applyDatePreset(k)}>
-                    {t(k === 'may2024' ? 'data.dateMay2024' : k === 'summer2024' ? 'data.dateSummer2024' : k === 'year2023' ? 'data.dateYear2023' : k === 'recent30' ? 'data.dateRecent30' : 'data.dateCustom', undefined, locale)}
+                    {t(k === 'year2025' ? 'data.dateYear2025' : k === 'may2024' ? 'data.dateMay2024' : k === 'summer2024' ? 'data.dateSummer2024' : k === 'year2023' ? 'data.dateYear2023' : k === 'recent30' ? 'data.dateRecent30' : 'data.dateCustom', undefined, locale)}
                   </button>
                 ))}
               </div>

@@ -218,7 +218,7 @@ export function PlotHistoryStrip({
 
   const plotRuns = useMemo(
     () => runs
-      .filter(r => r.action === 'plot' && r.status !== 'error' && Boolean(r.artifactUrls?.figure_png))
+      .filter(r => (r.action === 'plot' || r.action === 'run_code') && r.status !== 'error' && Boolean(r.artifactUrls?.figure_png))
       .sort((a, b) => b.createdAt.localeCompare(a.createdAt)),
     [runs],
   );
@@ -294,11 +294,16 @@ export function PlotHistoryStrip({
             const compareSlotIdx = compareMode ? compareIds.indexOf(run.runId) : -1;
             const isSelected = compareMode ? compareSlotIdx >= 0 : Boolean(activeRunId && run.runId === activeRunId);
             const isPinned = pinnedRunIds.includes(run.runId);
-            const kind = run.summary?.kind || 'map';
-            const subj = kind === 'currents'
-              ? `${run.summary?.bg_var || 'speed'} + uv`
-              : (run.summary?.variable || run.params?.variable || '');
+            const kind = run.action === 'run_code' ? 'code' : (run.summary?.kind || 'map');
+            const subj = run.action === 'run_code'
+              ? (run.summary?.task || t('hci.act.code', undefined, locale))
+              : kind === 'currents'
+                ? `${run.summary?.bg_var || 'speed'} + uv`
+                : (run.summary?.variable || run.params?.variable || '');
             const tags = formatPlotParamTags(run);
+            const kindText = run.action === 'run_code'
+              ? t('hci.act.code', undefined, locale)
+              : t(plotKindLabelKey(kind), undefined, locale);
             return (
               <div
                 key={run.runId}
@@ -308,7 +313,7 @@ export function PlotHistoryStrip({
                   if (compareMode && onToggleComparePick) onToggleComparePick(run.runId);
                   else onSelectRun(run);
                 }}
-                title={`${t(plotKindLabelKey(kind), undefined, locale)} · ${subj}\n${shortFile(runPath(run))}`}
+                title={`${kindText} · ${subj}\n${shortFile(runPath(run))}`}
               >
                 <div className="oc-plot-thumb-imgwrap">
                   <img src={run.artifactUrls.figure_png} alt={`${kind} ${subj}`} loading="lazy" />
@@ -323,10 +328,10 @@ export function PlotHistoryStrip({
                 </div>
                 <div className="oc-plot-thumb-meta">
                   <div className="oc-plot-thumb-title">
-                    <span className="ocean-mono">{subj || t(plotKindLabelKey(kind), undefined, locale)}</span>
+                    <span className="ocean-mono">{subj || kindText}</span>
                   </div>
                   <div className="oc-plot-thumb-sub">
-                    <span>{t(plotKindLabelKey(kind), undefined, locale)}</span>
+                    <span>{kindText}</span>
                     <span>{shortTime(run.createdAt)}</span>
                   </div>
                   {tags.length > 0 && (

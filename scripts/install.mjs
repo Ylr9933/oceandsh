@@ -26,9 +26,9 @@ const dshCmd = process.env.DSH_BIN || (process.platform === 'win32' ? 'dsh.cmd' 
 const installed = run(dshCmd, ['plugin', '--profile', 'web', 'add', ROOT], 'Register OceanDSH in DSH web profile', true);
 
 if (installed) {
-  console.log('\nOceanDSH v0.2.0 installed into DSH web profile.');
-  console.log('Launch DeepSeek Harness (`dsh web`), open any conversation, and click "Ocean Studio" in the header.');
+  console.log('\nOceanGPT for DSH (v0.2.0) installed into DSH web profile.');
+  console.log('Launch DeepSeek Harness (`dsh web`), open any conversation, and click "OceanGPT" in the header.');
 } else {
-  console.log('\nOceanDSH v0.2.0 build & Python environment are ready.');
+  console.log('\nOceanGPT for DSH (v0.2.0) build & Python environment are ready.');
   console.log(`To install into DSH manually, open Plugins -> Add Plugin and enter:\n  ${ROOT}`);
 }

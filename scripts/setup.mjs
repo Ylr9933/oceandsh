@@ -33,14 +33,28 @@ if (existsSync(join(siblingOceanGraph, 'pyproject.toml')) && !extras.includes(si
   targets.push(siblingOceanGraph);
 }
 
+function runTry(cmd, args, label) {
+  const res = spawnSync(cmd, args, { cwd: ROOT, stdio: 'inherit', shell: false });
+  return !(res.error || res.status !== 0);
+}
+
+const tsMirror = 'https://pypi.tuna.tsinghua.edu.cn/simple';
 if (hasUv) {
-  run('uv', ['pip', 'install', '--python', VENV_PY, '-e', targets[0], ...targets.slice(1)], 'Install OceanDSH Python dependencies with uv');
+  const ok = runTry('uv', ['pip', 'install', '--python', VENV_PY, '-e', targets[0], ...targets.slice(1)], 'Install OceanGPT Python dependencies with uv');
+  if (!ok) {
+    console.log('Retrying Python package install with Tsinghua PyPI mirror...');
+    run('uv', ['pip', 'install', '--index-url', tsMirror, '--python', VENV_PY, '-e', targets[0], ...targets.slice(1)], 'Install OceanGPT Python dependencies via Tsinghua mirror');
+  }
 } else {
-  run(VENV_PY, ['-m', 'pip', 'install', '-e', targets[0], ...targets.slice(1)], 'Install OceanDSH Python dependencies with pip');
+  const ok = runTry(VENV_PY, ['-m', 'pip', 'install', '-e', targets[0], ...targets.slice(1)], 'Install OceanGPT Python dependencies with pip');
+  if (!ok) {
+    console.log('Retrying Python package install with Tsinghua PyPI mirror...');
+    run(VENV_PY, ['-m', 'pip', 'install', '-i', tsMirror, '-e', targets[0], ...targets.slice(1)], 'Install OceanGPT Python dependencies via Tsinghua mirror');
+  }
 }
 
 run(
   VENV_PY,
-  ['-c', 'import oceandsh, numpy, scipy, xarray, netCDF4, gsw, cmocean, matplotlib, pandas; print("OceanDSH Python runtime verified.")'],
+  ['-c', 'import oceandsh, numpy, scipy, xarray, netCDF4, h5netcdf, gsw, cmocean, matplotlib, pandas; print("OceanGPT Python runtime verified.")'],
   'Verify scientific Python imports',
 );

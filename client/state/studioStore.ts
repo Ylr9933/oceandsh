@@ -160,6 +160,7 @@ export interface StudioState {
   mapOverlayByPath: Record<string, MapOverlayEntry>;
   dataMapPath: string;
   lastAutoSwitch: LastAutoSwitch | null;
+  keyModalOpen: boolean;
   discoveredFloats: DiscoveredFloat[];
   activePath: string;
   scopedPaths: ScopedPaths;
@@ -216,6 +217,7 @@ const initialState: StudioState = {
   mapOverlayByPath: {},
   dataMapPath: '',
   lastAutoSwitch: null,
+  keyModalOpen: false,
   discoveredFloats: [],
   activePath: '',
   scopedPaths: {
@@ -352,8 +354,9 @@ function asResult(run: OceanRunEntry) {
 export function openRun(run: OceanRunEntry, fromAgent = false) {
   const slot = slotsByAction[run.action];
   const path = run.primaryDatasetPath || run.inputPath;
+  const codeHasFigure = run.action === 'run_code' && Boolean(run.artifactUrls?.figure_png);
   const patch: Partial<StudioState> = {
-    activeTab: ['plot', 'forecast'].includes(run.action) ? 'visual'
+    activeTab: ['plot', 'forecast'].includes(run.action) || codeHasFigure ? 'visual'
       : run.action === 'evaluate' ? 'forecast'
       : ['inspect', 'summary', 'quality', 'argo', 'events', 'float'].includes(run.action) ? 'analysis'
       : ['report', 'code', 'run_code', 'reproduce', 'oceangraph'].includes(run.action) ? 'research' : 'data',
@@ -362,6 +365,12 @@ export function openRun(run: OceanRunEntry, fromAgent = false) {
       : run.action === 'reproduce' ? 'reproduce' : run.action === 'oceangraph' ? 'oceangraph' : 'dossier',
     error: null,
   };
+  if (run.artifactUrls?.figure_png) {
+    patch.featuredFigureUrl = run.artifactUrls.figure_png;
+    patch.featuredPdfUrl = run.artifactUrls.figure_pdf || '';
+    patch.featuredRunId = run.runId;
+    patch.featuredCaption = run.humanTitle || run.action.toUpperCase();
+  }
   if (slot && path) {
     patch.activePath = path;
     patch.scopedPaths = { ...state.scopedPaths, [slot]: path };
@@ -613,6 +622,14 @@ export async function selectScopedDataset(slot: ScopedSlot, path: string) {
   }
   patchStudio(patch);
   return ensureInspectLoaded(path);
+}
+
+export function openKeyModal() {
+  patchStudio({ keyModalOpen: true }, { syncToHost: false });
+}
+
+export function closeKeyModal() {
+  patchStudio({ keyModalOpen: false }, { syncToHost: false });
 }
 
 export function dismissAutoSwitch() {

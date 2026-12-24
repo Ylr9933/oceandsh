@@ -2969,3 +2969,104 @@ body[data-ds-dark-theme] .oc-tile-count.has-items {
   color: var(--oc-ink-3);
   padding: 2px 2px 0;
 }
+
+/* ---- OceanGPT Key & Service Mode Modal ---- */
+.oc-key-modal {
+  width: min(520px, calc(100vw - 24px));
+  max-height: calc(100vh - 40px);
+  overflow-y: auto;
+  background: var(--oc-surface);
+  color: var(--oc-ink);
+  border: 2px solid var(--oc-border);
+  border-radius: 18px;
+  box-shadow: var(--oc-pop), var(--oc-shadow);
+  display: flex;
+  flex-direction: column;
+}
+
+.oc-key-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 12px 16px;
+  border-bottom: 1.5px solid var(--oc-border-soft);
+  background: var(--oc-surface-alt);
+}
+
+.oc-key-body {
+  padding: 14px 16px;
+  display: flex;
+  flex-direction: column;
+  gap: 11px;
+}
+
+.oc-key-status-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.oc-tier-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 8px;
+}
+
+@media (max-width: 500px) {
+  .oc-tier-grid {
+    grid-template-columns: 1fr;
+  }
+}
+
+.oc-tier-card {
+  padding: 10px 11px;
+  border-radius: 12px;
+  border: 1.4px solid var(--oc-border-soft);
+  background: var(--oc-surface-alt);
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.oc-tier-card.is-active {
+  border-color: var(--oc-accent-border);
+  background: var(--oc-sky);
+}
+
+.oc-tier-title {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+  font-size: 12px;
+}
+
+.oc-tier-card ul {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  font-size: 11px;
+  color: var(--oc-ink-2);
+}
+
+.oc-tier-card li {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+}
+
+.oc-key-input-row {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.oc-key-input-row input {
+  flex: 1;
+  min-width: 0;
+}

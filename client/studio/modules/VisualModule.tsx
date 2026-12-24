@@ -84,7 +84,7 @@ export function VisualModule({ state, ctx }: { state: StudioState; ctx: any }) {
   const components = vars.filter((v: any) => /^(u|v|uo|vo|[uv]_vel|[uv]gos)$/i.test(v.name) || /eastward|northward/.test(v.standard_name));
   const plotRuns = useMemo(
     () => state.runs
-      .filter(r => r.action === 'plot' && r.status !== 'error' && Boolean(r.artifactUrls?.figure_png))
+      .filter(r => (r.action === 'plot' || r.action === 'run_code') && r.status !== 'error' && Boolean(r.artifactUrls?.figure_png))
       .sort((a, b) => b.createdAt.localeCompare(a.createdAt)),
     [state.runs],
   );
@@ -100,6 +100,8 @@ export function VisualModule({ state, ctx }: { state: StudioState; ctx: any }) {
     return counts;
   }, [plotRuns]);
 
+  const featuredRun = state.featuredRunId ? plotRuns.find(r => r.runId === state.featuredRunId) || null : null;
+  const featuredIsCodeFig = Boolean(featuredRun && featuredRun.action === 'run_code' && featuredRun.artifactUrls?.figure_png);
   const lastPlot = state.lastResults.plot;
   const lastPlotMatches = Boolean(
     lastPlot
@@ -108,18 +110,22 @@ export function VisualModule({ state, ctx }: { state: StudioState; ctx: any }) {
     && lastPlot.artifact_urls?.figure_png,
   );
   const matchingKindRun = useMemo(
-    () => plotRuns.find(r => (r.inputPath || r.primaryDatasetPath) === targetPath && (r.summary?.kind || 'map') === plotKind) || null,
+    () => plotRuns.find(r => r.action === 'plot' && (r.inputPath || r.primaryDatasetPath) === targetPath && (r.summary?.kind || 'map') === plotKind) || null,
     [plotRuns, targetPath, plotKind],
   );
-  const plotRes = lastPlotMatches
-    ? lastPlot
-    : (matchingKindRun ? { ...matchingKindRun, artifact_urls: matchingKindRun.artifactUrls, _path: targetPath, manifest: { run_id: matchingKindRun.runId, params: matchingKindRun.params } } : null);
+  const plotRes = featuredIsCodeFig && featuredRun
+    ? { ...featuredRun, artifact_urls: featuredRun.artifactUrls, _path: targetPath, manifest: { run_id: featuredRun.runId, params: featuredRun.params } }
+    : lastPlotMatches
+      ? lastPlot
+      : (matchingKindRun ? { ...matchingKindRun, artifact_urls: matchingKindRun.artifactUrls, _path: targetPath, manifest: { run_id: matchingKindRun.runId, params: matchingKindRun.params } } : null);
   const currentImg = plotRes?.artifact_urls?.figure_png || '';
   const currentPdf = plotRes?.artifact_urls?.figure_pdf;
   const currentRunId = plotRes?.manifest?.run_id;
   const displayedKind = plotRes?.summary?.kind || plotKind;
   const displayedVar = plotRes?.summary?.bg_var || plotRes?.summary?.variable || plotVar;
-  const currentCaption = plotRes ? t(('fmt.plotKind.' + displayedKind) as any, undefined, locale) + ' · ' + displayedVar : '';
+  const currentCaption = featuredIsCodeFig
+    ? `${t('hci.act.code', undefined, locale)} · ${featuredRun?.summary?.task || featuredRun?.humanTitle || 'Python'}`
+    : (plotRes ? t(('fmt.plotKind.' + displayedKind) as any, undefined, locale) + ' · ' + displayedVar : '');
 
   const renderedParams = plotRes?.manifest?.params || {};
   const plotParamsDirty = Boolean(plotRes && selected && !compareMode && (

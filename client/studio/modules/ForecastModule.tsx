@@ -1,11 +1,11 @@
 import { useEffect, useMemo, useState } from 'react';
-import { MessageSquare, Play } from 'lucide-react';
+import { KeyRound, MessageSquare, Play, Sparkles } from 'lucide-react';
 import { sendToAgent } from '../../api/client';
 import { DatasetPicker } from '../../components/DatasetPicker';
 import { FigureStage } from '../../components/FigureStage';
 import { NauticalCompassIcon } from '../../components/Icons';
 import { t, useLocale } from '../../i18n';
-import { ensureInspectLoaded, executeStudioAction, patchStudio, selectScopedDataset, showToast, StudioState, togglePinRun } from '../../state/studioStore';
+import { ensureInspectLoaded, executeStudioAction, openKeyModal, patchStudio, selectScopedDataset, showToast, StudioState, togglePinRun } from '../../state/studioStore';
 import { filterDatasetsForScope, isFlagVariableName } from '../../utils/datasetCatalog';
 import { formatUnits } from '../../utils/formatters';
 
@@ -231,8 +231,26 @@ export function ForecastModule({ state, ctx }: { state: StudioState; ctx: any })
         </div>
       </div>
       <div className="oc-card">
-        <div className="oc-card-h"><strong>{t('live.remote')}</strong></div>
+        <div className="oc-card-h">
+          <strong>{t('live.remote')}</strong>
+          <span className={`ocean-pill ${state.statusInfo?.oceangpt?.forecastBackendReady ? 'ocean-pill-ok' : state.statusInfo?.oceangpt?.configured ? 'ocean-pill-accent' : 'ocean-pill-sun'}`}>
+            {t(
+              state.statusInfo?.oceangpt?.forecastBackendReady
+                ? 'ogpt.fcstLive'
+                : state.statusInfo?.oceangpt?.configured
+                  ? 'ogpt.fcstKeyPending'
+                  : 'ogpt.modeByok',
+              undefined,
+              locale,
+            )}
+          </span>
+        </div>
         <div className="oc-card-b">
+          {!state.statusInfo?.oceangpt?.forecastBackendReady && (
+            <div className="ocean-warning-box" style={{ fontSize: 11.5 }}>
+              {t('ogpt.forecastPendingNote', undefined, locale)}
+            </div>
+          )}
           <div>
             <div className="oc-chip-label">{t('v5.fcst.modelsLabel', undefined, locale)}</div>
             <div className="oc-tile-grid cols-3">
@@ -288,8 +306,22 @@ export function ForecastModule({ state, ctx }: { state: StudioState; ctx: any })
           </div>
 
           <div className="ocean-row">
-            <button type="button" className="ocean-btn" onClick={() => void dispatchRemoteForecast()}>
+            <button type="button" className="ocean-btn ocean-btn-primary" onClick={() => void dispatchRemoteForecast()}>
               <MessageSquare size={12} /> {t('v5.fcst.ctaRemote')}
+            </button>
+            <button
+              type="button"
+              className="ocean-btn ocean-btn-sm"
+              onClick={() => {
+                patchStudio({ selectedBasinId: 'zhoushan', bbox: [121, 29, 125, 32] });
+                void sendToAgent(ctx, state.sessionId, t('dock.ex3.prompt', undefined, locale), { autoSend: true })
+                  .then(res => showToast(res.sent ? t('toast.askedAgent', undefined, locale) : res.ok ? t('toast.stagedPrompt', undefined, locale) : (res.error || t('toast.noSession', undefined, locale))));
+              }}
+            >
+              <Sparkles size={11} /> {t('ogpt.tryZhoushanBtn', undefined, locale)}
+            </button>
+            <button type="button" className="ocean-btn ocean-btn-sm ocean-btn-ghost" onClick={() => openKeyModal()}>
+              <KeyRound size={11} /> {t('ogpt.configKeyBtn', undefined, locale)}
             </button>
           </div>
         </div>
